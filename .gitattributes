@@ -1,0 +1,8 @@
+# Large committed generator output with no header that says so. `linguist-generated` keeps
+# it out of GitHub's language statistics and expanded diffs, and lets tree-tui hide it.
+/capsule-cli/cli-surface.json         linguist-generated
+/capsule-i18n/src/bundles/**          linguist-generated
+/capsule-sdk/bindings-surface.json    linguist-generated
+/capsule-server/openapi.json          linguist-generated
+/capsule-swift/Generated/**           linguist-generated
+/capsule-web/src/i18n/messages/**     linguist-generated
