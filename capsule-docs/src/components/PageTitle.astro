@@ -19,7 +19,9 @@ if (generated && entry.data.audit !== undefined) {
     throw new Error(`${entry.id} is generated and sets audit`);
 }
 if (entry.data.maturity && entry.data.audit !== 'none') {
-  throw new Error(`${entry.id} is ${entry.data.maturity} and must be audit: none`);
+    throw new Error(
+        `${entry.id} is ${entry.data.maturity} and must be audit: none`,
+    );
 }
 const audit = entryAudit(entry);
 const badge = titleBadge(entryStatus(entry));
