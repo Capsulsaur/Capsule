@@ -18,11 +18,13 @@ import {
     isDraftPost,
     postContractViolations,
 } from '../src/lib/blog-posts.mjs';
+import { LOCALE_KEYS } from '../src/lib/locales.mjs';
 import {
     auditDigest,
     auditStatus,
     parseAudit,
 } from '../src/lib/page-audit.mjs';
+import { parseMaturity } from '../src/lib/page-maturity.mjs';
 import { frontmatterGenerated, frontmatterTemplate } from './lib/markdown.mjs';
 
 const DOCS = join(
@@ -97,6 +99,32 @@ describe('docs pages', () => {
                 audit.state === 'malformed' ? `${rel}: ${audit.reason}` : rel,
             );
         expect(unmarked).toEqual([]);
+    });
+
+    it('a draft or tentative page is unaudited', () => {
+        const claimed = pages
+            .filter(
+                ({ source }) =>
+                    parseMaturity(source) &&
+                    parseAudit(source).state !== 'none',
+            )
+            .map(({ rel }) => rel);
+        expect(claimed).toEqual([]);
+    });
+
+    it('a translation of an unsettled page carries the same maturity', () => {
+        const bySlug = new Map(pages.map((page) => [page.rel, page.source]));
+        const mismatched = pages
+            .filter(({ rel, source }) => {
+                const english = bySlug.get(rel.replace(/^[^/]+\//, ''));
+                return (
+                    LOCALE_KEYS.includes(rel.split('/', 1)[0]) &&
+                    english !== undefined &&
+                    parseMaturity(english) !== parseMaturity(source)
+                );
+            })
+            .map(({ rel }) => rel);
+        expect(mismatched).toEqual([]);
     });
 
     it('no page still sets the retired status field', () => {

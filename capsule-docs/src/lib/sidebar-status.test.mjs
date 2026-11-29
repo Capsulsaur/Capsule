@@ -55,14 +55,7 @@ describe('titleBadge / navBadge', () => {
     });
 
     it('unknown or missing statuses show nothing', () => {
-        for (const s of [
-            undefined,
-            '',
-            'toString',
-            'review',
-            'draft',
-            'stable',
-        ]) {
+        for (const s of [undefined, '', 'toString', 'review', 'stable']) {
             expect(titleBadge(s)).toBeUndefined();
             expect(navBadge(s)).toBeUndefined();
         }

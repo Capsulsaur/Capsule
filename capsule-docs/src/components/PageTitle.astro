@@ -7,7 +7,8 @@
 // with the sidebar (src/lib/status-badge.mjs).
 import { Badge, Icon } from '@astrojs/starlight/components';
 import Default from '@astrojs/starlight/components/PageTitle.astro';
-import { commitUrl, entryAudit } from '../lib/entry-audit.mjs';
+import { commitUrl, entryAudit, entryStatus } from '../lib/entry-audit.mjs';
+import { maturityNotice } from '../lib/page-maturity.mjs';
 import { titleBadge } from '../lib/status-badge.mjs';
 
 const { entry } = Astro.locals.starlightRoute;
@@ -17,8 +18,14 @@ const { generated } = entry.data;
 if (generated && entry.data.audit !== undefined) {
     throw new Error(`${entry.id} is generated and sets audit`);
 }
+if (entry.data.maturity && entry.data.audit !== 'none') {
+    throw new Error(
+        `${entry.id} is ${entry.data.maturity} and must be audit: none`,
+    );
+}
 const audit = entryAudit(entry);
-const badge = titleBadge(audit?.status);
+const badge = titleBadge(entryStatus(entry));
+const notice = maturityNotice(entry.data.maturity);
 const pin = audit && 'commit' in audit ? audit : undefined;
 ---
 
@@ -42,6 +49,7 @@ const pin = audit && 'commit' in audit ? audit : undefined;
     </p>
   )
 }
+{notice && <p class="maturity-banner not-content" role="note">{notice}</p>}
 {
   generated && (
     <p class="generated-banner not-content">
@@ -93,6 +101,7 @@ const pin = audit && 'commit' in audit ? audit : undefined;
     color: var(--sl-color-text-accent);
   }
 
+  .maturity-banner,
   .stale-banner {
     margin-block-start: 0.5rem;
     padding: 0.5rem 0.75rem;

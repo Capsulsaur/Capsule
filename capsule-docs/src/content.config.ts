@@ -7,6 +7,7 @@ import {
     DATE_PATTERN,
     DIGEST_PATTERN,
 } from './lib/page-audit.mjs';
+import { MATURITIES } from './lib/page-maturity.mjs';
 
 export const collections = {
     docs: defineCollection({
@@ -49,6 +50,9 @@ export const collections = {
                                 .strict(),
                         ])
                         .optional(),
+                    // How settled the text is (src/lib/page-maturity.mjs); absent
+                    // means stable. Not Starlight's `draft`, which unpublishes.
+                    maturity: z.enum(MATURITIES).optional(),
                     // Set only by scripts/gen-reference.mjs: which surface a
                     // generated page documents, the artifact it came from and,
                     // when served, where to download it. PageTitle.astro

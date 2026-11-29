@@ -6,7 +6,7 @@
 
 import { getCollection } from 'astro:content';
 import { defineRouteMiddleware } from '@astrojs/starlight/route-data';
-import { entryAudit } from './lib/entry-audit.mjs';
+import { entryStatus } from './lib/entry-audit.mjs';
 import { localizeHero } from './lib/hero-links.mjs';
 import { LOCALE_KEYS } from './lib/locales.mjs';
 import {
@@ -28,9 +28,9 @@ function statusByRoute(): Promise<ReadonlyMap<string, string>> {
         withLocaleFallbacks(
             new Map(
                 entries.flatMap((entry) => {
-                    const audit = entryAudit(entry);
-                    return audit
-                        ? [[routeKey(entry.id), audit.status] as const]
+                    const status = entryStatus(entry);
+                    return status
+                        ? [[routeKey(entry.id), status] as const]
                         : [];
                 }),
             ),

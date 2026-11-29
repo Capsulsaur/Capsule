@@ -109,6 +109,16 @@ The status a reader sees is never written down. The site computes it by comparin
 | Changed since audit | The page has changed since its stamp.                     | "Last audited as of `<commit>` on `<date>`" |
 | Unaudited           | `audit: none`                                             | "Unaudited"                                 |
 
+A page that is not settled says so with `maturity`, which is shown instead of an audit status and keeps the page out of every audit count. A stable page omits it.
+
+| `maturity`  | Meaning                                                              | Audit                 |
+| ----------- | -------------------------------------------------------------------- | --------------------- |
+| `draft`     | Work in progress. Not a contract; nothing may be built on it.        | Must be `audit: none` |
+| `tentative` | A proposed contract waiting for the owner's decision. It may change. | Must be `audit: none` |
+| _(absent)_  | Stable: the contract, open to audit.                                 | Computed as above     |
+
+Maturity says whether the text is settled. Whether the code exists is [](#implementation-status).
+
 Any edit after an audit therefore shows at once, with no one having to remember to flip a flag, and the computation needs no git history. An auditor commits their edits, reviews the page as committed, then stamps it with `mise run audit-docs -- <page>` (`bun run audit-page <page>` inside `capsule-docs`) and commits the stamp. The tool refuses a page that differs from HEAD, so the pinned commit always holds the audited text. `test-docs` fails on a missing or malformed field, and wherever the stamped commit is in local history it checks that the digest matches that commit's copy of the page.
 
 Unaudited and changed pages still publish, and the docs site badges each of them in its navigation ([](/development/visual-language/#docs-site)). A translation is audited on its own. A locale route with no translation shows the English page and that page's status. Generated reference pages carry no audit: they track their artifact, not a review. A splash page such as the support page has no sidebar to badge, so it may leave the field out.

@@ -21,6 +21,18 @@ export function entryAudit(entry, read = (path) => readFileSync(path, 'utf8')) {
     return pageAudit(read(resolve(entry.filePath)), entry.id);
 }
 
+/**
+ * What a page shows beside its title and in the sidebar: its maturity while it
+ * is not settled, otherwise its computed audit status.
+ *
+ * @param {{ id: string, filePath?: string, data: { audit?: unknown, maturity?: string } }} entry
+ * @param {(path: string) => string} [read]
+ * @returns {string | undefined}
+ */
+export function entryStatus(entry, read) {
+    return entry.data.maturity ?? entryAudit(entry, read)?.status;
+}
+
 /** @param {string} commit */
 export function commitUrl(commit) {
     return `${REPOSITORY_URL}/commit/${commit}`;

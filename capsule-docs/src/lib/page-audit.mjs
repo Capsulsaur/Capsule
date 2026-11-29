@@ -49,7 +49,8 @@ const AUDIT_KEY = /^audit:(.*)$/;
 const INDENTED = /^[ \t]+\S/;
 
 /** LF line endings and no byte-order mark. @param {string} source */
-const normalize = (source) => source.replace(/^﻿/, '').replace(/\r\n/g, '\n');
+export const normalize = (source) =>
+    source.replace(/^﻿/, '').replace(/\r\n/g, '\n');
 
 /**
  * Whether `date` is a real YYYY-MM-DD calendar day (not 2026-02-30).
@@ -77,7 +78,7 @@ const scalar = (/** @type {string} */ raw) =>
  *
  * @param {string} text
  */
-function splitFrontmatter(text) {
+export function splitFrontmatter(text) {
     const match = FRONTMATTER.exec(text);
     if (!match) return undefined;
     return {
