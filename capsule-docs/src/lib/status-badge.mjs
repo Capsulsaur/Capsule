@@ -3,20 +3,25 @@
 // sidebar both read it, so the two can never disagree.
 
 /** @typedef {import('./page-audit.mjs').AuditStatus} AuditStatus */
-/** @typedef {{ text: string, variant: 'success' | 'caution' }} StatusBadge */
+/** @typedef {import('./page-maturity.mjs').Maturity} Maturity */
+/** @typedef {{ text: string, variant: 'success' | 'caution' | 'note' | 'danger' }} StatusBadge */
 
-/** @type {Record<AuditStatus, StatusBadge>} */
+/** @type {Record<AuditStatus | Maturity, StatusBadge>} */
 const TITLE_BADGES = {
     audited: { text: 'Audited', variant: 'success' },
     outdated: { text: 'Changed since audit', variant: 'caution' },
     unaudited: { text: 'Unaudited', variant: 'caution' },
+    tentative: { text: 'Tentative', variant: 'note' },
+    draft: { text: 'Draft', variant: 'danger' },
 };
 
-/** @type {Record<AuditStatus, StatusBadge | undefined>} */
+/** @type {Record<AuditStatus | Maturity, StatusBadge | undefined>} */
 const NAV_BADGES = {
     audited: undefined,
     outdated: { text: 'Changed', variant: 'caution' },
     unaudited: { text: 'Unaudited', variant: 'caution' },
+    tentative: { text: 'Tentative', variant: 'note' },
+    draft: { text: 'Draft', variant: 'danger' },
 };
 
 /**
@@ -42,7 +47,7 @@ export function titleBadge(status) {
 }
 
 /**
- * Badge for navigation: only a status that is not `audited` is shown, so a
+ * Badge for navigation: every status but `audited` is shown, so a
  * reader scanning the sidebar sees exactly the pages that still need an audit.
  *
  * @param {string | undefined} status

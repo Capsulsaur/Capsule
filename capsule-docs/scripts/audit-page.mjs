@@ -21,6 +21,7 @@ import {
     stampAudit,
     stripAuditBlock,
 } from '../src/lib/page-audit.mjs';
+import { parseMaturity } from '../src/lib/page-maturity.mjs';
 import { frontmatterGenerated } from './lib/markdown.mjs';
 
 /**
@@ -76,6 +77,13 @@ export function auditPages(files, io = REAL_IO) {
         const source = io.read(path);
         if (frontmatterGenerated(source)) {
             problems.push(`${file}: a generated page has no audit`);
+            continue;
+        }
+        const maturity = parseMaturity(source);
+        if (maturity) {
+            problems.push(
+                `${file}: a ${maturity} page cannot be audited; remove its maturity first`,
+            );
             continue;
         }
         const tracked = relative(root, path).split('\\').join('/');

@@ -23,6 +23,7 @@ import {
     auditStatus,
     parseAudit,
 } from '../src/lib/page-audit.mjs';
+import { parseMaturity } from '../src/lib/page-maturity.mjs';
 import { frontmatterGenerated, frontmatterTemplate } from './lib/markdown.mjs';
 
 const DOCS = join(
@@ -97,6 +98,17 @@ describe('docs pages', () => {
                 audit.state === 'malformed' ? `${rel}: ${audit.reason}` : rel,
             );
         expect(unmarked).toEqual([]);
+    });
+
+    it('a draft or tentative page is unaudited', () => {
+        const claimed = pages
+            .filter(
+                ({ source }) =>
+                    parseMaturity(source) &&
+                    parseAudit(source).state !== 'none',
+            )
+            .map(({ rel }) => rel);
+        expect(claimed).toEqual([]);
     });
 
     it('no page still sets the retired status field', () => {
