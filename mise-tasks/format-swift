@@ -2,9 +2,12 @@
 #MISE description="Auto-format Swift sources (macOS only)"
 set -euo pipefail
 if [ "$(uname)" != "Darwin" ]; then echo "Skipping swift format (not macOS)"; exit 0; fi
-# capsule-core-swift reuses capsule-swift's pinned swiftformat via `mise -C` while
-# running in its own dir (so it picks up its own .swiftformat).
+# capsule-core-swift reuses capsule-swift's pinned swiftformat, but runs it in its
+# own dir so it picks up its own .swiftformat. The binary is resolved up front
+# because `mise -C DIR exec` would also change the working directory to DIR.
 root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+mise -C "$root/capsule-swift" install --quiet swiftformat
+swiftformat="$(mise -C "$root/capsule-swift" which swiftformat)"
 for d in capsule-swift capsule-core-swift; do
-    (cd "$d" && mise -C "$root/capsule-swift" exec -- swiftformat .)
+    (cd "$root/$d" && "$swiftformat" .)
 done

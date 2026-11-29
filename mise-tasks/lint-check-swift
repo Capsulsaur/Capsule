@@ -2,7 +2,12 @@
 #MISE description="Verify Swift lints (macOS only)"
 set -euo pipefail
 if [ "$(uname)" != "Darwin" ]; then echo "Skipping swiftlint check (not macOS)"; exit 0; fi
+# Each package is linted in its own dir against its own .swiftlint.yml, with
+# capsule-swift's pinned swiftlint. The binary is resolved up front because
+# `mise -C DIR exec` would also change the working directory to DIR.
 root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+mise -C "$root/capsule-swift" install --quiet swiftlint
+swiftlint="$(mise -C "$root/capsule-swift" which swiftlint)"
 for d in capsule-swift capsule-core-swift; do
-    (cd "$d" && mise -C "$root/capsule-swift" exec -- swiftlint --strict)
+    (cd "$root/$d" && "$swiftlint" --strict)
 done
