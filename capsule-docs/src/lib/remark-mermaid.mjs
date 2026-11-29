@@ -84,6 +84,10 @@ export function withHouseClasses(source) {
 }
 
 const CLICK = /^\s*click\s+([\w-]+)\s+"([^"]+)"\s*$/;
+// Anything else that reads as a click statement, rather than an edge from a
+// node named "click": the renderer would silently draw it as a node.
+const CLICK_LIKE = /^\s*click\s+[A-Za-z_]/;
+const SITE_PATH = /^\/(?![/\\])[^\\\s]*$/;
 
 /**
  * A diagram's source without its `click` lines, and the node links they declare.
@@ -98,8 +102,15 @@ export function takeLinks(source) {
         .split('\n')
         .filter((line) => {
             const match = CLICK.exec(line);
-            if (!match) return true;
-            if (!/^\/(?!\/)/.test(match[2])) {
+            if (!match) {
+                if (CLICK_LIKE.test(line)) {
+                    throw new Error(
+                        `write links as: click <node> "/path/", not: ${line.trim()}`,
+                    );
+                }
+                return true;
+            }
+            if (!SITE_PATH.test(match[2])) {
                 throw new Error(
                     `click ${match[1]} must link a site path, not ${match[2]}`,
                 );

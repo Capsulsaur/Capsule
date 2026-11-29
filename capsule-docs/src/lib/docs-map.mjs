@@ -256,7 +256,8 @@ export const PAGES = [
         'Album protocol version pinning',
     ]),
     page(D('licensing'), 'foundations/rules', [
-        'Outbound licence, dependency-licence policy',
+        'Outbound licence',
+        'Dependency-licence policy',
     ]),
     page('development/components', 'foundations/rules', [
         'Component dependencies',
@@ -265,67 +266,90 @@ export const PAGES = [
 
     page(D('cryptography'), 'core/crypto'),
     page(D('cryptography/primitives'), 'core/crypto', [
-        'Cryptographic primitives, version identifiers',
+        'Cryptographic primitives',
+        'Version identifiers',
     ]),
     page(D('cryptography/keys'), 'core/crypto', [
-        'Key hierarchy, device coordination',
+        'Key hierarchy',
+        'Device coordination',
     ]),
     page(D('cryptography/encryption'), 'core/crypto', [
         'Asset and metadata encryption',
     ]),
     page(D('cryptography/mls'), 'core/crypto', [
-        'MLS membership, ciphersuite binding',
+        'MLS membership',
+        'Ciphersuite binding',
     ]),
     page(D('cryptography/provenance'), 'core/crypto', [
-        'Provenance chains, signed manifests',
+        'Provenance chains',
+        'Signed manifests',
     ]),
     page(D('mls-resilience'), 'core/crypto', ['MLS resilience']),
     page(D('metadata'), 'core/metadata', [
-        'CRDTs, identifiers, geolocation, sidecar schema',
+        'CRDTs',
+        'Identifiers',
+        'Geolocation',
+        'Sidecar schema',
     ]),
     page(D('thumbnails'), 'core/media', [
-        'LQIP, thumbnail and preview formats',
+        'LQIP',
+        'Thumbnail and preview formats',
     ]),
     page(D('ai'), 'core/intelligence', [
-        'ML pipelines, weight registry, model identities, embedding provenance',
+        'ML pipelines',
+        'Weight registry',
+        'Model identities',
+        'Embedding provenance',
     ]),
     page(D('notifications'), 'core/intelligence', [
-        'Alerts, delivery, wake tier',
+        'Alerts',
+        'Delivery',
+        'Wake tier',
     ]),
     page(D('i18n'), 'i18n/catalog', [
-        'Catalogs, locale resolution, error codes',
+        'Catalogs',
+        'Locale resolution',
+        'Error codes',
     ]),
 
     page(D('api-surfaces'), 'protocol/api', ['API surface to transport map']),
     page(D('networking'), 'protocol/api', [
-        'Connection and retry classes, transport security',
+        'Connection and retry classes',
+        'Transport security',
     ]),
     page('development/api-practices', 'protocol/api'),
     page(D('authentication'), 'protocol/identity', [
-        'Tokens, identity binding, auth flow',
+        'Tokens',
+        'Identity binding',
+        'Auth flow',
     ]),
     page(D('device-enrollment'), 'protocol/identity', ['Device enrollment']),
     page(D('transfer'), 'protocol/transfer', ['Transfer failure model']),
     page(D('transfer/upload'), 'protocol/transfer', ['Upload protocol']),
     page(D('transfer/download'), 'protocol/transfer', [
-        'Download, transfer scheduler',
+        'Download',
+        'Transfer scheduler',
     ]),
     page(D('transfer/durability'), 'protocol/transfer', [
-        'Storage durability, verify-before-destroy',
+        'Storage durability',
+        'Verify-before-destroy',
     ]),
-    page(D('sync'), 'protocol/transfer', ['Sync feed, auto-sync']),
+    page(D('sync'), 'protocol/transfer', ['Sync feed', 'Auto-sync']),
     page(D('share-links'), 'protocol/sharing', ['Share links']),
-    page(D('web-upload'), 'protocol/sharing', ['Upload links, guest drops']),
+    page(D('web-upload'), 'protocol/sharing', ['Upload links', 'Guest drops']),
     page(D('federation'), 'protocol/federation', [
-        'Federation trust, capability tokens',
+        'Federation trust',
+        'Capability tokens',
     ]),
 
     page(D('filesystem'), 'library/storage'),
     page(D('filesystem/client'), 'library/storage', [
-        'Client filesystem, local index',
+        'Client filesystem',
+        'Local index',
     ]),
     page(D('filesystem/maintenance'), 'library/storage', [
-        'Library self-maintenance, atomic-write granularity',
+        'Library self-maintenance',
+        'Atomic-write granularity',
     ]),
     page(D('local-gallery'), 'library/storage', ['Offline-first requirements']),
     page(D('import'), 'library/import-export'),
@@ -334,40 +358,56 @@ export const PAGES = [
         'Tethered camera import',
     ]),
     page(D('export'), 'library/import-export', [
-        'Plaintext export, archive format',
+        'Plaintext export',
+        'Archive format',
     ]),
     page(D('backup-recovery'), 'library/lifecycle', [
-        'Backup container, escrow, recovery paths',
+        'Backup container',
+        'Escrow',
+        'Recovery paths',
     ]),
-    page(D('organization'), 'library/lifecycle', ['Stacking, trash retention']),
-    page(D('search'), 'library/lifecycle', ['Search grammar, search index']),
+    page(D('organization'), 'library/lifecycle', [
+        'Stacking',
+        'Trash retention',
+    ]),
+    page(D('search'), 'library/lifecycle', ['Search grammar', 'Search index']),
     page(D('places'), 'library/lifecycle', [
-        'Places, map clustering, geocoding',
+        'Places',
+        'Map clustering',
+        'Geocoding',
     ]),
     page(D('people'), 'library/lifecycle', [
-        'Face clustering, people corrections',
+        'Face clustering',
+        'People corrections',
     ]),
     page(D('memories'), 'library/lifecycle', [
-        'Memory generators, memory state',
+        'Memory generators',
+        'Memory state',
     ]),
 
     page(D('filesystem/server'), 'server/storage', [
-        'Server filesystem, required services',
+        'Server filesystem',
+        'Required services',
     ]),
     page(D('quota'), 'server/storage', ['Quota accounting and enforcement']),
     page(D('authorization'), 'server/access', [
         'Lifecycle action set',
-        'Rate limits, freshness gates, server-side membership',
+        'Rate limits',
+        'Freshness gates',
+        'Server-side membership',
     ]),
     page(D('activity-log'), 'server/access', ['Account activity log']),
     page(D('moderation'), 'server/governance', [
-        'Moderation, reporting, blocklists',
+        'Moderation',
+        'Reporting',
+        'Blocklists',
     ]),
 
-    page(D('peering'), 'sdk/peering', ['LAN discovery, peer channel']),
+    page(D('peering'), 'sdk/peering', ['LAN discovery', 'Peer channel']),
 
     page(D('clients'), 'apps/shared', [
-        'Client validation duties, sandboxed decoder',
+        'Client validation duties',
+        'Sandboxed decoder',
     ]),
     page('development/visual-language', 'apps/shared', [
         'Brand and docs-site presentation',
@@ -380,7 +420,8 @@ export const PAGES = [
         'Damage scenarios',
     ]),
     page(D('threat-model/schema-rules'), 'assurance/threat-model', [
-        'Schema evolution, deprecation',
+        'Schema evolution',
+        'Deprecation',
     ]),
     page(D('threat-model/validation'), 'assurance/threat-model', [
         'Refuse-by-default validation invariants',
@@ -388,7 +429,8 @@ export const PAGES = [
 
     page('development/testing', 'process/quality', ['Test layers']),
     page('development/performance', 'process/quality', [
-        'Performance metrics, benchmarks',
+        'Performance metrics',
+        'Benchmarks',
     ]),
     page('development/supply-chain', 'process/quality', [
         'Supply-chain policy',

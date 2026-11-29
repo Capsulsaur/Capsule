@@ -8,7 +8,18 @@ const page = (line) =>
 
 test('parseMaturity reads only the frontmatter and rejects unknown values', () => {
     expect(parseMaturity(page('maturity: draft'))).toBe('draft');
-    expect(parseMaturity(page('maturity: "tentative"'))).toBe('tentative');
+    expect(parseMaturity(`\uFEFF${page('maturity: draft')}`)).toBe('draft');
+    expect(parseMaturity(page('maturity: draft').replace('---', '--- '))).toBe(
+        'draft',
+    );
+    for (const odd of [
+        'maturity : draft',
+        '"maturity": draft',
+        'maturity: !!str draft',
+        'maturity: draft2',
+        'maturity: "draft"',
+    ])
+        expect(() => parseMaturity(page(odd))).toThrow(/write maturity as/);
     expect(parseMaturity(page('tags: []'))).toBeUndefined();
     expect(() => parseMaturity(page('maturity: final'))).toThrow(/final/);
 });

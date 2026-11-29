@@ -14,17 +14,45 @@ import { COMPONENTS, PAGES, SUBSYSTEMS } from './docs-map.mjs';
 const ROOT = resolve(import.meta.dirname, '../../..');
 const CONTENT = resolve(ROOT, 'capsule-docs/src/content/docs');
 
-/** Slugs of every authored page under design/ and development/. */
+/** Crates that are bindings, harnesses or tooling: no design page describes them. */
+const UNMAPPED = [
+    'capsule-core-ffi',
+    'capsule-e2e',
+    'capsule-server/migration',
+    'capsule-test-postgres',
+    'capsule-wasm',
+    'xtask',
+];
+
+/**
+ * Slugs of every authored page under design/ and development/, by Starlight's
+ * own rule: its Markdown extensions, and no path segment starting with `_`.
+ */
 function authoredSlugs() {
     return ['design', 'development'].flatMap((section) =>
         readdirSync(resolve(CONTENT, section), { recursive: true })
-            .map(String)
-            .filter((path) => /\.mdx?$/.test(path))
+            .map((path) => String(path).replaceAll('\\', '/'))
+            .filter((path) =>
+                /\.(md|mdx|markdown|mdown|mkdn|mkd|mdwn)$/.test(path),
+            )
+            .filter((path) => !/(^|\/)_/.test(path))
             .map((path) =>
-                `${section}/${path.replaceAll('\\', '/')}`
-                    .replace(/\.mdx?$/, '')
+                `${section}/${path}`
+                    .replace(/\.\w+$/, '')
                     .replace(/\/index$/, ''),
             ),
+    );
+}
+
+/** The crates a manifest links normally or at build time, on any target. */
+function dependencies(manifest) {
+    const toml = Bun.TOML.parse(manifest);
+    return [toml, ...Object.values(toml.target ?? {})].flatMap((table) =>
+        ['dependencies', 'build-dependencies'].flatMap((kind) =>
+            Object.entries(table[kind] ?? {}).map(
+                ([name, spec]) => spec.package ?? name,
+            ),
+        ),
     );
 }
 
@@ -52,31 +80,66 @@ describe('the docs map', () => {
         ).toEqual([]);
     });
 
+    test('names pages whose file path is their slug', () => {
+        for (const slug of authoredSlugs())
+            expect(slug).toMatch(/^[a-z0-9/-]+$/);
+        for (const section of ['design', 'development'])
+            for (const path of readdirSync(resolve(CONTENT, section), {
+                recursive: true,
+            }).map(String))
+                if (path.endsWith('.md'))
+                    expect(
+                        readFileSync(resolve(CONTENT, section, path), 'utf8'),
+                        path,
+                    ).not.toMatch(/^---\n(?:(?!---).*\n)*slug:/);
+    });
+
+    test('maps or exempts every workspace crate', () => {
+        const { workspace } = Bun.TOML.parse(
+            readFileSync(resolve(ROOT, 'Cargo.toml'), 'utf8'),
+        );
+        const known = [...COMPONENTS.flatMap(({ dirs }) => dirs), ...UNMAPPED];
+        expect(workspace.members.filter((m) => !known.includes(m))).toEqual([]);
+    });
+
     test('orders components so every crate dependency points down', () => {
         const owner = new Map(
             COMPONENTS.flatMap((c) => c.dirs.map((dir) => [dir, c])),
         );
         for (const [dir, component] of owner) {
-            const manifest = readFileSync(
-                resolve(ROOT, dir, 'Cargo.toml'),
-                'utf8',
+            const names = dependencies(
+                readFileSync(resolve(ROOT, dir, 'Cargo.toml'), 'utf8'),
             );
-            const normal =
-                /^\[dependencies\]\n([\s\S]*?)(?=^\[|$(?![\s\S]))/m.exec(
-                    manifest,
+            for (const name of names) {
+                expect(UNMAPPED, `${dir} depends on ${name}`).not.toContain(
+                    name,
                 );
-            for (const [, name] of (normal?.[1] ?? '').matchAll(
-                /^([a-z][\w-]*)\s*[=.]/gm,
-            )) {
-                const target = owner.get(name);
-                if (target)
-                    expect(
-                        target.rank,
-                        `${dir} depends on ${name}`,
-                    ).toBeLessThanOrEqual(component.rank);
+                const rank = owner.get(name)?.rank ?? 0;
+                expect(rank, `${dir} depends on ${name}`).toBeLessThanOrEqual(
+                    component.rank,
+                );
             }
         }
     });
+});
+
+test('dependencies reads every form a manifest may use', () => {
+    expect(
+        dependencies(`
+[dependencies] # comment
+a = "1"
+"b" = { version = "1" }
+renamed = { package = "c", version = "1" }
+[dependencies.d]
+version = "1"
+[build-dependencies]
+e = "1"
+[target.'cfg(unix)'.dependencies]
+f = "1"
+[dev-dependencies]
+g = "1"
+`).sort(),
+    ).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
 });
 
 const component = (id, rank) => ({

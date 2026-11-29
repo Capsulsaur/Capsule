@@ -18,6 +18,7 @@ import {
     isDraftPost,
     postContractViolations,
 } from '../src/lib/blog-posts.mjs';
+import { LOCALE_KEYS } from '../src/lib/locales.mjs';
 import {
     auditDigest,
     auditStatus,
@@ -109,6 +110,21 @@ describe('docs pages', () => {
             )
             .map(({ rel }) => rel);
         expect(claimed).toEqual([]);
+    });
+
+    it('a translation of an unsettled page carries the same maturity', () => {
+        const bySlug = new Map(pages.map((page) => [page.rel, page.source]));
+        const mismatched = pages
+            .filter(({ rel, source }) => {
+                const english = bySlug.get(rel.replace(/^[^/]+\//, ''));
+                return (
+                    LOCALE_KEYS.includes(rel.split('/', 1)[0]) &&
+                    english !== undefined &&
+                    parseMaturity(english) !== parseMaturity(source)
+                );
+            })
+            .map(({ rel }) => rel);
+        expect(mismatched).toEqual([]);
     });
 
     it('no page still sets the retired status field', () => {

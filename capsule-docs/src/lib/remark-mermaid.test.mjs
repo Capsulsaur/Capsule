@@ -158,4 +158,22 @@ describe('linked nodes', () => {
             renderDiagram(`${FLOW}\n  click a "//evil.test/"`, 'd1', 'F'),
         ).toThrow(/site path/);
     });
+
+    it.each(['/\\evil.test/', '/\t/evil.test/', 'https://evil.test/'])(
+        'refuses the target %j',
+        (target) => {
+            expect(() =>
+                renderDiagram(`${FLOW}\n  click a "${target}"`, 'd1', 'F'),
+            ).toThrow(/site path/);
+        },
+    );
+
+    it.each(['click a href "/x/"', 'click a "/x/" "Tip"', 'click a "/x/";'])(
+        'refuses the unsupported form %s',
+        (line) => {
+            expect(() =>
+                renderDiagram(`${FLOW}\n  ${line}`, 'd1', 'F'),
+            ).toThrow(/write links as/);
+        },
+    );
 });

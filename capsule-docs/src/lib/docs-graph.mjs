@@ -68,6 +68,11 @@ export function mapFindings({ components, subsystems, pages }, tree) {
     for (const slug of duplicates(pages, (p) => p.slug))
         findings.push(`page ${slug} is declared twice`);
 
+    for (const dir of duplicates(
+        components.flatMap(({ dirs }) => dirs),
+        (d) => d,
+    ))
+        findings.push(`directory ${dir} belongs to two components`);
     for (const { id } of subsystems)
         if (!rank.has(componentOf(id)))
             findings.push(`subsystem ${id} names an unknown component`);
@@ -83,11 +88,16 @@ export function mapFindings({ components, subsystems, pages }, tree) {
         if (!known.has(subsystem))
             findings.push(`${slug} names unknown subsystem ${subsystem}`);
         for (const subject of owns) {
-            if (owners.has(subject))
+            const key = subject.toLowerCase();
+            if (subject.includes(','))
                 findings.push(
-                    `"${subject}" is owned by both ${owners.get(subject)} and ${slug}`,
+                    `${slug} owns "${subject}": list one subject each`,
                 );
-            owners.set(subject, slug);
+            if (owners.has(key))
+                findings.push(
+                    `"${subject}" is owned by both ${owners.get(key)} and ${slug}`,
+                );
+            owners.set(key, slug);
         }
         for (const need of needs ?? []) {
             const target = bySlug.get(need);

@@ -2,6 +2,8 @@
 // one is stable: it states the contract and is open to audit. Independent of
 // whether the code exists.
 
+import { normalize, splitFrontmatter } from './page-audit.mjs';
+
 /** @typedef {'draft' | 'tentative'} Maturity */
 
 /** @type {readonly [Maturity, ...Maturity[]]} */
@@ -21,15 +23,20 @@ export function maturityNotice(maturity) {
 
 /**
  * The maturity in a raw page's frontmatter, or undefined for a stable page.
+ * Only the plain spelling is accepted: anything YAML might read differently
+ * throws, so a draft can never be taken for a stable page.
  *
  * @param {string} source
  * @returns {Maturity | undefined}
  */
 export function parseMaturity(source) {
-    const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(source)?.[1] ?? '';
-    const value = /^maturity:\s*['"]?([a-z]+)/m.exec(block)?.[1];
-    if (value === undefined) return undefined;
+    const lines = splitFrontmatter(normalize(source))?.lines ?? [];
+    const line = lines.find((text) => /^["']?maturity["']?\s*:/.test(text));
+    if (line === undefined) return undefined;
+    const value = /^maturity: (\w+)$/.exec(line.trimEnd())?.[1];
     if (!MATURITIES.includes(/** @type {Maturity} */ (value)))
-        throw new Error(`unknown maturity "${value}"`);
+        throw new Error(
+            `write maturity as "maturity: ${MATURITIES.join('" or "maturity: ')}", not "${line}"`,
+        );
     return /** @type {Maturity} */ (value);
 }
