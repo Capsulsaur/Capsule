@@ -215,8 +215,7 @@ fn set_gradle_properties_version(input: &str, version: &str) -> Result<String> {
         .captures(&with_name)
         .context("capsule.versionCode not found")?
         .name("code")
-        .map(|m| m.as_str())
-        .unwrap_or_default()
+        .map_or_default(|m| m.as_str())
         .parse::<u64>()
         .context("capsule.versionCode is not an integer")?
         + 1;

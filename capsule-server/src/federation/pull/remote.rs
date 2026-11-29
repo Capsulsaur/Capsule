@@ -320,7 +320,7 @@ pub enum RemoteError {
     #[error("the peer could not be reached: {0}")]
     Unreachable(String),
     /// The peer answered a refusal the contract declares.
-    #[error("the peer refused with {status}{}", code.as_deref().map(|code| format!(" {code}")).unwrap_or_default())]
+    #[error("the peer refused with {status}{}", code.as_deref().map_or_default(|code| format!(" {code}")))]
     Refused {
         /// The status.
         status: u16,
@@ -559,7 +559,7 @@ impl PeerClient {
                 if status >= 500 {
                     RemoteError::Unreachable(format!(
                         "the peer failed with {status}{}",
-                        code.map(|code| format!(" {code}")).unwrap_or_default()
+                        code.map_or_default(|code| format!(" {code}"))
                     ))
                 } else {
                     RemoteError::Refused { status, code }

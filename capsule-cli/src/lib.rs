@@ -2213,8 +2213,7 @@ fn camera_command(command: CameraCommands) -> Result<()> {
                             outcome
                                 .error
                                 .as_deref()
-                                .map(|e| format!(": {e}"))
-                                .unwrap_or_default()
+                                .map_or_default(|e| format!(": {e}"))
                         );
                         println!("{}", line.yellow());
                     }

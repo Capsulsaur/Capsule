@@ -163,6 +163,10 @@ impl SyncConsumer {
         Ok(response.results.into_iter().map(decode_result).collect())
     }
 
+    #[allow(
+        clippy::result_large_err,
+        reason = "the error type is the generated client's"
+    )]
     async fn call_reannounce(
         &self,
         body: &rest::types::ReannounceRequest,

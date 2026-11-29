@@ -140,7 +140,7 @@ fn quadrant_means(image: &RgbaImage) -> (u32, u32, u32, u32) {
 /// Widen packed RGBA8 into the interleaved RGB `u16` the encoders take.
 fn to_rgb_u16(frame: &RgbaImage) -> RgbImage {
     let mut data = Vec::with_capacity(frame.rgba.len() / 4 * 3);
-    for px in frame.rgba.chunks_exact(4) {
+    for px in frame.rgba.as_chunks::<4>().0 {
         data.push(u16::from(px[0]) * 257);
         data.push(u16::from(px[1]) * 257);
         data.push(u16::from(px[2]) * 257);
@@ -601,7 +601,13 @@ fn decodes_every_supported_container_to_opaque_rgba8() {
             "the buffer is exactly w*h*4"
         );
         assert!(
-            decoded.image.rgba.chunks_exact(4).all(|px| px[3] == 255),
+            decoded
+                .image
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|px| px[3] == 255),
             "every decoded frame is opaque"
         );
         assert_eq!(decoded.orientation_applied, 1, "no tag, no transform");
@@ -854,7 +860,13 @@ fn an_avif_decodes_to_the_pixels_it_was_built_from_or_defers() {
     assert_eq!((decoded.width(), decoded.height()), (64, 48));
     assert_eq!(decoded.image.rgba.len(), 64 * 48 * 4);
     assert!(
-        decoded.image.rgba.chunks_exact(4).all(|px| px[3] == 255),
+        decoded
+            .image
+            .rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|px| px[3] == 255),
         "every decoded frame is opaque"
     );
     assert_eq!(decoded.orientation_applied, 1, "no tag, no transform");
@@ -1611,7 +1623,15 @@ fn arw_and_dng_decode_through_the_raw_pipeline() {
         assert_eq!(decoded.format, format);
         assert_eq!((decoded.width(), decoded.height()), (width, height));
         assert_eq!(decoded.image.rgba.len() as u32, width * height * 4);
-        assert!(decoded.image.rgba.chunks_exact(4).all(|px| px[3] == 255));
+        assert!(
+            decoded
+                .image
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|px| px[3] == 255)
+        );
         assert_eq!(decoded.orientation_applied, 1);
         assert_eq!(decoded.gamut, Gamut::Srgb);
 
@@ -1627,7 +1647,9 @@ fn arw_and_dng_decode_through_the_raw_pipeline() {
         let interior = decoded
             .image
             .rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
             .filter(|(i, _)| {
                 let (x, y) = (i % w, i / w);
@@ -3316,7 +3338,11 @@ fn the_downscale_preserves_flat_regions_and_stays_opaque() {
     let out = downscale_rgba8(&uniform, 16);
     assert_eq!((out.width, out.height), (16, 16));
     assert!(
-        out.rgba.chunks_exact(4).all(|px| px == [137, 42, 200, 255]),
+        out.rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|px| *px == [137, 42, 200, 255]),
         "a flat region survives an area average exactly"
     );
 
@@ -3692,7 +3718,7 @@ fn linked_codecs_add_the_avif_variant_and_the_preview_tier() {
     assert_eq!((back.width(), back.height()), (512, 384));
 
     // Each role is its own chain: the AVIF of a tier chains to that tier's JXL.
-    for pair in result.generated.chunks_exact(2) {
+    for pair in result.generated.as_chunks::<2>().0 {
         let link = crate::crypto::hash::hash_bytes(
             &crate::cbor::to_canonical_vec(&pair[0].manifest).expect("canonical CBOR"),
         );
@@ -4280,8 +4306,10 @@ fn the_downscale_accumulator_survives_crossing_u32_max() {
     assert!(
         reduced
             .rgba
-            .chunks_exact(4)
-            .all(|px| px == [200, 100, 50, 255]),
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|px| *px == [200, 100, 50, 255]),
         "a flat frame survives a 1172x row reduction exactly"
     );
 }

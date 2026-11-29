@@ -367,8 +367,7 @@ pub(crate) fn persist_stack(
         .iter()
         .find(|(_, r)| *r == MemberRole::Primary)
         .or_else(|| imported.first())
-        .map(|(u, _)| u.clone())
-        .unwrap_or_default();
+        .map_or_default(|(u, _)| u.clone());
 
     let stack_row = AssetStackRow {
         id: stack_id.to_string(),

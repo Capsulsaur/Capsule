@@ -432,7 +432,7 @@ pub fn summary(report: &EditReport) -> String {
             labels.join(", ")
         }
     };
-    let labels = report.labels.as_deref().map(list).unwrap_or_default();
+    let labels = report.labels.as_deref().map_or_default(list);
     let fix = |fix: &Option<FixReport>| {
         fix.as_ref().map_or_else(
             || "no location".to_owned(),
@@ -445,12 +445,9 @@ pub fn summary(report: &EditReport) -> String {
         "label-remove" => format!("It did not carry that label. Labels: {labels}."),
         "region-add" => format!(
             "Region {} added. Its labels: {labels}.",
-            report.region_id.map(short).unwrap_or_default()
+            report.region_id.map_or_default(short)
         ),
-        "region-delete" => format!(
-            "Region {} deleted.",
-            report.region_id.map(short).unwrap_or_default()
-        ),
+        "region-delete" => format!("Region {} deleted.", report.region_id.map_or_default(short)),
         "capture-time" => format!(
             "Capture time now {}; the original's {} is kept.",
             report.capture_timestamp.as_deref().unwrap_or("(unset)"),
@@ -461,12 +458,8 @@ pub fn summary(report: &EditReport) -> String {
         ),
         _ => format!(
             "Location now {}; the original's {} is kept.",
-            report.location.as_ref().map(fix).unwrap_or_default(),
-            report
-                .location_imported
-                .as_ref()
-                .map(fix)
-                .unwrap_or_default()
+            report.location.as_ref().map_or_default(fix),
+            report.location_imported.as_ref().map_or_default(fix)
         ),
     }
 }

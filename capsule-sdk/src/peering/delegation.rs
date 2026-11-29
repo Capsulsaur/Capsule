@@ -650,8 +650,7 @@ impl OriginLedger {
         let held_deletes = self
             .delegations
             .remove(&sealed.asset_id)
-            .map(|previous| previous.held_deletes)
-            .unwrap_or_default();
+            .map_or_default(|previous| previous.held_deletes);
         tracing::info!(
             asset_id = %sealed.asset_id,
             delegate = %sealed.delegate,
