@@ -146,6 +146,12 @@ jobs:
           merge-multiple: true
       - name: Generate release notes
         run: convco changelog -m 1 --unreleased "${{ needs.detect.outputs.version }}" > NOTES.md
+      # The exact version, which the docs domain redirects to its minor's docs, so this link
+      # and the one `capsule docs` prints are the same.
+      - name: Link this version's docs
+        run: |
+          printf '\nDocs for this version: https://capsule.justinchung.net/v/%s/\n' \
+            "${{ needs.detect.outputs.version }}" >> NOTES.md
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -164,11 +170,14 @@ jobs:
   # (a token without the `workflow` permission may not push a ref that changes workflow files),
   # and the docs build reads nothing there. A patch release adds a commit to the same branch; a
   # push that is not a fast-forward fails rather than rewriting a version. Runs only after the
-  # release is published, so no version appears for a release that failed.
+  # release is published. Until the deployment answers, the docs domain shows master's docs for
+  # this version (capsule-docs/src/lib/docs-router.mjs), so the job waits for it and fails if it
+  # never comes: nothing else would report that.
   docs-version:
     name: Freeze the docs for this version
     needs: [detect, publish]
-    if: ${{ needs.detect.outputs.release == 'true' }}
+    # A pre-release (X.Y.Z-rc.1) would freeze, and then be served as, release X.Y's docs.
+    if: ${{ needs.detect.outputs.release == 'true' && !contains(needs.detect.outputs.version, '-') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -197,3 +206,20 @@ jobs:
           commit="$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "docs: v${version}" -m "Release commit: ${release}")"
           git push origin "${commit}:${ref}"
           echo "Pushed ${commit} to ${ref}"
+      - name: Wait for the docs domain to serve it
+        run: |
+          set -euo pipefail
+          version="${{ needs.detect.outputs.version }}"
+          url="https://capsule.justinchung.net/v/$(echo "$version" | cut -d. -f1,2)/"
+          # The footer of a release build links its exact tag. No redirects followed: before the
+          # deployment exists this URL redirects to master's docs.
+          for _ in $(seq 60); do
+            page="$(curl -fsS --max-time 20 "$url" || true)"
+            if grep -qF "/releases/tag/v${version}\"" <<<"$page"; then
+              echo "$url serves v${version}"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::$url does not serve v${version}. In the Cloudflare Pages project 'capsule', check that preview branches include docs/v* and that the branch's build succeeded."
+          exit 1
