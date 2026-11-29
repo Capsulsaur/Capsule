@@ -31,6 +31,7 @@ jobs:
       docs-truth: ${{ steps.filter.outputs.docs-truth }}
       markdown: ${{ steps.filter.outputs.markdown }}
       shell: ${{ steps.filter.outputs.shell }}
+      workflows: ${{ steps.filter.outputs.workflows }}
       kotlin: ${{ steps.filter.outputs.kotlin }}
       swift: ${{ steps.filter.outputs.swift }}
     steps:
@@ -185,14 +186,25 @@ jobs:
               - 'mise.toml'
               - 'mise-tasks/**'
               - '.github/workflows/ci.yml'
-            # What `lint-check-shell` reads, plus mise.toml for the shellcheck and
-            # actionlint pins. Same set as hk.pkl's `lint-check-shell` glob; keep the
+            # What `lint-check-shell` reads, plus mise.toml for the shellcheck,
+            # actionlint and zizmor pins. Same set as hk.pkl's `lint-check-shell` glob; keep the
             # two in step.
             shell:
               - 'mise-tasks/**'
               - 'scripts/**'
               - '**/*.sh'
               - '.github/workflows/**'
+              - '.github/actions/**'
+              - '.github/dependabot.yml'
+              - '.github/actionlint.yaml'
+              - 'mise.toml'
+            # What the online audit reads, with its script and its pin: a step of the `shell` job,
+            # so every path here is in `shell` too.
+            workflows:
+              - '.github/workflows/**'
+              - '.github/actions/**'
+              - '.github/dependabot.yml'
+              - 'mise-tasks/audit-workflows'
               - 'mise.toml'
             swift:
               - 'capsule-swift/**'
@@ -829,10 +841,11 @@ jobs:
       - name: Check (markdown lint)
         run: mise run check-md
 
-  # shellcheck over the shell scripts and actionlint over every workflow (#1343). The two
-  # tools are [tools] pins, and MISE_AUTO_INSTALL is off, so they are asked for by name.
+  # shellcheck over the shell scripts, actionlint over every workflow (#1343) and zizmor over
+  # .github/. The tools are [tools] pins, and MISE_AUTO_INSTALL is off, so they are asked for by
+  # name. The online audit is a step of its own: an API outage is then told from a finding.
   shell:
-    name: Shell + workflows (shellcheck + actionlint)
+    name: Shell + workflows (shellcheck + actionlint + zizmor)
     needs: changes
     if: ${{ needs.changes.outputs.shell == 'true' }}
     runs-on: ubuntu-latest
@@ -840,12 +853,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up mise (task runner + shellcheck + actionlint)
+      - name: Set up mise (task runner + shellcheck + actionlint + zizmor)
         uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
-          install_args: shellcheck actionlint
-      - name: Check (shellcheck + actionlint)
+          install_args: shellcheck actionlint zizmor
+      - name: Check (shellcheck + actionlint + zizmor)
         run: mise run lint-check-shell
+      - name: Audit the workflows online (zizmor)
+        if: ${{ needs.changes.outputs.workflows == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mise run audit-workflows
 
   kotlin:
     name: Kotlin (ktlint + detekt)

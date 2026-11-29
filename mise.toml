@@ -48,6 +48,9 @@ zig = "0.15.2"
 # over every `run:` block). actionlint below 1.7.12 rejects the `macos-26` runner label.
 shellcheck = "0.11.0"
 actionlint = "1.7.12"
+# The security half of the same gate: zizmor over .github/ (unpinned actions, template injection,
+# broad permissions), offline in `lint-check-shell` and online in `audit-workflows`.
+zizmor = "1.33.1"
 
 [env]
 # Curated clippy lint set, applied `--workspace` so every crate gets identical rules

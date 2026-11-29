@@ -2,7 +2,8 @@ name: Scheduled tests
 
 # The testing plan's slow tiers, too long for a pull request: coverage-guided fuzzing of every
 # capsule-core decoder and the server's manifest parser, mutation testing of the CRDT, transfer
-# and provenance code, and the property suites at soak depth. Nightly on master, or on demand.
+# and provenance code, and the property suites at soak depth. Also the online workflow audit,
+# which an advisory published after a merge can fail. Nightly on master, or on demand.
 # A separate workflow rather than a `schedule:` on ci.yml, whose `ci-<ref>` concurrency group
 # would let a nightly run and a push to master cancel each other.
 on:
@@ -196,3 +197,22 @@ jobs:
         with:
           name: kill-anywhere-logs-${{ matrix.shard }}
           path: target/kill-anywhere-logs/
+
+  # Dependabot alerts skip actions pinned to a commit, so nothing else reports an advisory
+  # against one between changes to the workflows.
+  audit-workflows:
+    name: Workflows (zizmor, online)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up mise (task runner + zizmor)
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install_args: zizmor
+      - name: Audit the workflows online
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mise run audit-workflows
