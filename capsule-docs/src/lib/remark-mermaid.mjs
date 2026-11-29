@@ -11,6 +11,8 @@
 //   ```
 //
 // The `title` is required: it is the figure's caption and accessible name.
+// A `click <node> "/path/"` line links a node; beautiful-mermaid has no links of
+// its own, so the line is taken out before rendering and the node wrapped after.
 import { createHash } from 'node:crypto';
 import { renderMermaidSVG } from 'beautiful-mermaid';
 
@@ -81,6 +83,53 @@ export function withHouseClasses(source) {
     ].join('\n');
 }
 
+const CLICK = /^\s*click\s+([\w-]+)\s+"([^"]+)"\s*$/;
+
+/**
+ * A diagram's source without its `click` lines, and the node links they declare.
+ *
+ * @param {string} source
+ * @returns {{ diagram: string, links: Map<string, string> }}
+ */
+export function takeLinks(source) {
+    /** @type {Map<string, string>} */
+    const links = new Map();
+    const diagram = source
+        .split('\n')
+        .filter((line) => {
+            const match = CLICK.exec(line);
+            if (!match) return true;
+            if (!/^\/(?!\/)/.test(match[2])) {
+                throw new Error(
+                    `click ${match[1]} must link a site path, not ${match[2]}`,
+                );
+            }
+            links.set(match[1], match[2]);
+            return false;
+        })
+        .join('\n');
+    return { diagram, links };
+}
+
+/**
+ * Wrap each linked node of a rendered diagram in its link.
+ *
+ * @param {string} svg
+ * @param {string} id The diagram's id, which prefixes its node ids.
+ * @param {Map<string, string>} links
+ */
+function linkNodes(svg, id, links) {
+    let result = svg;
+    for (const [node, href] of links) {
+        const start = result.indexOf(`<g class="node" data-id="${id}-${node}"`);
+        if (start === -1) throw new Error(`click names unknown node ${node}`);
+        // A node group holds only shapes and text, never another group.
+        const end = result.indexOf('</g>', start) + '</g>'.length;
+        result = `${result.slice(0, start)}<a href="${escapeHtml(href)}">${result.slice(start, end)}</a>${result.slice(end)}`;
+    }
+    return result;
+}
+
 /**
  * Render one diagram to self-contained inline SVG: no remote font import, its
  * stylesheet scoped to this SVG, and its element ids prefixed so several
@@ -92,29 +141,30 @@ export function withHouseClasses(source) {
  * @returns {string}
  */
 export function renderDiagram(source, id, label) {
-    const svg = renderMermaidSVG(withHouseClasses(source), {
+    const { diagram, links } = takeLinks(source);
+    const svg = renderMermaidSVG(withHouseClasses(diagram), {
         ...COLORS,
         font: 'Geist',
         // The figure card supplies the margin.
         padding: 16,
         transparent: true,
     });
-    return (
-        svg
-            // The renderer imports its font from Google Fonts; the page already
-            // serves Geist itself.
-            .replace(/^\s*@import url\([^)]*\);\s*$/gm, '')
-            // Inline SVG shares the page's stylesheet scope: confine its rules.
-            .replace(/^(\s*)svg \{/m, `$1#${id} {`)
-            .replace(/^(\s*)text \{/m, `$1#${id} text {`)
-            .replace(/\bid="([^"]+)"/g, `id="${id}-$1"`)
-            .replace(/url\(#([^)]+)\)/g, `url(#${id}-$1)`)
-            .replace(/href="#([^"]+)"/g, `href="#${id}-$1"`)
-            .replace(
-                /^<svg /,
-                `<svg id="${id}" role="img" aria-label="${label}" `,
-            )
-    );
+    const scoped = svg
+        // The renderer imports its font from Google Fonts; the page already
+        // serves Geist itself.
+        .replace(/^\s*@import url\([^)]*\);\s*$/gm, '')
+        // Inline SVG shares the page's stylesheet scope: confine its rules.
+        .replace(/^(\s*)svg \{/m, `$1#${id} {`)
+        .replace(/^(\s*)text \{/m, `$1#${id} text {`)
+        .replace(/\bid="([^"]+)"/g, `id="${id}-$1"`)
+        .replace(/url\(#([^)]+)\)/g, `url(#${id}-$1)`)
+        .replace(/href="#([^"]+)"/g, `href="#${id}-$1"`)
+        .replace(
+            /^<svg /,
+            // An image hides its links from assistive technology.
+            `<svg id="${id}" role="${links.size > 0 ? 'group' : 'img'}" aria-label="${label}" `,
+        );
+    return linkNodes(scoped, id, links);
 }
 
 /**

@@ -484,6 +484,14 @@ header.header {
     margin-inline: auto;
 }
 
+.sl-markdown-content .diagram svg a {
+    cursor: pointer;
+}
+
+.sl-markdown-content .diagram svg a:is(:hover, :focus-visible) text {
+    text-decoration: underline;
+}
+
 .sl-markdown-content figure.diagram figcaption {
     margin-block-start: 0.5rem;
     color: var(--sl-color-gray-3);

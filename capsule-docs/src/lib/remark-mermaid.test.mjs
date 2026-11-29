@@ -133,3 +133,29 @@ describe('remarkMermaid', () => {
         ).toThrow(/page\.md: mermaid diagram "Broken" failed to render/);
     });
 });
+
+describe('linked nodes', () => {
+    const LINKED = `${FLOW}\n  click a "/design/clients/"`;
+
+    it('wraps the node in its link and stops hiding it as an image', () => {
+        const svg = renderDiagram(LINKED, 'd1', 'Flow');
+        expect(svg).toMatch(
+            /<a href="\/design\/clients\/"><g class="node" data-id="d1-a"[\s\S]*?<\/g><\/a>/,
+        );
+        expect(svg).toContain('role="group"');
+        expect(svg.match(/<a /g)).toHaveLength(1);
+    });
+
+    it('leaves a diagram without links an image', () => {
+        expect(renderDiagram(FLOW, 'd1', 'Flow')).toContain('role="img"');
+    });
+
+    it('refuses an unknown node and an external target', () => {
+        expect(() =>
+            renderDiagram(`${FLOW}\n  click zz "/x/"`, 'd1', 'F'),
+        ).toThrow(/unknown node zz/);
+        expect(() =>
+            renderDiagram(`${FLOW}\n  click a "//evil.test/"`, 'd1', 'F'),
+        ).toThrow(/site path/);
+    });
+});
