@@ -11,24 +11,24 @@ only over its REST contract. What crosses that contract is the subject of
 
 ## Dependencies
 
-```mermaid title="Each app links the shared Rust core through its platform's binding; the server meets clients only over REST"
+```mermaid title="Components and what each depends on; select one to open its index page"
 flowchart TB
   swift[capsule-swift]:::client
   android[capsule-android]:::client
-  web[capsule-web]:::client
   cli[capsule-cli]:::client
+  web[capsule-web]:::client
   ffi[capsule-core-ffi]:::accent
   kotlin[capsule-core-kotlin]:::accent
   wasm[capsule-wasm]:::accent
   sdk[capsule-sdk]
   library[capsule-library]
-  ptpip[ptpip-rs]
   core[capsule-core]
-  rawshift[Rawshift]:::external
-  chromahash[Chromahash]:::external
+  i18n[capsule-i18n]
+  ptpip[ptpip-rs]
   server[capsule-server]:::server
   pg[(Postgres)]:::store
   blobs[(Blob store)]:::store
+  rawshift[Rawshift]:::external
 
   swift --> ffi
   android --> kotlin
@@ -38,23 +38,33 @@ flowchart TB
   kotlin --> sdk
   wasm --> core
   sdk --> library
+  sdk --> i18n
   library --> core
   library --> ptpip
   core --> rawshift
-  core --> chromahash
-  sdk -- ciphertext over REST --> server
+  sdk -. REST .-> server
   server --> core
+  server --> i18n
   server --> pg
   server --> blobs
+
+  click swift "/design/apps/"
+  click android "/design/apps/"
+  click cli "/design/apps/"
+  click web "/design/apps/"
+  click sdk "/design/sdk/"
+  click library "/design/library/"
+  click ptpip "/design/library/"
+  click core "/design/core/"
+  click i18n "/design/i18n/"
+  click server "/design/server/"
 ```
 
-An arrow points from a component to what it depends on, through the path that carries the
-architecture: each app reaches the shared Rust through a binding for its platform (the accent
-nodes), the CLI directly, and the server is a separate binary the SDK reaches only over REST. Shorter links that skip a step
-(the CLI and the Apple binding also linking `capsule-library` directly, and the SDK, the CLI, the server and
-`xtask` using `capsule-i18n`) are left out. One link is a build step rather than a dependency: Spargen generates
-the SDK's REST client from the OpenAPI document the server emits, so the client cannot drift from
-the contract.
+An arrow points from a component to what it depends on. A dependency already implied by a longer
+path is not drawn (the CLI also links `capsule-library` directly, for example). A test compares the
+arrows between crates with their manifests. The dotted arrow is the wire: the SDK's REST client is
+generated from the OpenAPI document the server emits, and neither links the other. What crosses the
+wire is [](/design/protocol/).
 
 ## Components
 
