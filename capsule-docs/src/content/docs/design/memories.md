@@ -4,13 +4,15 @@ description: On This Day, trips, people and birthday memories generated on devic
 audit: none
 ---
 
-A **memory** is a titled, ordered set of assets the app offers without being asked: the photos from this day in past years, a trip, a person over the years, a birthday. Memories are generated on the client from the local index ([](/design/local-gallery/)); the server never sees one and cannot tell that one exists. This page owns the generators, their determinism and the state that syncs. Widgets that show a memory are owned by [](/design/platform-integrations/#widgets).
-
-**Status.** Planned. No generator exists. Generation belongs in `capsule-library::memories`.
+- **G1.** A **memory** is a titled, ordered set of assets the app offers without being asked: the photos from this day in past years, a trip, a person over the years, a birthday.
+- **G2.** Memories are generated on the client from the local index ([](/design/local-gallery/)); the server never sees one and cannot tell that one exists.
+- **G3.** This page owns the generators, their determinism and the state that syncs. Widgets that show a memory are owned by [](/design/platform-integrations/#widgets).
+- **G4. Status.** Planned. No generator exists.
+- **G5.** Generation belongs in `capsule-library::memories`.
 
 ## Generators
 
-Each generator is a pure function of `(local index, today's local date, library settings)`. Given the same inputs, every device produces the same memories with the same ids, so a memory seen on the phone is already seen on the laptop.
+- **M1.** Each generator is a pure function of `(local index, today's local date, library settings)`. Given the same inputs, every device produces the same memories with the same ids.
 
 | Generator       | Members                                                                                                                                                                               | Shown                                                       |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
@@ -19,20 +21,24 @@ Each generator is a pure function of `(local index, today's local date, library 
 | **Person**      | A named person's assets ([](/design/people/)), sampled evenly across the years they appear in                                                                                         | At most once per person per quarter                         |
 | **Birthday**    | A named person with a `birth_date`: their assets spread evenly across years                                                                                                           | From 3 days before the birthday through the day             |
 
-- **Ids.** A memory's id is UUIDv5 of `(generator, key)`, where the key is the date, trip span or `person_id`. The id never reveals a creation time, and two devices derive the same id.
-- **Catch-up.** A generator evaluates every day since it last ran, so a week without opening the app still produces that week's On This Day memories.
-- **Selection.** Within a memory, assets are ordered by capture time. Rejected assets ([](/design/organization/#culling)) and non-primary stack members are left out; picks and high ratings are preferred when the set is trimmed to its size cap of 60.
-- **Home.** The home cluster is the place cluster holding the most assets over the last 365 days. A user-set home overrides it.
+- **M2. Ids.** A memory's id is UUIDv5 of `(generator, key)`, where the key is the date, trip span or `person_id`.
+- **M3.** The id never reveals a creation time, and two devices derive the same id.
+- **M4. Catch-up.** A generator evaluates every day since it last ran, so a week without opening the app still produces that week's On This Day memories.
+- **M5. Selection.** Within a memory, assets are ordered by capture time.
+- **M6.** Rejected assets ([](/design/organization/#culling)) and non-primary stack members are left out; picks and high ratings are preferred when the set is trimmed to its size cap of 60.
+- **M7. Home.** The home cluster is the place cluster holding the most assets over the last 365 days.
+- **M8.** A user-set home overrides it.
 
 ## Exclusions
 
-- Hidden and trashed assets are never members, and a memory never reveals that one exists ([](/design/organization/#hidden-assets)).
-- A hidden person ([](/design/people/#corrections)) never gets a person or birthday memory.
-- A user may exclude a person, a place or a date range from all memories. Exclusions apply before generation.
+- **X1.** Hidden and trashed assets are never members, and a memory never reveals that one exists ([](/design/organization/#hidden-assets)).
+- **X2.** A hidden person ([](/design/people/#corrections)) never gets a person or birthday memory.
+- **X3.** A user may exclude a person, a place or a date range from all memories.
+- **X4.** Exclusions apply before generation.
 
 ## Synced State
 
-The library-settings document ([](/design/metadata/#the-library-settings-document)) holds the `memories` section, LWW per memory id:
+- **S1.** The library-settings document ([](/design/metadata/#the-library-settings-document)) holds the `memories` section, LWW per memory id:
 
 ```rust
 MemoryState {
@@ -42,7 +48,8 @@ MemoryState {
 }
 ```
 
-A **saved** memory is a snapshot: it keeps its members even if a later generator run would choose differently, and it is never regenerated away. Exclusions and the home override live in the same section.
+- **S2.** A **saved** memory is a snapshot: it keeps its members even if a later generator run would choose differently, and it is never regenerated away.
+- **S3.** Exclusions and the home override live in the same section.
 
 ## Failure Modes
 
@@ -61,7 +68,7 @@ A **saved** memory is a snapshot: it keeps its members even if a later generator
 
 Tiers per [](/design/principles/#validation-tiers).
 
-- **Determinism (unit).** The same index and date give the same memories and ids on every run and in any asset order.
-- **Catch-up (unit).** A run after a gap of _n_ days produces every On This Day memory those days would have.
-- **Exclusions (unit).** Hidden and trashed assets, hidden people and user exclusions never appear.
-- **Saved snapshot (unit).** A saved memory keeps its members after a regeneration that would change them.
+- **V1. Determinism (unit).** The same index and date give the same memories and ids on every run and in any asset order.
+- **V2. Catch-up (unit).** A run after a gap of _n_ days produces every On This Day memory those days would have.
+- **V3. Exclusions (unit).** Hidden and trashed assets, hidden people and user exclusions never appear.
+- **V4. Saved snapshot (unit).** A saved memory keeps its members after a regeneration that would change them.

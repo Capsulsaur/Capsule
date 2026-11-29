@@ -4,15 +4,10 @@ description: The local search index, the query grammar and its chips, typo-toler
 audit: none
 ---
 
-Search runs **on the device, over the device's own catalog**. The server holds only ciphertext and
-cannot evaluate a query, so it has no search surface ([](/design/api-surfaces/)). This page owns the
-query grammar, the search index and the suggester. The predicate tree a query compiles to is owned
-by [](/design/organization/#smart-album-definition-schema); place resolution by [](/design/places/);
-embeddings by [](/design/ai/).
-
-The load-bearing rule: **a query, a chip row and a smart album are one value.** The text grammar
-and the chips are two renderings of one AST, and the AST compiles into the same predicate a smart
-album stores, so "save this search as a smart album" is a copy, not a translation.
+- **G1.** Search runs **on the device, over the device's own catalog**. The server holds only ciphertext and cannot evaluate a query, so it has no search surface ([](/design/api-surfaces/)).
+- **G2.** This page owns the query grammar, the search index and the suggester.
+- **G3.** The predicate tree a query compiles to is owned by [](/design/organization/#smart-album-definition-schema); place resolution by [](/design/places/); embeddings by [](/design/ai/).
+- **G4. One value:** a query, a chip row and a smart album are one value. The text grammar and the chips are two renderings of one AST, and the AST compiles into the same predicate a smart album stores, so "save this search as a smart album" is a copy, not a translation.
 
 ## Where It Lives
 
@@ -23,90 +18,53 @@ album stores, so "save this search as a smart album" is a copy, not a translatio
 | Search index, suggester, query execution, recent searches | `capsule-library::search`              | Planned                                                                       |
 | Semantic ranking                                          | `capsule-core::ml` (`semantic_search`) | Implemented against the fixture runner only ([](/design/ai/#semantic-search)) |
 
-The grammar lives in the stateless core so the CLI, the FFI and the wasm build parse identically.
-The index lives in `capsule-library`, beside the catalog it indexes. Apps reach both through the
-FFI as four verbs, matching the Swift `SearchPort` (`search.query`, `search.suggest`,
-`search.recent`, `search.clear_recent`). The CLI is the reference client: every verb, plus an
-`explain` verb that prints the AST, its canonical text and the compiled predicate, is reachable
-with `--json`.
-
-**Today** no Rust search exists. The Swift search screen filters the timeline in memory
-(`FeatureSearch/Sources/SearchViewModel.swift`), and `SearchPort` has only a mock that scans at
-most 20,000 assets (`CapsuleMock/Sources/MockSearchPort.swift`). Android has no search surface.
+- **A1.** The grammar lives in the stateless core: the CLI, the FFI and the wasm build parse identically.
+- **A2.** The index lives in `capsule-library`, beside the catalog it indexes.
+- **A3.** Apps reach both through the FFI as four verbs, matching the Swift `SearchPort` (`search.query`, `search.suggest`, `search.recent`, `search.clear_recent`).
+- **A4.** The CLI is the reference client: every verb, plus an `explain` verb that prints the AST, its canonical text and the compiled predicate, is reachable with `--json`.
 
 ## The Index
 
-The index is **derived state**: rebuildable from the sidecars, the album and stack records and the
-place-name cache, never synced, never backed up and never sent anywhere. It has two parts.
+- **I1.** The index is **derived state**: rebuildable from the sidecars, the album and stack records and the place-name cache, never synced, never backed up and never sent anywhere.
+- **I2.** The index has two parts.
 
 ### Full-Text: FTS5 Trigram
 
-SQLite FTS5 tables with the `trigram` tokenizer (`case_sensitive 0`, `remove_diacritics 1`) live in
-the catalog database ([](/design/filesystem/client/#desktop-library-layout)). The SQLite build is
-the one `capsule-library` bundles (3.46.0, FTS5 enabled), so every platform runs the same engine and
-none depends on its OS's SQLite.
-
-- **Two tables, not one row per asset.** A _vocabulary_ table holds each distinct searchable name
-  once (a label, a person, an album name, a place name, a camera or lens) with its kind and the id
-  it resolves to. A _caption_ table holds captions, the only free text that is per asset. A name
-  is never copied into one row per asset that carries it, so the index grows with the number of
-  distinct names and captions, not with the library.
-- **Why trigram.** It matches any substring of three or more characters, including inside words and
-  in scripts written without spaces (Chinese, Japanese, Thai), with no word segmenter and no
-  per-language stemmer.
-- **Short fragments are scanned, within a cap.** A trigram `MATCH` cannot find a fragment of one or
-  two characters, and most Chinese and Japanese words are that short. Such a fragment is matched by
-  a scan instead: `instr` over the core's folding (registered as an SQL function) of each row of the
-  vocabulary table, then of the caption table. The scan stops after **20,000 rows examined or
-  50 ms**, whichever comes first, enforced by SQLite's progress handler. A scan the cap stops returns
-  what it found, and the result header says more may match. Its hits are candidates like any FTS
-  hit. The suggester does not cover this case: it matches only a prefix of a vocabulary key, never
-  a word inside a key or a caption.
-- **Always parameterised.** A query string is built from parsed tokens, each one emitted as an FTS5
-  string with `"` doubled, and bound as a parameter. Raw user input is never spliced into a
-  `MATCH` expression or into SQL.
-- **A prefilter, not the judge.** FTS5's folding is SQLite's. Smart-album membership must be
-  identical on every device ([](/design/organization/#smart-album-definition-schema)), so an FTS
-  hit is a candidate that the core's own `text` term evaluation confirms. A candidate the core
-  rejects is dropped.
-
-Structured axes (dates, rating, cull, media kind, album, location) are not in FTS at all. They are
-B-tree indexes on the catalog's existing projections.
+- **F1.** SQLite FTS5 tables with the `trigram` tokenizer (`case_sensitive 0`, `remove_diacritics 1`) live in the catalog database ([](/design/filesystem/client/#desktop-library-layout)).
+- **F2.** The SQLite build is the one `capsule-library` bundles (3.46.0, FTS5 enabled): every platform runs the same engine and none depends on its OS's SQLite.
+- **F3. Two tables, not one row per asset.** A _vocabulary_ table holds each distinct searchable name once (a label, a person, an album name, a place name, a camera or lens) with its kind and the id it resolves to.
+- **F4.** A _caption_ table holds captions, the only free text that is per asset.
+- **F5.** A name is never copied into one row per asset that carries it.
+- **F6. Trigram matching.** The tokenizer matches any substring of three or more characters, including inside words and in scripts written without spaces (Chinese, Japanese, Thai), with no word segmenter and no per-language stemmer.
+- **F7. Short fragments are scanned, within a cap.** A trigram `MATCH` cannot find a fragment of one or two characters. Such a fragment is matched by a scan instead: `instr` over the core's folding (registered as an SQL function) of each row of the vocabulary table, then of the caption table.
+- **F8.** The scan stops after **20,000 rows examined or 50 ms**, whichever comes first, enforced by SQLite's progress handler.
+- **F9.** A scan the cap stops returns what it found, and the result header says more may match. The scan's hits are candidates like any FTS hit. The suggester does not cover this case: it matches only a prefix of a vocabulary key, never a word inside a key or a caption.
+- **F10. Always parameterised.** A query string is built from parsed tokens, each one emitted as an FTS5 string with `"` doubled, and bound as a parameter.
+- **F11.** Raw user input is never spliced into a `MATCH` expression or into SQL.
+- **F12. A prefilter, not the judge.** FTS5's folding is SQLite's.
+- **F13.** Smart-album membership must be identical on every device ([](/design/organization/#smart-album-definition-schema)), so an FTS hit is a candidate that the core's own `text` term evaluation confirms.
+- **F14.** A candidate the core rejects is dropped.
+- **F15.** Structured axes (dates, rating, cull, media kind, album, location) are not in FTS at all. They are B-tree indexes on the catalog's existing projections.
 
 ### Suggestions: fst
 
-A memory-mapped `fst` map (an immutable finite-state transducer) holds every vocabulary key,
-case-folded and stripped of diacritics, mapped to its vocabulary id. It answers **fuzzy prefix**
-lookups with a Levenshtein automaton intersected with the map, which is how `@ana` finds `Anna`
-and `bech` finds `beach`.
-
-- **Edit budget.** 0 edits for a fragment of 1–3 characters, 1 for 4–7, 2 for 8 or more. A
-  transposition counts as one edit. The automaton is built from a precomputed parametric DFA,
-  whose construction is linear in the fragment and cannot blow up; a fragment longer than 64
-  characters gets no fuzzy expansion.
-- **Ranking.** Candidates are ordered by edit distance, then by kind (people, labels, places,
-  albums, cameras), then by how many visible assets carry them, then by key bytes. The order is
-  total, so the same library gives the same suggestions everywhere.
-- **One pass per edit distance.** The map streams matches in key order, not rank order, so a
-  lookup never truncates the stream. It runs the automaton for distance 0, then 1, then 2, up to
-  the fragment's budget, and skips keys an earlier pass found. Each pass feeds a bounded selection
-  of the best 256 under the order above. The lookup stops after the first pass that leaves 256
-  candidates, since no candidate at a greater distance can outrank them. A lookup visits at most
-  65,536 keys across its passes; when that cap stops a pass, the suggestions are what the
-  selection holds and are marked incomplete.
-- **Updates.** The map is immutable. New and removed keys go to a small in-memory delta, and the
-  catalog keeps a per-key count; a key whose count is zero is filtered out. The map is rebuilt in
-  the background when the delta passes 4,096 keys or the device is idle, written to a temporary
-  file and renamed into place, then remapped.
-- **Never rewritten in place.** A mapped file is only ever replaced by rename, so a live mapping
-  never sees a truncated file. On open the file's header (magic, format version, key count,
-  checksum) is validated before mapping. A missing, short or corrupt file is rebuilt from the
-  vocabulary table, and suggestions fall back to FTS until it is.
+- **S1.** A memory-mapped `fst` map (an immutable finite-state transducer) holds every vocabulary key, case-folded and stripped of diacritics, mapped to its vocabulary id.
+- **S2.** The map answers **fuzzy prefix** lookups with a Levenshtein automaton intersected with the map, which is how `@ana` finds `Anna` and `bech` finds `beach`.
+- **S3. Edit budget.** 0 edits for a fragment of 1–3 characters, 1 for 4–7, 2 for 8 or more.
+- **S4.** A transposition counts as one edit.
+- **S5.** The automaton is built from a precomputed parametric DFA, whose construction is linear in the fragment and cannot blow up; a fragment longer than 64 characters gets no fuzzy expansion.
+- **S6. Ranking.** Candidates are ordered by edit distance, then by kind (people, labels, places, albums, cameras), then by how many visible assets carry them, then by key bytes.
+- **S7.** The order is total, so the same library gives the same suggestions everywhere.
+- **S8. One pass per edit distance.** The map streams matches in key order, not rank order, so a lookup never truncates the stream. It runs the automaton for distance 0, then 1, then 2, up to the fragment's budget, and skips keys an earlier pass found. Each pass feeds a bounded selection of the best 256 under the order above. The lookup stops after the first pass that leaves 256 candidates, since no candidate at a greater distance can outrank them.
+- **S9.** A lookup visits at most 65,536 keys across its passes; when that cap stops a pass, the suggestions are what the selection holds and are marked incomplete.
+- **S10. Updates.** The map is immutable. New and removed keys go to a small in-memory delta, and the catalog keeps a per-key count; a key whose count is zero is filtered out.
+- **S11.** The map is rebuilt in the background when the delta passes 4,096 keys or the device is idle, written to a temporary file and renamed into place, then remapped.
+- **S12. Never rewritten in place.** A mapped file is only ever replaced by rename, so a live mapping never sees a truncated file.
+- **S13.** On open the file's header (magic, format version, key count, checksum) is validated before mapping. A missing, short or corrupt file is rebuilt from the vocabulary table, and suggestions fall back to FTS until it is.
 
 ### Budgets
 
-The scale benchmark ([](/development/performance/)) measures these on the parity phone. They are
-unmeasured targets until it runs.
+- **B1.** The scale benchmark ([](/development/performance/)) measures these on the parity phone. They are unmeasured targets until it runs.
 
 | Measure                                                   | 1,000,000 assets | 5,000,000 assets |
 | --------------------------------------------------------- | ---------------- | ---------------- |
@@ -116,33 +74,23 @@ unmeasured targets until it runs.
 | First page of results (p95, warm; cold within 2×)         | < 200 ms         | < 200 ms         |
 | Full index rebuild from the catalog                       | < 60 s           | < 5 min          |
 
-The vocabulary design is what makes the disk budget reachable: names are stored once, so only
-captions grow with the asset count.
-
 ### Freshness
 
-Search index rows change **in the same catalog transaction** that projects a sidecar, album record,
-stack record or place name into the catalog, so a search never sees a catalog row its index lacks.
-A catalog rebuild ([](/design/filesystem/client/#local-index-staleness)) rebuilds the index with it.
+- **R1.** Search index rows change **in the same catalog transaction** that projects a sidecar, album record, stack record or place name into the catalog, so a search never sees a catalog row its index lacks.
+- **R2.** A catalog rebuild ([](/design/filesystem/client/#local-index-staleness)) rebuilds the index with it.
 
 ### What Search Sees
 
-- **Hidden and trashed assets are out of scope** for the default search, exactly as for every
-  default view ([](/design/organization/#hidden-assets)). Search inside the Hidden view and inside
-  Trash is scoped to that view, and the Hidden view's search runs only behind its fresh local-auth
-  gate (SR1, [](/design/local-gallery/#security-requirements)).
-- **Suggestions never leak a hidden asset.** The vocabulary counts each key's visible and hidden
-  carriers separately. Default-scope suggestions draw only on keys with a visible carrier, so a
-  label or place used only on hidden assets is never suggested outside the gate.
-- **Remote albums** contribute only their breadcrumbs until promoted ([](/design/federation/)).
-- **The web client** holds no keys in v1, so it has no search. With in-browser decryption it runs
-  the same `capsule-core::search` grammar in wasm over an index it builds in the tab, and the
-  server still learns nothing.
+- **E1.** **Hidden and trashed assets are out of scope** for the default search, exactly as for every default view ([](/design/organization/#hidden-assets)).
+- **E2.** Search inside the Hidden view and inside Trash is scoped to that view, and the Hidden view's search runs only behind its fresh local-auth gate (SR1, [](/design/local-gallery/#security-requirements)).
+- **E3. Suggestions never leak a hidden asset.** The vocabulary counts each key's visible and hidden carriers separately.
+- **E4.** Default-scope suggestions draw only on keys with a visible carrier, so a label or place used only on hidden assets is never suggested outside the gate.
+- **E5.** **Remote albums** contribute only their breadcrumbs until promoted ([](/design/federation/)).
+- **E6.** **The web client** holds no keys in v1, so it has no search. With in-browser decryption it runs the same `capsule-core::search` grammar in wasm over an index it builds in the tab, and the server still learns nothing.
 
 ## Indexed Axes
 
-Each axis reads the **effective** value: the user's register if written, else the as-imported field
-([](/design/metadata/#as-imported-and-user-values)).
+- **X1.** Each axis reads the **effective** value: the user's register if written, else the as-imported field ([](/design/metadata/#as-imported-and-user-values)).
 
 | Axis                     | Source                                                                                                   | Index                                                       |
 | ------------------------ | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
@@ -159,18 +107,9 @@ Each axis reads the **effective** value: the user's register if written, else th
 | Rating, cull, favorite   | `rating_lww`, `cull`                                                                                     | B-tree                                                      |
 | Location                 | effective `gps`                                                                                          | the location index ([](/design/places/#the-location-index)) |
 
-Camera and lens become searchable only once the sidecar carries them: import does not fill
-`camera_id` today (`capsule-library/src/lifecycle/import.rs:1057`), and `capture_settings` is new.
+- **X2.** Camera and lens become searchable only once the sidecar carries them ([](#known-gaps)).
 
 ## Query Grammar
-
-The grammar follows the operator conventions users already know, rather than inventing new ones:
-Gmail's `from:`, `in:`, `has:`, `is:`, `before:`/`after:`, `-` and `OR`
-([Gmail search operators](https://support.google.com/mail/answer/7190)); Discord's `@` mentions,
-`has:` and `during:`, completed from a picker as you type
-([Discord search](https://support.discord.com/hc/en-us/articles/115000468588)); and Google's
-quoted phrases, `-` and `before:`/`after:` with no space after the colon
-([Google search operators](https://support.google.com/websearch/answer/2466433)).
 
 ```text
 query     = expr?
@@ -187,10 +126,9 @@ comparison= ( ">=" | "<=" | ">" | "<" | "=" ) word
 phrase    = '"' { char | '\"' } '"'
 ```
 
-`OR` and `AND` are operators only in upper case, as in Gmail. `beach sunset OR sunrise` is `beach`
-AND (`sunset` OR `sunrise`). Qualifier keys are ASCII and case-insensitive. They are accepted in
-English only: the chips are fully localized ([](#chips-and-text)), so a user who never learns the
-syntax never needs it.
+- **Q1.** `OR` and `AND` are operators only in upper case. `beach sunset OR sunrise` is `beach` AND (`sunset` OR `sunrise`).
+- **Q2.** Qualifier keys are ASCII and case-insensitive.
+- **Q3.** Qualifier keys are accepted in English only; the chips are fully localized ([](#chips-and-text)).
 
 | Syntax                                                                                                           | Meaning                                                                                             | Compiles to                                                                            |
 | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
@@ -208,115 +146,76 @@ syntax never needs it.
 | `rating:>=4`, `iso:>3200`                                                                                        | numeric comparisons                                                                                 | numeric terms                                                                          |
 | `-x`                                                                                                             | not _x_                                                                                             | `Not`                                                                                  |
 
-- **Dates.** _D_ is ISO 8601: `2024`, `2024-06` or `2024-06-01`; `2024/06/01` is accepted too.
-  Each names a **period**, so `after:2024` starts on 2025-01-01 and `before:2024-06` ends on
-  2024-05-31. A date compares the capture's **local wall-clock** time, the date the person who took
-  it saw. Slash dates other than year-first (`01/02/2024`) are ambiguous across regions and are
-  read as free text, with a hint offering the ISO form.
-- **Favourite** is the top rating, `5`, the value an exporter's favourite maps to
-  (`capsule-library/src/import/enrichment.rs:67`). There is no separate flag.
-- **`is:hidden`** is accepted only in the Hidden view's search. Anywhere else it is a diagnostic
-  that offers to open the Hidden view; it never runs a search that could confirm a hidden asset
-  exists.
-- **Repeats are AND.** `#beach #sunset` needs both, as in Gmail. `in:a in:b` matches nothing,
-  because an asset has one container album.
+- **Q4. Dates.** _D_ is ISO 8601: `2024`, `2024-06` or `2024-06-01`; `2024/06/01` is accepted too. Each names a **period**, so `after:2024` starts on 2025-01-01 and `before:2024-06` ends on 2024-05-31.
+- **Q5.** A date compares the capture's **local wall-clock** time, the date the person who took it saw.
+- **Q6.** Slash dates other than year-first (`01/02/2024`) are ambiguous across regions and are read as free text, with a hint offering the ISO form.
+- **Q7.** **Favourite** is the top rating, `5`, the value an exporter's favourite maps to. There is no separate flag.
+- **Q8.** **`is:hidden`** is accepted only in the Hidden view's search. Anywhere else it is a diagnostic that offers to open the Hidden view; it never runs a search that could confirm a hidden asset exists.
+- **Q9. Repeats are AND.** `#beach #sunset` needs both. `in:a in:b` matches nothing, because an asset has one container album.
 
 ### What `@` Binds To
 
-**`@` binds to people and labels; `#` binds to labels only.**
-
-Discord, Slack and most chat tools use `@` to mention a name, and users reach for it for a tag as
-readily as for a person. In Capsule the two are not separable by type: a label "carries no hierarchy and no type"
-([](/design/organization/#labels)), and until people clusters ship, a person is named by labelling a
-face region. A sigil that searched only one kind would make the user remember which kind they
-stored a name as. So `@` is the **mention** sigil: it searches every named thing a person would
-"mention", people first, then labels. `#` is the strict form for the user who means a label and
-nothing else, and `person:` the strict form for a person.
-
-A typed `@word` resolves when the query compiles. An exact person name and an exact label both
-match; the term becomes `Any` of the two, and the chip shows both. With no exact match the
-suggester's best candidate is offered and never applied silently.
+- **M1.** **`@` binds to people and labels; `#` binds to labels only.**
+- **M2.** A label carries no hierarchy and no type ([](/design/organization/#labels)), and until people clusters ship, a person is named by labelling a face region. `@` is the **mention** sigil: it searches every named thing a person would "mention", people first, then labels.
+- **M3.** `#` is the strict form for the user who means a label and nothing else, and `person:` the strict form for a person.
+- **M4.** A typed `@word` resolves when the query compiles.
+- **M5.** An exact person name and an exact label both match; the term becomes `Any` of the two, and the chip shows both.
+- **M6.** With no exact match the suggester's best candidate is offered and never applied silently.
 
 ### Free Text
 
-A bare word or phrase matches, in the live search, any vocabulary name containing it (labels,
-people, places, albums, cameras, lenses) any caption containing it and any recognised text containing it, after folding. Names match
-by trigram substring, or by the capped scan for a one- or two-character word
-([](#full-text-fts5-trigram)); a word with no substring hit expands through the suggester's fuzzy match,
-and the result header says so ("Showing results for _beach_").
+- **T1.** A bare word or phrase matches, in the live search, any vocabulary name containing it (labels, people, places, albums, cameras, lenses), any caption containing it, and any recognised text containing it, after folding.
+- **T2.** Names match by trigram substring, or by the capped scan for a one- or two-character word ([](#full-text-fts5-trigram)); a word with no substring hit expands through the suggester's fuzzy match, and the result header says so ("Showing results for _beach_").
 
 ### Diagnostics, Not Errors
 
-The parser is **total**: every input yields an AST plus diagnostics, and a search never fails on
-syntax. An unclosed quote closes at the end; an unknown key (`foo:bar`) is free text with a
-diagnostic; an unmatched parenthesis is dropped. Input is capped at 1 KiB, the AST at 64 terms and
-depth 8 (the predicate's own limits), and anything past a cap is dropped with a diagnostic. No
-operator takes a regular expression, a wildcard or unbounded input.
+- **D1.** The parser is **total**: every input yields an AST plus diagnostics, and a search never fails on syntax.
+- **D2.** An unclosed quote closes at the end; an unknown key (`foo:bar`) is free text with a diagnostic; an unmatched parenthesis is dropped.
+- **D3.** Input is capped at 1 KiB, the AST at 64 terms and depth 8 (the predicate's own limits), and anything past a cap is dropped with a diagnostic.
+- **D4.** No operator takes a regular expression, a wildcard or unbounded input.
 
 ## Chips and Text
 
-The chips UI and the text field are **two views of one AST**:
-
-- Typing a qualifier, a mention or a hashtag and accepting a suggestion turns it into a chip.
-  Pickers (dates, people, albums, places) create chips directly.
-- Editing a chip edits its AST node. The text field shows the AST's **canonical text**: lower-case
-  keys, values quoted when they contain a space or an operator character, one space between terms.
-- `parse(print(ast)) == ast` for every AST, and the chip row is a function of the AST. Both are
-  property-tested.
+- **C1.** The chips UI and the text field are **two views of one AST**:
+  - **C1.1.** Typing a qualifier, a mention or a hashtag and accepting a suggestion turns it into a chip.
+  - **C1.2.** Pickers (dates, people, albums, places) create chips directly.
+  - **C1.3.** Editing a chip edits its AST node.
+  - **C1.4.** The text field shows the AST's **canonical text**: lower-case keys, values quoted when they contain a space or an operator character, one space between terms.
+  - **C1.5.** `parse(print(ast)) == ast` for every AST, and the chip row is a function of the AST. Both are property-tested.
 
 ## Compiling to a Predicate
 
-A query compiles to the predicate tree of [](/design/organization/#smart-album-definition-schema),
-in two steps.
+- **P1.** A query compiles to the predicate tree of [](/design/organization/#smart-album-definition-schema), in two steps.
 
-1. **Resolve.** Every reference to local, device-specific state is replaced by what it resolved
-   to: a mention by its person and label terms, an album name by its id, `near:Paris` by a point
-   and radius, a fuzzy word by the name it matched, a place-name match by its geometry.
+1. **Resolve.** Every reference to local, device-specific state is replaced by what it resolved to: a mention by its person and label terms, an album name by its id, `near:Paris` by a point and radius, a fuzzy word by the name it matched, a place-name match by its geometry.
 2. **Lower.** The resolved AST maps one-to-one onto `All`, `Any`, `Not` and `Term`.
 
-The live search runs the lowered predicate, so a saved search returns what the live search showed.
-A saved predicate **never refers to** the vocabulary, the suggester, the place-name cache or the
-embedding index. Those are per-device and versioned, and smart-album membership must be identical
-on every device, so everything they contributed is frozen into the predicate at save time and shown
-as chips.
+- **P2.** The live search runs the lowered predicate, so a saved search returns what the live search showed.
+- **P3.** A saved predicate **never refers to** the vocabulary, the suggester, the place-name cache or the embedding index. Those four are per-device and versioned, and smart-album membership must be identical on every device, so everything they contributed is frozen into the predicate at save time and shown as chips.
 
 ### Ranking
 
-- **Without free text**, results are a set, ordered by the sort key (default: effective capture
-  time, newest first).
-- **With free text**, results are ordered by match class (exact name, name prefix, substring,
-  caption, fuzzy), then by the sort key.
-- **With semantic search on**, see [](#semantic-search).
-
-Matched entities (people, places, albums, labels) are listed above the assets as top hits.
+- **K1.** **Without free text**, results are a set, ordered by the sort key (default: effective capture time, newest first).
+- **K2.** **With free text**, results are ordered by match class (exact name, name prefix, substring, caption, fuzzy), then by the sort key.
+- **K3.** **With semantic search on**, see [](#semantic-search).
+- **K4.** Matched entities (people, places, albums, labels) are listed above the assets as top hits.
 
 ## Semantic Search
 
-Semantic search is a **ranking mode**, not a predicate term. The free text of the query (every word
-and phrase not inside a qualifier) is embedded with the semantic-search embedder and matched against
-the vector index ([](/design/ai/#semantic-search)). Structured terms filter both result lists
-alike. The two rankings merge by reciprocal rank fusion with _k_ = 60, ties broken by asset id, and
-every semantic-only hit carries its matched scope, so the UI can say why a photo with no "dog" label
-matched "dog".
-
-- **No network.** The embedder runs on the device and the index is local. A device without the
-  model's weights runs lexical search only and says so.
-- **Not savable.** Embedding similarity is not bit-exact across platform partitions and moves with
-  every model generation, so it cannot meet the smart-album identity rule. Saving a semantic search
-  saves its structured and lexical part, and the UI states that. Zero-shot AI tags, which carry
-  their model slot, are the savable form of "what is in the photo".
-
-**Is search semantic and fully modern today? No.** v1 search is lexical, structured and
-typo-tolerant, which already exceeds a plain substring filter. Semantic ranking is wired against a
-fixture runner only; real ranking needs the first ONNX Runtime runner ([](/design/ai/#semantic-search)).
-Once that lands, search is hybrid with no network dependency.
+- **Y1.** Semantic search is a **ranking mode**, not a predicate term. The free text of the query (every word and phrase not inside a qualifier) is embedded with the semantic-search embedder and matched against the vector index ([](/design/ai/#semantic-search)).
+- **Y2.** Structured terms filter both result lists alike.
+- **Y3.** The two rankings merge by reciprocal rank fusion with _k_ = 60, ties broken by asset id, and every semantic-only hit carries its matched scope, so the UI can say why a photo with no "dog" label matched "dog".
+- **Y4. No network.** The embedder runs on the device and the index is local.
+- **Y5.** A device without the model's weights runs lexical search only and says so.
+- **Y6. Not savable.** Embedding similarity is not bit-exact across platform partitions and moves with every model generation, so it cannot meet the smart-album identity rule.
+- **Y7.** Saving a semantic search saves its structured and lexical part, and the UI states that.
+- **Y8.** Zero-shot AI tags, which carry their model slot, are the savable form of "what is in the photo".
+- **Y9.** v1 search is lexical, structured and typo-tolerant.
+- **Y10.** Semantic ranking is wired against a fixture runner only; real ranking needs the first ONNX Runtime runner ([](/design/ai/#semantic-search)). Once that lands, search is hybrid with no network dependency.
 
 ## Recent Searches
 
-Recent searches are kept on the device only, never synced and never backed up: a search history
-records what someone went looking for, which is more sensitive than the photos it found. At most 20
-are kept, Hidden-view searches are never recorded, and clearing removes them from the catalog
-immediately.
+- **H1.** Recent searches are kept on the device only, never synced and never backed up. At most 20 are kept, Hidden-view searches are never recorded, and clearing removes them from the catalog immediately.
 
 ## Known Gaps
 
@@ -329,20 +228,10 @@ immediately.
 
 ## Validation
 
-- **Grammar (unit, property).** `parse(print(ast)) == ast`; the parser is total over arbitrary
-  bytes (fuzzed); caps and diagnostics fire at their limits; precedence fixtures (`a b OR c`,
-  `-(a OR b)`).
-- **Compile (unit).** Each qualifier lowers to its documented term; a saved predicate contains no
-  reference to local state; a query and its saved smart album return the same set on a fixture
-  library.
-- **Index (smoke).** The FTS and `fst` contents after incremental edits equal a fresh rebuild; a
-  truncated or corrupt `fst` file is rebuilt, never mapped; an FTS `MATCH` built from hostile input
-  (`"`, `*`, `NEAR(`, `^`) matches it literally.
-- **Short fragments (unit).** A two-character Chinese word inside a caption and inside a name is
-  found by the scan; a scan over more rows than its cap stops at the cap and marks the result.
-- **Suggestion order (unit).** A distance-0 key that sorts after 256 other matching keys still
-  ranks first; a lookup past the visit cap is marked incomplete.
-- **Scope (unit).** No default-scope query or suggestion returns or reveals a hidden or trashed
-  asset; `is:hidden` outside the Hidden view runs nothing.
-- **Determinism (unit).** Suggestions and result order are identical for the same catalog on every
-  target, wasm included.
+- **V1. Grammar (unit, property).** `parse(print(ast)) == ast`; the parser is total over arbitrary bytes (fuzzed); caps and diagnostics fire at their limits; precedence fixtures (`a b OR c`, `-(a OR b)`).
+- **V2. Compile (unit).** Each qualifier lowers to its documented term; a saved predicate contains no reference to local state; a query and its saved smart album return the same set on a fixture library.
+- **V3. Index (smoke).** The FTS and `fst` contents after incremental edits equal a fresh rebuild; a truncated or corrupt `fst` file is rebuilt, never mapped; an FTS `MATCH` built from hostile input (`"`, `*`, `NEAR(`, `^`) matches it literally.
+- **V4. Short fragments (unit).** A two-character Chinese word inside a caption and inside a name is found by the scan; a scan over more rows than its cap stops at the cap and marks the result.
+- **V5. Suggestion order (unit).** A distance-0 key that sorts after 256 other matching keys still ranks first; a lookup past the visit cap is marked incomplete.
+- **V6. Scope (unit).** No default-scope query or suggestion returns or reveals a hidden or trashed asset; `is:hidden` outside the Hidden view runs nothing.
+- **V7. Determinism (unit).** Suggestions and result order are identical for the same catalog on every target, wasm included.
