@@ -1,11 +1,22 @@
 ---
 title: Sponsored Accounts
 description: How a user provisions, controls, pays for and releases an account whose keys they hold
-maturity: tentative
+maturity: draft
 audit: none
 ---
 
 A **sponsor** (a registered account) provisions an account for a **sponsoree**, such as a child, and can open its keys. The key shape is [](/design/cryptography/keys/#delegatedsponsored-accounts)'s; this page owns the lifecycle. It does not depend on the [](/design/core/crypto/owner-group-key/).
+
+## Blocking Flaws
+
+Nothing here may be built until these are resolved. Each needs a cryptographic design, not a wording change.
+
+1. **The claim carries the KEK.** Whoever copies a claim holds the account's key even after the claim is redeemed, expired or revoked. The KEK must travel over an authenticated device key agreement, and a suspected exposure or a reissue must rotate the KEK, the IK and every album epoch.
+2. **Graduation does not bind the new identity.** Neither the release nor its timeout names the new IK, so whoever holds the old one can complete it. The start must commit to the new IK, recovery key and device under a key the sponsor never held, and the release must sign that commitment. An account with only software keys has no such key and needs an answer.
+3. **Suspend, resume and close have no signed form.** A server could forge a close and purge. Purging must rest on a signed, replay-protected object.
+4. **Joined albums.** The sponsor also holds their keys. Graduation must remove the old leaves and rotate every joined album, or promise less.
+
+The KEK also seals several secrets directly; each needs its own purpose key, as for the master key.
 
 ## Where It Lives
 
@@ -14,7 +25,7 @@ A **sponsor** (a registered account) provisions an account for a **sponsoree**, 
 ## Invariants
 
 1. A sponsor is a registered account with a confirmed recovery secret. A sponsoree cannot sponsor.
-2. The server never holds the sponsoree's keys in the clear and cannot create a sponsorship: every transition is signed by the sponsor's IK.
+2. The server never holds the sponsoree's keys in the clear and cannot create a sponsorship: a grant and a release are signed by the sponsor's IK. Expiry, the sponsoree's start and cancel, and the timeout are not; the rest are [](#blocking-flaws).
 3. Sponsorship is never hidden: the sponsoree always sees the sponsor and the permissions.
 4. A registered account never becomes sponsored; an account has at most one sponsor, with no transfer.
 5. Graduation never deletes data; closing purges only after its export window.
@@ -94,11 +105,11 @@ Usage rolls up to the sponsor ([](/design/quota/#scope-decisions)). A grant may 
 
 ## Suspension and Revocation
 
-| Act           | Server                                       | Keys                                                                 |
-| ------------- | -------------------------------------------- | -------------------------------------------------------------------- |
-| Suspend       | Refuses growth writes                        | Unchanged                                                            |
-| Revoke device | Directory revision, MLS `Remove`             | Album epochs rotate                                                  |
-| Close         | Read and export only for 30 days, then purge | As [](/design/cryptography/keys/#delegatedsponsored-accounts) step 4 |
+| Act           | Server                                               | Keys                                                                 |
+| ------------- | ---------------------------------------------------- | -------------------------------------------------------------------- |
+| Suspend       | Refuses growth writes                                | Unchanged                                                            |
+| Revoke device | Directory revision, MLS `Remove`                     | Album epochs rotate                                                  |
+| Close         | Read, export and delete only for 30 days, then purge | As [](/design/cryptography/keys/#delegatedsponsored-accounts) step 4 |
 
 Closing is announced to every device; meanwhile the sponsoree may graduate without consent.
 
@@ -113,21 +124,21 @@ Graduation makes the account registered and keeps its user id, albums and histor
 5. The device re-keys every owned album and re-escrows under the master key.
 6. The server moves the charge to the account's own quota, atomically, or refuses.
 
-| After graduation, the former sponsor   |                                                     |
-| -------------------------------------- | --------------------------------------------------- |
-| Reads ciphertext it already fetched    | Yes, permanently                                    |
-| Opens old-epoch blobs it obtains later | Yes, with the old AMKs                              |
-| Opens anything sealed after the re-key | No                                                  |
-| Signs as the account                   | No: old IK and devices are retired in the directory |
+| After graduation, the former sponsor   |                                                      |
+| -------------------------------------- | ---------------------------------------------------- |
+| Reads ciphertext it already fetched    | Yes, permanently                                     |
+| Opens old-epoch blobs it obtains later | Yes, with the old AMKs                               |
+| Opens anything sealed after the re-key | Owned albums: no. Joined albums: [](#blocking-flaws) |
+| Signs as the account                   | No: old IK and devices are retired in the directory  |
 
 ## Recovery
 
-| Loss                  | Path                                                                               |
-| --------------------- | ---------------------------------------------------------------------------------- |
-| All sponsoree devices | Sponsor reissues a claim for the existing account; old devices are revoked         |
-| Sponsoree's password  | Sponsor resets it; no key changes                                                  |
-| Sponsor's master key  | Sponsoree devices hold the KEK and graduate by the 30-day timeout                  |
-| Both                  | Data is lost, as [](/design/cryptography/keys/#delegatedsponsored-accounts) states |
+| Loss                  | Path                                                                                                                                                                     |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| All sponsoree devices | Sponsor reissues a claim for the existing account; old devices are revoked                                                                                               |
+| Sponsoree's password  | Sponsor resets it; no key changes                                                                                                                                        |
+| Sponsor's master key  | Proposed: sponsoree devices hold the KEK and graduate by the 30-day timeout. [](/design/cryptography/keys/#delegatedsponsored-accounts) says the data is lost until then |
+| Both                  | Data is lost, as [](/design/cryptography/keys/#delegatedsponsored-accounts) states                                                                                       |
 
 Sealed KEKs take one server slot per sponsoree, under the write rules of [](/design/backup-recovery/#album-key-escrow).
 
@@ -149,7 +160,7 @@ Secrets go only to the `--out` file, mode 0600. Destructive commands need `--yes
 | Threat                                         | Bound                                                                        |
 | ---------------------------------------------- | ---------------------------------------------------------------------------- |
 | Coercive sponsor                               | Cannot hide the sponsorship or disable export, delete or graduation requests |
-| Intercepted claim                              | Single use; the sponsor sees `.claimed` and revokes                          |
+| Intercepted claim                              | **Unbounded today**: [](#blocking-flaws)                                     |
 | Server forges a grant, or drops `sponsored_by` | Both are signed; the directory is version-floored                            |
 | Sponsor compromise                             | Limited to its sponsorees                                                    |
 | Unseen reader in a shared album                | An album may refuse sponsored members                                        |
@@ -165,6 +176,5 @@ Planned: every transition and refusal, and both quota limits (smoke); each permi
 ## Open Decisions
 
 1. Whether the sponsor may refuse graduation, or only delay it.
-2. Whether the old IK's holder can race the sponsoree's rotation during the timeout, and which device proof prevents it.
-3. The default sponsoree limit and quota cap.
-4. Whether v1 or later: #1386 is labelled deferred, the overhaul tracker says v1.
+2. The default sponsoree limit and quota cap.
+3. Whether v1 or later: #1386 is labelled deferred, the overhaul tracker says v1.

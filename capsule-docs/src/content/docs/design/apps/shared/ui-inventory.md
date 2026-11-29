@@ -68,7 +68,7 @@ Removing a function removes its row. A row is never kept for history.
 
 <!-- inventory:start -->
 
-190 rows: 36 built, 95 partial, 59 planned.
+190 rows: 35 built, 96 partial, 59 planned.
 
 ### Library and timeline
 
@@ -78,7 +78,7 @@ Removing a function removes its row. A row is never kept for history.
 | Timeline scrubber            | `timeline-scrubber`    | widget | planned                          | Jump to a date without loading the rows between       | `-FFF-S`  | macos     | planned |
 | Years, months and all switch | `timeline-focus`       | widget | `capsule-core-ffi::catalog`      | Change timeline granularity                           | `-FFF--`  | macos     | built   |
 | Grid density zoom            | `grid-density`         | widget | `capsule-core-ffi::catalog`      | Change tile size and keep the anchor asset in view    | `-FFF--`  | macos     | built   |
-| Placeholder tile             | `lqip-tile`            | widget | `capsule-core::lqip`             | Show LQIP or dominant colour before a thumbnail       | `-FFFSS`  | macos     | built   |
+| Placeholder tile             | `lqip-tile`            | widget | `capsule-core::lqip`             | Show LQIP or dominant colour before a thumbnail       | `-FFFSS`  | macos     | partial |
 | Tile exception badge         | `tile-exception-badge` | widget | `capsule-sdk::sync`              | Mark quarantined, unreadable or device-only assets    | `SFFF--`  | macos     | partial |
 | Tile media badge             | `tile-media-badge`     | widget | `capsule-core-ffi::catalog`      | Mark video, Live Photo, RAW and stack                 | `SFFFSS`  | mvp       | partial |
 | Sort and filter menu         | `sort-filter-menu`     | widget | `capsule-core-ffi::catalog`      | Order and narrow the timeline, by availability too    | `SFFF--`  | macos     | partial |

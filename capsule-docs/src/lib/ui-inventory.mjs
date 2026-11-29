@@ -129,7 +129,7 @@ export const UI_ELEMENTS = [
             tvos: 'subset',
         },
         milestone: 'macos',
-        status: 'built',
+        status: 'partial',
     },
     {
         id: 'tile-exception-badge',

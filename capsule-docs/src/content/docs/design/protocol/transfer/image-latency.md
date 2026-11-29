@@ -61,23 +61,23 @@ JXL previews are encoded with a 1:8 DC frame, then passes in quality order ([lib
 | Content address                  | These are the signed bytes                                    | Available only at the end                                                                                               |
 | **Signed cut digest** (proposed) | The prefix is the signed bytes                                | Anything past the cut                                                                                                   |
 
-> A prefix MUST NOT reach a decoder on STREAM tags alone.
+> A prefix MUST NOT reach a decoder on STREAM tags alone. Adopting this amends [](/design/transfer/download/#resumption-and-verification), which streams a body into a decoder, and the ranged-read classification of [](/design/cryptography/encryption/).
 
 **Cuts.** `DerivativeManifest` gains an optional signed `cuts`: at most 4 entries of `(end_offset, sha256)`, where the digest is SHA-256 of blob bytes `[0, end_offset)`. The producer snapshots its running hash, so a cut costs no second pass. `end_offset` is the end of a whole STREAM chunk, strictly increasing, and less than the blob size.
 
-| Step | Reader does                                                                                              |
-| ---- | -------------------------------------------------------------------------------------------------------- |
-| 1    | Verify the manifest and its signatures before any fetch                                                  |
-| 2    | Fetch `[0, cut 0)`; compare the running digest with the signed value                                     |
-| 3    | Mismatch: discard, mark _corrupt_, re-fetch; feed the decoder nothing                                    |
-| 4    | Match: check header and commitment, decrypt, feed, flush, draw as **provisional**                        |
-| 5    | Repeat per cut on one running hash                                                                       |
-| 6    | At the end compare the content address. Only now cache as complete, mark verified and drop "provisional" |
-| 7    | Address mismatch after good cuts: keep the last cut's image, discard the tail, re-fetch from that cut    |
+| Step | Reader does                                                                                                                                                                                       |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1    | Verify the manifest and its signatures before any fetch                                                                                                                                           |
+| 2    | Fetch `[0, cut 0)`; compare the running digest with the signed value                                                                                                                              |
+| 3    | Mismatch: feed the decoder nothing and fetch the whole blob once. If its address verifies, the manifest's cuts are _sealed bad at source_ and are ignored from then on; otherwise it is _corrupt_ |
+| 4    | Match: check header and commitment, decrypt, feed, flush, draw as **provisional**                                                                                                                 |
+| 5    | Repeat per cut on one running hash                                                                                                                                                                |
+| 6    | At the end compare the content address. Only now cache as complete, mark verified and drop "provisional"                                                                                          |
+| 7    | Address mismatch after good cuts: keep the last cut's image, discard the tail and re-fetch once from that cut; a second mismatch is _corrupt_                                                     |
 
 - Because a matched cut proves the bytes, a failed tag inside it is _sealed bad at source_ without a whole-blob read.
 - A provisional image is display only: never exported, shared, edited, indexed, thumbnailed, or counted as held by the release gate.
-- No `cuts`: the whole blob is verified first. The field is additive ([](/design/threat-model/schema-rules/)).
+- No `cuts`: the whole blob is verified first. The field is additive only once derivative manifests preserve unknown keys, which they do not today, so it lands with [](/design/core/media/derivative-versions/) before the [](/design/foundations/version-registry/#the-freeze).
 - A prefix is decoded under [](/design/clients/#sandboxed-decoder).
 
 ## Range Planning

@@ -40,15 +40,15 @@ Public surface: none. No wire field, escrow slot, error code, CLI command or FFI
 
 Reserved means: a v1 writer never emits it and a v1 reader refuses it, so a later version can define it without reinterpreting old data.
 
-| Space                                   | Reservation                                                      | Enforced today                             |
-| --------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------ |
-| `owner_id` distinct from `user_id`      | Kept distinct in every schema that has both                      | Schema only; every owner is one user       |
-| HKDF label prefix `owner-group/`        | No other use                                                     | No                                         |
-| MLS exporter label prefix `capsule ogk` | No other use                                                     | No                                         |
-| Master-seal purpose `ogk`               | No other use ([](/design/cryptography/keys/))                    | No                                         |
-| Escrow slot kind                        | A new slot beside identity and albums, never a new use of either | Both slots refuse a blob of the wrong kind |
-| Directory and manifest fields           | None reserved; an addition is a new optional key                 | Unknown keys are preserved                 |
-| `key_epoch` in the blob header          | Always an album epoch or 0; never an OGK epoch                   | Header Planned                             |
+| Space                                   | Reservation                                                      | Enforced today                                                    |
+| --------------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `owner_id` distinct from `user_id`      | Kept distinct in every schema that has both                      | Schema only; every owner is one user                              |
+| HKDF label prefix `owner-group/`        | No other use                                                     | No                                                                |
+| MLS exporter label prefix `capsule ogk` | No other use                                                     | No                                                                |
+| Master-seal purpose `ogk`               | No other use ([](/design/cryptography/keys/))                    | No                                                                |
+| Escrow slot kind                        | A new slot beside identity and albums, never a new use of either | Both slots refuse a blob of the wrong kind                        |
+| Directory and manifest fields           | None reserved; an addition is a new optional key                 | Directory and asset manifest only; derivative manifests drop them |
+| `key_epoch` in the blob header          | Always an album epoch or 0; never an OGK epoch                   | Header Planned                                                    |
 
 No format carries an empty or placeholder OGK field.
 
@@ -89,11 +89,11 @@ Any future design MUST:
 
 ## Validation
 
-| Property                                              | Tier | Today                             |
-| ----------------------------------------------------- | ---- | --------------------------------- |
-| No v1 module declares an OGK type, label or slot      | Unit | Planned                           |
-| A blob sealed for one slot kind is refused in another | Unit | Runs for identity and album slots |
-| Unknown directory and manifest keys survive           | Unit | Runs                              |
+| Property                                              | Tier | Today                                |
+| ----------------------------------------------------- | ---- | ------------------------------------ |
+| No v1 module declares an OGK type, label or slot      | Unit | Planned                              |
+| A blob sealed for one slot kind is refused in another | Unit | Runs for identity and album slots    |
+| Unknown directory and asset-manifest keys survive     | Unit | Runs; derivative manifests drop them |
 
 ## Open Decisions
 

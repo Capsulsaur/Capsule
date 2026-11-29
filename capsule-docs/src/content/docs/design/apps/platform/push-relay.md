@@ -17,7 +17,7 @@ APNs and FCM accept a push only from the **app publisher's** credentials ([APNs]
 
 1. A wake carries no library, account, album, asset, actor, count or time.
 2. Every client reaches the same state with no relay.
-3. The relay learns no account and no server-side identifier. The server learns no device token.
+3. The relay learns no account identifier. It does see the server's address and its `sender_key`. The server learns no device token.
 4. Off by default: opt-in per device by the user, and per deployment by the operator.
 5. No user-visible text is composed by a server or a relay.
 
@@ -68,16 +68,16 @@ sequenceDiagram
 
 ## Wake Request
 
-the relay’s `wake` call with `{handle, issued_at, signature}`, the signature over the relay origin, handle and `issued_at`.
+the relay’s `wake` call with `{handle, issued_at, signature}`, the signature under the context `capsule/relay-wake/v1` over the relay origin, handle and `issued_at`. The relay refuses a digest it has already accepted within the window.
 
-| Answer | Meaning                                                     | Server does                                           |
-| ------ | ----------------------------------------------------------- | ----------------------------------------------------- |
-| `202`  | Accepted or coalesced (indistinguishable)                   | Nothing                                               |
-| `400`  | Malformed, or unknown version                               | Drops the handle                                      |
-| `403`  | Bad signature or stale `issued_at` (beyond 5 min)           | Logs at `ERROR`; keeps the handle                     |
-| `410`  | Expired, retired relay key, or the platform unregistered it | Drops the handle; device re-registers on next contact |
-| `429`  | Rate cap, with `Retry-After`                                | Drops this wake                                       |
-| `503`  | Platform or relay down                                      | One retry, then drops                                 |
+| Answer | Meaning                                                         | Server does                                           |
+| ------ | --------------------------------------------------------------- | ----------------------------------------------------- |
+| `202`  | Accepted, coalesced or over the token's cap (indistinguishable) | Nothing                                               |
+| `400`  | Malformed, or unknown version                                   | Drops the handle                                      |
+| `403`  | Bad signature or stale `issued_at` (beyond 5 min)               | Logs at `ERROR`; keeps the handle                     |
+| `410`  | Expired, retired relay key, or the platform unregistered it     | Drops the handle; device re-registers on next contact |
+| `429`  | The sender's own rate cap, with `Retry-After`                   | Drops this wake                                       |
+| `503`  | Platform or relay down                                          | One retry, then drops                                 |
 
 A wake is never queued durably: the next change sends another.
 
@@ -96,11 +96,11 @@ Nothing may be specified against a faster bound than "usually within the hour".
 
 ## Abuse Limits
 
-| Limit                  | Value (to tune)            | Where                                            |
-| ---------------------- | -------------------------- | ------------------------------------------------ |
-| Coalescing floor       | 30 min plus 0–5 min jitter | Server, per device                               |
-| Wakes per token        | 2 per hour                 | Relay, keyed by a daily-salted hash of the token |
-| Wakes per `sender_key` | 60/s, burst 600            | Relay                                            |
+| Limit                                              | Value (to tune)            | Where                                            |
+| -------------------------------------------------- | -------------------------- | ------------------------------------------------ |
+| Coalescing floor                                   | 30 min plus 0–5 min jitter | Server, per device                               |
+| Wakes per token, shared fairly between its senders | 2 per hour                 | Relay, keyed by a daily-salted hash of the token |
+| Wakes per `sender_key`                             | 60/s, burst 600            | Relay                                            |
 
 Counters expire within a day. The relay logs counts by outcome only.
 
@@ -135,7 +135,8 @@ Relay down costs timeliness only.
 | ---------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Curious relay          | Token, server address, wake times. Can link one device's servers | No account, no content; jitter; unlogged. **Not hidden:** that a device uses server X          |
 | Relay plus server      | Links an account to a device token                               | Not defended; the user's opt-in text says so                                                   |
-| Hostile server         | Spends its user's wake budget                                    | Per-token cap; the device ignores excess and can turn wakes off                                |
+| Hostile server         | Spends wakes, and contends with the user's other servers         | Per-sender share of the token's cap; the device can turn one server's wakes off                |
+| Holder of a raw token  | Can seal a handle of its own for that device                     | Contentless and capped. Not prevented: the seal authenticates no sender                        |
 | Leaked server database | Handles                                                          | Useless without the wake key, which is not in the database                                     |
 | APNs or FCM            | Token, app, timing                                               | No content. Inherent                                                                           |
 | Publisher              | Can push any app instance at will, relay or not                  | Inherent to APNs and FCM; the app treats every push as a bare wake and renders nothing from it |

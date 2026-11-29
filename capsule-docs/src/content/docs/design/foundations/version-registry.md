@@ -5,7 +5,7 @@ maturity: tentative
 audit: none
 ---
 
-One row per version scheme. [](/design/versioning/) owns the invariants and the update policy; each scheme's owner page owns its semantics. Values are those of this revision's code.
+One row per scheme a user, a peer or stored data depends on. Not listed: peering adverts and exporter labels, MLS group state, import scope, benchmark results and master-key seal domains, which still need rows ([](#open-decisions)). [](/design/versioning/) owns the invariants and the update policy; each scheme's owner page owns its semantics. Values are those of this revision's code.
 
 **First available: `unreleased`. Patches: none.** Both hold for every row until the [](#the-freeze).
 
@@ -40,26 +40,26 @@ One row per version scheme. [](/design/versioning/) owns the invariants and the 
 
 ## Signed and Sealed Formats
 
-| Scheme              | Versions             | Defined in                                                 | Value                    | Bump rule                         | Class | Test                              |
-| ------------------- | -------------------- | ---------------------------------------------------------- | ------------------------ | --------------------------------- | ----- | --------------------------------- |
-| Crypto suite        | All primitives       | `capsule-core::crypto::primitives`                         | 0x0001                   | Any primitive changes             | R     | Unit                              |
-| MLS ciphersuite     | Group crypto         | `capsule-core::crypto::authority`                          | 0x004D                   | New suite id                      | R     | Unit                              |
-| HKDF labels         | Each derivation      | `capsule-core::crypto::primitives`                         | `/v1` each               | Salt, input or output change      | R     | Distinctness only                 |
-| Blob header         | Blob layout          | Planned ([](/design/cryptography/encryption/#blob-header)) | 1                        | Layout, geometry or AAD change    | R     | Planned                           |
-| Provenance record   | Record envelope      | `capsule-core::crypto::provenance::record`                 | 1                        | Field meaning change              | Q     | `golden_wire`                     |
-| Asset manifest      | Signed core          | `capsule-core::crypto::provenance::manifest`               | `asset-manifest/v1`      | Non-additive change               | —     | **None**: no verifier compares it |
-| Derivative manifest | Signed core          | `capsule-core::crypto::provenance::manifest`               | `derivative-manifest/v1` | Non-additive change               | R     | Unit                              |
-| Sidecar             | Metadata map         | `capsule-core::sidecar::sidecar_v1`                        | 1                        | Non-additive change               | Q     | Unit                              |
-| Album document      | Label record         | `capsule-core::sidecar::album_doc`                         | 1                        | Non-additive change               | Q     | Unit                              |
-| Stack document      | Label record         | `capsule-core::sidecar::stack_doc`                         | 1                        | Non-additive change               | Q     | Unit                              |
-| LQIP                | Placeholder encoding | `capsule-core::lqip`                                       | 1                        | Any encoding change               | F     | Unit                              |
-| Share metadata      | Share record         | `capsule-core::sharing`                                    | `share-metadata/v1`      | Non-additive change               | R     | Unit                              |
-| Custody receipt     | Receipt              | `capsule-server::attestation`                              | `custody-receipt/v1`     | Non-additive change               | —     | Writer only                       |
-| Storage attestation | Verdict              | `capsule-core::crypto::storage_attestation`                | `storage-attestation/v1` | Any change: unknown keys are lost | R     | Unit                              |
-| Owner ledger        | Ledger entry         | `capsule-server::ledger`                                   | `owner-ledger/v1`        | New kind or field                 | R     | Conformance                       |
-| Directory copy      | Ledger attachment    | `capsule-server::ledger::directory`                        | 1                        | Encoding change                   | R     | Unit                              |
-| Backup artifact     | Portable archive     | `capsule-core::backup`                                     | 2                        | Required entry or crypto change   | R     | Unit                              |
-| Device cohort       | Cohort hash          | `capsule-core::cohort`                                     | `/v1`                    | Input change                      | —     | None for the bump                 |
+| Scheme              | Versions             | Defined in                                                 | Value                    | Bump rule                         | Class | Test              |
+| ------------------- | -------------------- | ---------------------------------------------------------- | ------------------------ | --------------------------------- | ----- | ----------------- |
+| Crypto suite        | All primitives       | `capsule-core::crypto::primitives`                         | 0x0001                   | Any primitive changes             | R     | Unit              |
+| MLS ciphersuite     | Group crypto         | `capsule-core::crypto::authority`                          | 0x004D                   | New suite id                      | R     | Unit              |
+| HKDF labels         | Each derivation      | `capsule-core::crypto::primitives`                         | `/v1` each               | Salt, input or output change      | R     | Distinctness only |
+| Blob header         | Blob layout          | Planned ([](/design/cryptography/encryption/#blob-header)) | 1                        | Layout, geometry or AAD change    | R     | Planned           |
+| Provenance record   | Record envelope      | `capsule-core::crypto::provenance::record`                 | 1                        | Field meaning change              | Q     | `golden_wire`     |
+| Asset manifest      | Signed core          | `capsule-core::crypto::provenance::manifest`               | `asset-manifest/v1`      | Non-additive change               | —     | Golden fixtures   |
+| Derivative manifest | Signed core          | `capsule-core::crypto::provenance::manifest`               | `derivative-manifest/v1` | Non-additive change               | R     | Unit              |
+| Sidecar             | Metadata map         | `capsule-core::sidecar::sidecar_v1`                        | 1                        | Non-additive change               | Q     | Unit              |
+| Album document      | Label record         | `capsule-core::sidecar::album_doc`                         | 1                        | Non-additive change               | Q     | Unit              |
+| Stack document      | Label record         | `capsule-core::sidecar::stack_doc`                         | 1                        | Non-additive change               | Q     | Unit              |
+| LQIP                | Placeholder encoding | `capsule-core::lqip`                                       | 1                        | Any encoding change               | F     | Unit              |
+| Share metadata      | Share record         | `capsule-core::sharing`                                    | `share-metadata/v1`      | Non-additive change               | R     | Unit              |
+| Custody receipt     | Receipt              | `capsule-server::attestation`                              | `custody-receipt/v1`     | Non-additive change               | —     | Writer only       |
+| Storage attestation | Verdict              | `capsule-core::crypto::storage_attestation`                | `storage-attestation/v1` | Any change: unknown keys are lost | R     | Unit              |
+| Owner ledger        | Ledger entry         | `capsule-server::ledger`                                   | `owner-ledger/v1`        | New kind or field                 | R     | Conformance       |
+| Directory copy      | Ledger attachment    | `capsule-server::ledger::directory`                        | 1                        | Encoding change                   | R     | Unit              |
+| Backup artifact     | Portable archive     | `capsule-core::backup`                                     | 2                        | Required entry or crypto change   | R     | Unit              |
+| Device cohort       | Cohort hash          | `capsule-core::cohort`                                     | `/v1`                    | Input change                      | —     | None for the bump |
 
 ## Local Storage
 
@@ -92,7 +92,7 @@ One row per version scheme. [](/design/versioning/) owns the invariants and the 
 | CLI `--json`          | Command output  | Unversioned ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385)) | none           | Undefined                                | —     | Snapshots pin shape only |
 | FFI surface           | Dump format     | `xtask/src/bindings_surface.rs`                                            | 1              | Reader would misread                     | G     | Surface snapshot         |
 | wasm surface          | Declarations    | `capsule-wasm/wasm-surface.d.ts`                                           | Unversioned    | None stated                              | —     | Surface snapshot         |
-| Android `versionCode` | Store ordering  | `gradle.properties`                                                        | 1 (name 0.1.0) | Every upload, strictly up                | —     | **None**                 |
+| Android `versionCode` | Store ordering  | `gradle.properties`                                                        | 1 (name 0.1.0) | Every upload, strictly up                | —     | `xtask` unit             |
 | Apple build number    | Store ordering  | `capsule-swift/Project.swift`                                              | 1 (name 0.1.0) | Every upload, strictly up                | —     | **None**                 |
 | Docs versions         | Published sites | `capsule-docs/public/versions.json`                                        | none           | One per minor release                    | F     | Docs unit tests          |
 
@@ -124,7 +124,7 @@ An arrow means the bump is not complete until the target is raised or re-recorde
 1. Nothing is released, so any format may change in place with no bump, reader or migration.
 2. A breaking change carries the `format-break` label and discards test data.
 3. Vectors and golden fixtures are re-recorded in the same change. `CAPSULE_GOLDEN_RECORD=overwrite` is legitimate only here.
-4. Version literals stay at their first value, except those a migrator already walks (catalog, migrations).
+4. Version literals stay at their first value, except those already past it (catalog, migrations, backup artifact).
 
 ## The Freeze
 
@@ -157,6 +157,7 @@ A registry test (Planned) fails when a constant differs from its row or has none
 ## Open Decisions
 
 1. Whether `info.version` is set to the workspace version or the protocol date.
-2. Whether a verifier starts refusing an unknown asset-manifest or receipt version.
+2. Whether a verifier starts refusing an unknown receipt version.
 3. How store build numbers are generated, so a rebuild never repeats one.
 4. Whether the library layout gains a migrator.
+5. Rows for the schemes the introduction leaves out; the MLS group state carries no format version at all.

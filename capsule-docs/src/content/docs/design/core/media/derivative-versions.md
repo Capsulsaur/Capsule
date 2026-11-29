@@ -80,6 +80,8 @@ A failure keeps the current derivative and records `(asset, role, format, tuple)
 
 ## Replacement
 
+Prerequisite: the server verifies the manifest's signer ([#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)) and compares the role's chain head atomically before it accepts a link. Until both exist, two devices can fork a chain and strand what follows, so no client re-optimises and no old blob is released.
+
 A role's chain holds every format of that role, so the effective derivative of `(role, format)` is the **last accepted link naming that format**.
 
 | Aspect         | Rule                                                                                                                                           |
