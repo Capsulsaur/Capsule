@@ -15,8 +15,10 @@ on:
   push:
     branches: [master]
 
+# The jobs that write (publish, docs-version) say so themselves; the rest, the build among
+# them, run third-party code and get a read-only token.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   detect:
@@ -26,9 +28,10 @@ jobs:
       release: ${{ steps.d.outputs.release }}
       version: ${{ steps.d.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - id: d
         run: |
           set -euo pipefail
@@ -75,13 +78,15 @@ jobs:
             os: windows-latest
             optional: true
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         run: |
           rustup toolchain install
           rustup target add ${{ matrix.target }}
       - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-${{ matrix.target }}
       # The CLI enables capsule-core's `media-linked-codecs` (#437): libjxl's build needs cmake
@@ -97,7 +102,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dist="capsule-v${{ needs.detect.outputs.version }}-${{ matrix.target }}"
+          dist="capsule-v${NEEDS_DETECT_OUTPUTS_VERSION}-${{ matrix.target }}"
           mkdir -p "$dist"
           cp "target/${{ matrix.target }}/release/capsule" "$dist/"
           cp "target/${{ matrix.target }}/release/capsule-server" "$dist/"
@@ -108,19 +113,23 @@ jobs:
           cp README.md LICENSE NOTICE CHANGELOG.md "$dist/"
           tar -czf "${dist}.tar.gz" "$dist"
           echo "ASSET=${dist}.tar.gz" >> "$GITHUB_ENV"
+        env:
+          NEEDS_DETECT_OUTPUTS_VERSION: ${{ needs.detect.outputs.version }}
       - name: Package (windows)
         if: runner.os == 'Windows'
         shell: bash
         run: |
           set -euo pipefail
-          dist="capsule-v${{ needs.detect.outputs.version }}-${{ matrix.target }}"
+          dist="capsule-v${NEEDS_DETECT_OUTPUTS_VERSION}-${{ matrix.target }}"
           mkdir -p "$dist"
           cp "target/${{ matrix.target }}/release/capsule.exe" "$dist/"
           cp README.md LICENSE NOTICE CHANGELOG.md "$dist/"
           7z a "${dist}.zip" "$dist" >/dev/null
           echo "ASSET=${dist}.zip" >> "$GITHUB_ENV"
+        env:
+          NEEDS_DETECT_OUTPUTS_VERSION: ${{ needs.detect.outputs.version }}
       - name: Upload build artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: capsule-${{ matrix.target }}
           path: ${{ env.ASSET }}
@@ -131,33 +140,41 @@ jobs:
     needs: [detect, build]
     if: ${{ needs.detect.outputs.release == 'true' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
       - name: Set up convco (via mise)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
           install_args: convco
       - name: Download build artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
       - name: Generate release notes
-        run: convco changelog -m 1 --unreleased "${{ needs.detect.outputs.version }}" > NOTES.md
+        run: convco changelog -m 1 --unreleased "${NEEDS_DETECT_OUTPUTS_VERSION}" > NOTES.md
+        env:
+          NEEDS_DETECT_OUTPUTS_VERSION: ${{ needs.detect.outputs.version }}
       # The exact version, which the docs domain redirects to its minor's docs, so this link
       # and the one `capsule docs` prints are the same.
       - name: Link this version's docs
         run: |
           printf '\nDocs for this version: https://capsule.justinchung.net/v/%s/\n' \
-            "${{ needs.detect.outputs.version }}" >> NOTES.md
+            "${NEEDS_DETECT_OUTPUTS_VERSION}" >> NOTES.md
+        env:
+          NEEDS_DETECT_OUTPUTS_VERSION: ${{ needs.detect.outputs.version }}
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEEDS_DETECT_OUTPUTS_VERSION: ${{ needs.detect.outputs.version }}
         run: |
           set -euo pipefail
-          version="${{ needs.detect.outputs.version }}"
+          version="${NEEDS_DETECT_OUTPUTS_VERSION}"
           gh release create "v${version}" \
             --target "${{ github.sha }}" \
             --title "v${version}" \
@@ -179,14 +196,18 @@ jobs:
     # A pre-release (X.Y.Z-rc.1) would freeze, and then be served as, release X.Y's docs.
     if: ${{ needs.detect.outputs.release == 'true' && !contains(needs.detect.outputs.version, '-') }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v7
+      # Keeps its credential: the next step pushes docs/vX.Y with it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked]
         with:
           fetch-depth: 0
+          persist-credentials: true
       - name: Push docs/vX.Y
         run: |
           set -euo pipefail
-          version="${{ needs.detect.outputs.version }}"
+          version="${NEEDS_DETECT_OUTPUTS_VERSION}"
           release="${{ github.sha }}"
           ref="refs/heads/docs/v$(echo "$version" | cut -d. -f1,2)"
           git config user.name "github-actions[bot]"
@@ -206,10 +227,12 @@ jobs:
           commit="$(git commit-tree "$tree" ${parent:+-p "$parent"} -m "docs: v${version}" -m "Release commit: ${release}")"
           git push origin "${commit}:${ref}"
           echo "Pushed ${commit} to ${ref}"
+        env:
+          NEEDS_DETECT_OUTPUTS_VERSION: ${{ needs.detect.outputs.version }}
       - name: Wait for the docs domain to serve it
         run: |
           set -euo pipefail
-          version="${{ needs.detect.outputs.version }}"
+          version="${NEEDS_DETECT_OUTPUTS_VERSION}"
           url="https://capsule.justinchung.net/v/$(echo "$version" | cut -d. -f1,2)/"
           # The footer of a release build links its exact tag. No redirects followed: before the
           # deployment exists this URL redirects to master's docs.
@@ -223,3 +246,5 @@ jobs:
           done
           echo "::error::$url does not serve v${version}. In the Cloudflare Pages project 'capsule', check that preview branches include docs/v* and that the branch's build succeeded."
           exit 1
+        env:
+          NEEDS_DETECT_OUTPUTS_VERSION: ${{ needs.detect.outputs.version }}

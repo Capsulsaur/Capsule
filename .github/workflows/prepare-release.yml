@@ -28,36 +28,43 @@ jobs:
     name: Open release PR
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      # Keeps its credential: the last step pushes the release branch with it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked]
         with:
           fetch-depth: 0
+          persist-credentials: true
       - name: Set up convco (via mise)
-        uses: jdx/mise-action@v5
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
           install_args: convco
       - name: Resolve version
         id: v
         run: |
           set -euo pipefail
-          version="${{ inputs.version }}"
+          version="${INPUTS_VERSION}"
           if [ -z "$version" ]; then
             version="$(convco version --bump)"
           fi
           echo "Resolved release version: $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+        env:
+          INPUTS_VERSION: ${{ inputs.version }}
       - name: Apply version + regenerate changelog
         run: |
           set -euo pipefail
-          mise run set-version "${{ steps.v.outputs.version }}"
-          mise run changelog "${{ steps.v.outputs.version }}"
+          mise run set-version "${STEPS_V_OUTPUTS_VERSION}"
+          mise run changelog "${STEPS_V_OUTPUTS_VERSION}"
           # The docs version switcher lists this release (capsule-docs/public/versions.json).
-          node capsule-docs/scripts/add-release.mjs "${{ steps.v.outputs.version }}"
+          node capsule-docs/scripts/add-release.mjs "${STEPS_V_OUTPUTS_VERSION}"
+        env:
+          STEPS_V_OUTPUTS_VERSION: ${{ steps.v.outputs.version }}
       - name: Open release PR
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STEPS_V_OUTPUTS_VERSION: ${{ steps.v.outputs.version }}
         run: |
           set -euo pipefail
-          version="${{ steps.v.outputs.version }}"
+          version="${STEPS_V_OUTPUTS_VERSION}"
           branch="release/v${version}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
