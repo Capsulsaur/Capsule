@@ -1,6 +1,6 @@
 ---
 title: Library
-description: 'A client’s local state: the catalog, the files on disk, import and recovery'
+description: "A client’s local state: the catalog, the files on disk, import and recovery"
 audit: none
 ---
 
