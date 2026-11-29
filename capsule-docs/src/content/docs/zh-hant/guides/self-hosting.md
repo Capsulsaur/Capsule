@@ -4,6 +4,8 @@ description: 在 PostgreSQL 與檔案系統 blob 儲存區上執行 capsule-serv
 audit: none
 ---
 
+<!-- pre-release-only -->
+
 目前尚未發布任何版本，因此您需要從原始碼建置伺服器。伺服器只儲存密文，從不解碼媒體；所有處理與加密都由用戶端完成。
 
 <a id="what-you-need"></a>

@@ -15,6 +15,8 @@ preguntar, y los diagnósticos de la primera sección son lo que necesita un inf
 
 ### Versión
 
+<!-- pre-release-only -->
+
 No se ha publicado ninguna versión, así que el número de versión no distingue unas compilaciones de
 otras. Todo se compila desde el código fuente, así que indique el commit a partir del cual compiló:
 `git rev-parse --short HEAD` en su copia del repositorio. La CLI no tiene una opción de versión, y

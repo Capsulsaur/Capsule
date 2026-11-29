@@ -4,6 +4,8 @@ description: Como rodar o capsule-server sobre PostgreSQL e um armazenamento de 
 audit: none
 ---
 
+<!-- pre-release-only -->
+
 Nenhuma versão foi lançada ainda, então você compila o servidor a partir do código-fonte. O servidor
 armazena apenas texto cifrado e nunca decodifica mídia; os clientes fazem todo o processamento e a
 criptografia.
