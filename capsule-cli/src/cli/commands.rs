@@ -315,6 +315,13 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Print the address of the documentation for this version of Capsule
+    Docs {
+        /// Print the address as one JSON document on stdout: this build's version and the
+        /// documentation's `url`
+        #[arg(long)]
+        json: bool,
+    },
     /// List the assets the sync feed has delivered
     List {
         /// Include assets the server has tombstoned (deleted) as well as live ones.
