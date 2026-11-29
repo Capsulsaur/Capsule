@@ -6,3 +6,9 @@
 /capsule-server/openapi.json          linguist-generated
 /capsule-swift/Generated/**           linguist-generated
 /capsule-web/src/i18n/messages/**     linguist-generated
+
+# Translations are produced from en.json; only the three files unset below are authored.
+/locales/*.json                       linguist-generated
+/locales/config.json                  -linguist-generated
+/locales/en.json                      -linguist-generated
+/locales/glossary.json                -linguist-generated
