@@ -4,7 +4,9 @@ description: How Capsule structures files on disk — server vs client, and what
 audit: none
 ---
 
-The **server** stores only opaque, content-addressed ciphertext and never holds a key. **Clients** hold keys, so a client stores plaintext media, signed sidecars, and rebuildable caches. The on-disk layouts are part of the contract.
+- **G1.** The **server** stores only opaque, content-addressed ciphertext and never holds a key.
+- **G2. Clients** hold keys, so a client stores plaintext media, signed sidecars, and rebuildable caches.
+- **G3.** The on-disk layouts are part of the contract.
 
 | Sub-doc                             | Concern                                                           |
 | ----------------------------------- | ----------------------------------------------------------------- |
@@ -16,11 +18,11 @@ Byte transfer is covered by [](/design/transfer/); metadata sync by [](/design/s
 
 ## Shared Principles
 
-- **Recovery-first.** No database is needed to interpret canonical data. Client sidecars are the source of truth; the server's PostgreSQL index holds only key-free facts ([](/design/filesystem/server/#postgresql-what-the-server-knows)) and is rebuildable from stored manifests.
-- **Atomic writes.** Temp file + atomic rename on the same filesystem; never overwrite in place ([](/design/filesystem/maintenance/#atomic-writes-and-crash-recovery)).
-- **Ephemeral derived data.** Only originals and their canonical metadata are irreplaceable.
-- **4 KiB alignment.** Upload chunks are 4 KiB-aligned so the staging path ([](/design/transfer/upload/#staging)) stays block-aligned.
-- **Content-addressing.** Server blobs are named by their ciphertext hash ([](/design/cryptography/primitives/)).
+- **P1. Recovery-first.** No database is needed to interpret canonical data. Client sidecars are the source of truth; the server's PostgreSQL index holds only key-free facts ([](/design/filesystem/server/#postgresql-what-the-server-knows)) and is rebuildable from stored manifests.
+- **P2. Atomic writes.** Temp file + atomic rename on the same filesystem; never overwrite in place ([](/design/filesystem/maintenance/#atomic-writes-and-crash-recovery)).
+- **P3. Ephemeral derived data.** Only originals and their canonical metadata are irreplaceable.
+- **P4. 4 KiB alignment.** Upload chunks are 4 KiB-aligned so the staging path ([](/design/transfer/upload/#staging)) stays block-aligned.
+- **P5. Content-addressing.** Server blobs are named by their ciphertext hash ([](/design/cryptography/primitives/)).
 
 | Concern      | Server                              | Client                                        |
 | ------------ | ----------------------------------- | --------------------------------------------- |

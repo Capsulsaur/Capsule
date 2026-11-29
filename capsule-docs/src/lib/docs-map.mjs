@@ -324,16 +324,24 @@ export const PAGES = [
 
     page(D('protocol'), 'protocol/api'),
     page(D('api-surfaces'), 'protocol/api', ['API surface to transport map']),
-    page(D('networking'), 'protocol/api', [
-        'Connection and retry classes',
-        'Transport security',
-    ]),
+    page(
+        D('networking'),
+        'protocol/api',
+        ['Connection and retry classes', 'Transport security'],
+        ['design/versioning', 'design/api-surfaces'],
+    ),
     page('development/api-practices', 'protocol/api'),
-    page(D('authentication'), 'protocol/identity', [
-        'Tokens',
-        'Identity binding',
-        'Auth flow',
-    ]),
+    page(
+        D('authentication'),
+        'protocol/identity',
+        ['Tokens', 'Identity binding', 'Auth flow'],
+        [
+            'design/cryptography/keys',
+            'design/cryptography/primitives',
+            'design/metadata',
+            'design/networking',
+        ],
+    ),
     page(D('device-enrollment'), 'protocol/identity', ['Device enrollment']),
     page(D('protocol/identity/sponsored-accounts'), 'protocol/identity', [
         'Sponsored account provisioning',
@@ -352,15 +360,43 @@ export const PAGES = [
         'Image latency budget',
     ]),
     page(D('sync'), 'protocol/transfer', ['Sync feed', 'Auto-sync']),
-    page(D('share-links'), 'protocol/sharing', ['Share links']),
-    page(D('web-upload'), 'protocol/sharing', ['Upload links', 'Guest drops']),
-    page(D('federation'), 'protocol/federation', [
-        'Federation trust',
-        'Capability tokens',
-    ]),
+    page(
+        D('share-links'),
+        'protocol/sharing',
+        ['Share links'],
+        [
+            'design/cryptography/encryption',
+            'design/cryptography/keys',
+            'design/metadata',
+            'design/federation',
+        ],
+    ),
+    page(
+        D('web-upload'),
+        'protocol/sharing',
+        ['Upload links', 'Guest drops'],
+        [
+            'design/share-links',
+            'design/cryptography/encryption',
+            'design/cryptography/keys',
+            'design/transfer/upload',
+        ],
+    ),
+    page(
+        D('federation'),
+        'protocol/federation',
+        ['Federation trust', 'Capability tokens'],
+        [
+            'design/cryptography/provenance',
+            'design/cryptography/mls',
+            'design/authentication',
+            'design/sync',
+            'design/metadata',
+        ],
+    ),
 
     page(D('library'), 'library/storage'),
-    page(D('filesystem'), 'library/storage'),
+    page(D('filesystem'), 'library/storage', [], []),
     page(D('filesystem/client'), 'library/storage', [
         'Client filesystem',
         'Local index',
@@ -407,26 +443,67 @@ export const PAGES = [
     ]),
 
     page(D('server'), 'server/storage'),
-    page(D('filesystem/server'), 'server/storage', [
-        'Server filesystem',
-        'Required services',
-    ]),
-    page(D('quota'), 'server/storage', ['Quota accounting and enforcement']),
+    page(
+        D('filesystem/server'),
+        'server/storage',
+        ['Server filesystem', 'Required services'],
+        [
+            'design/cryptography/encryption',
+            'design/cryptography/provenance',
+            'design/transfer',
+            'design/transfer/upload',
+            'design/transfer/durability',
+            'design/versioning',
+        ],
+    ),
+    page(
+        D('quota'),
+        'server/storage',
+        ['Quota accounting and enforcement'],
+        [
+            'design/filesystem/server',
+            'design/transfer/upload',
+            'design/federation',
+            'design/web-upload',
+        ],
+    ),
     page(D('server/storage/failure-matrix'), 'server/storage', [
         'Failure classes',
     ]),
-    page(D('authorization'), 'server/access', [
-        'Lifecycle action set',
-        'Rate limits',
-        'Freshness gates',
-        'Server-side membership',
-    ]),
-    page(D('activity-log'), 'server/access', ['Account activity log']),
-    page(D('moderation'), 'server/governance', [
-        'Moderation',
-        'Reporting',
-        'Blocklists',
-    ]),
+    page(
+        D('authorization'),
+        'server/access',
+        [
+            'Lifecycle action set',
+            'Rate limits',
+            'Freshness gates',
+            'Server-side membership',
+        ],
+        [
+            'design/cryptography/keys',
+            'design/cryptography/provenance',
+            'design/cryptography/mls',
+            'design/authentication',
+            'design/metadata',
+        ],
+    ),
+    page(
+        D('activity-log'),
+        'server/access',
+        ['Account activity log'],
+        ['design/authentication', 'design/authorization'],
+    ),
+    page(
+        D('moderation'),
+        'server/governance',
+        ['Moderation', 'Reporting', 'Blocklists'],
+        [
+            'design/federation',
+            'design/authentication',
+            'design/transfer/durability',
+            'design/authorization',
+        ],
+    ),
     page(D('server/runtime/metrics'), 'server/runtime', ['Metric catalogue']),
 
     page(D('sdk'), 'sdk/network'),
