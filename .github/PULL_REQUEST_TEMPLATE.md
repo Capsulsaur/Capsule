@@ -1,5 +1,4 @@
-<!-- PR Title format: [TYPE] Short description -->
-<!-- Types: FEAT, FIX, DOCS, REFACTOR, PERF, TEST, BUILD, CI, CHORE -->
+<!-- PR title: Conventional Commits, e.g. fix(server): refuse a partial upload -->
 
 ## Description
 

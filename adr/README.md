@@ -19,7 +19,9 @@ project's memory sits beside it, not inside it.
 > contract's shape from the contract alone. It is **history** if deleting it would only
 > leave a reader unable to say what the project used to think.
 
-Rationale stays inline in the design doc. History moves here.
+History moves here. A reason stays in the design doc as at most one sentence, and only where the
+contract is unusable without it; the argument goes to an ADR and the story to a blog post
+([ADR-0034](0034-design-pages-state-contracts-and-blog-posts-tell-the-story.md)).
 
 Three tells that a passage is history:
 
@@ -30,7 +32,7 @@ Three tells that a passage is history:
 3. **It justifies a boundary rather than stating one.** An argument for why a file lives
    where it lives is not part of the contract that file declares.
 
-Two tells that a passage is rationale, and stays:
+Two tells that a passage is part of the contract, and stays:
 
 1. **It states a property the contract depends on.** "This is a non-security guard that
    surfaces a wildly-wrong honest client, **not** an authorization control" — delete it

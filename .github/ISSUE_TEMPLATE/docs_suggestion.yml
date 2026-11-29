@@ -1,0 +1,22 @@
+name: Docs suggestion
+description: A docs page is unclear, wrong or could be better
+labels: [documentation, docs-suggestion, needs-triage]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Page
+      description: Filled in for you when you came from a page's "Suggest change" link.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is unclear, wrong or missing
+      description: Quote the sentence if you can, and say what you expected to find.
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested wording (optional)

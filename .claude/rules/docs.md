@@ -12,7 +12,7 @@ paths:
 
 ## Rules
 
-- Design docs state the contract: invariants, state machines and trust boundaries. Implementation detail belongs in code and rustdoc; history belongs in [`adr/`](../../adr/README.md). Do not add slice ids, issue archaeology or dated status notes to the docs.
+- Design docs state the contract: invariants, state machines and trust boundaries. Implementation detail belongs in code and rustdoc; decisions and rejected options belong in [`adr/`](../../adr/README.md), and the story in a blog post. Do not add slice ids, issue archaeology or dated status notes to the docs.
 - `mise run check-docs-truth` proves every linked file and anchor, every route, and every `crate::path` a doc names exists — including those in `.claude/rules/`, whose globs it also checks. Bare module names in the rule files' doc-map tables (`upload/`, `cull.rs`) are not checked, and no check proves the prose is right.
 - The generated `/reference/{cli,api}/` pages are gitignored build output of `capsule-docs/scripts/gen-reference.mjs`; edit the committed surface file or the hand-written overview instead.
 

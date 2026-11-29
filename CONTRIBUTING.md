@@ -54,10 +54,6 @@ The one CI job with no local entrypoint is `rust-cross`: it cross-compiles for A
 Windows and linux-arm64 on their own runners, so reproducing it locally means the
 individual `build-*` recipes and the matching toolchains.
 
-> **Coming from the old `just` + `lefthook` setup?** Re-run `mise install && hk install`
-> (hk overwrites the stale `.git/hooks` that called lefthook). The `justfile` is gone —
-> every `just <recipe>` is now `mise run <task>` with the same name.
-
 ## Baseline for Ownership & Provenance
 
 To maintain high security and legal standards, we require all merge commits to be signed at minimum. However, it is still strongly recommend that you sign all your Git commits if you don't already (takes 5 minutes to setup)!

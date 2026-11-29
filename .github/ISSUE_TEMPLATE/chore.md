@@ -13,14 +13,15 @@ assignees: ''
 
 ## Component
 
-- [ ] capsule-android
-- [ ] capsule-api
+- [ ] capsule-core
+- [ ] capsule-library
+- [ ] capsule-sdk
+- [ ] capsule-server
 - [ ] capsule-cli
-- [ ] capsule-core-rust
-- [ ] capsule-desktop
-- [ ] capsule-docs
 - [ ] capsule-swift
+- [ ] capsule-android
 - [ ] capsule-web
+- [ ] capsule-docs
 - [ ] Other: _____________________
 
 ## Proposed Changes

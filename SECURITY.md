@@ -4,7 +4,7 @@ Security is paramount when Capsule handles your data. Regardless of the number o
 
 ## Supported Versions
 
-We will always ensure the latest major.minor version receives updates. Minor version bumps generally are backwards-compatible and as such allows us to deliver urgent fixes to the latest version.
+Nothing has been released yet, so fixes land on `master`. Once releases begin, the latest release receives fixes. Before 1.0 a minor version may break compatibility; a version mismatch may refuse a write but never loses or corrupts data.
 
 ## Reporting a Vulnerability
 
