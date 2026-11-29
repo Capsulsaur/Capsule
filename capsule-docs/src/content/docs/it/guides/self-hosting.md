@@ -4,6 +4,8 @@ description: Eseguire capsule-server su PostgreSQL e un archivio di blob sul fil
 audit: none
 ---
 
+<!-- pre-release-only -->
+
 Non è ancora stata pubblicata alcuna release, quindi il server si compila dal codice sorgente. Il
 server memorizza solo testo cifrato e non decodifica mai i contenuti multimediali; i client si
 occupano di tutta l'elaborazione e della cifratura.

@@ -1,0 +1,74 @@
+---
+// Starlight Banner override: above a page's own banner, says when the version
+// being read is unreleased or older than the newest release, and links this
+// page there. What it says is src/lib/version-banner.mjs, decided at runtime
+// from the same list as the switcher.
+import Default from '@astrojs/starlight/components/Banner.astro';
+import { localizeLabel } from '../lib/nav-labels.mjs';
+
+// Set in astro.config.mjs: the release this build is, or null for master.
+declare const __DOCS_VERSION__: string | null;
+const { locale } = Astro.locals.starlightRoute;
+const t = (label: string) => localizeLabel(label, locale);
+---
+
+<capsule-version-banner
+  hidden
+  data-current={__DOCS_VERSION__ ?? ''}
+  data-old={t('You are reading the docs for v{current}.')}
+  data-unreleased={t('These docs describe unreleased changes.')}
+  data-link={t('Read v{newest}, the newest release')}
+>
+  <p class="not-content" role="note"><span></span> <a></a></p>
+</capsule-version-banner>
+<Default />
+
+<script>
+  import { normalizeBase } from '../lib/docs-version.mjs';
+  import { fill, versionBanner } from '../lib/version-banner.mjs';
+  import { fetchVersions, sessionStore, versionsForMenu } from '../lib/version-menu.mjs';
+
+  class VersionBanner extends HTMLElement {
+    async connectedCallback() {
+      const json = await versionsForMenu(sessionStore(), fetchVersions);
+      const current = this.dataset.current ?? '';
+      const fromBase = normalizeBase(import.meta.env.BASE_URL);
+      const banner = versionBanner(json, current, location.pathname, fromBase);
+      const text = this.querySelector('span');
+      const link = this.querySelector('a');
+      if (!banner || !text || !link) return;
+      const label = banner.kind === 'old' ? this.dataset.old : this.dataset.unreleased;
+      text.textContent = fill(label ?? '', { current });
+      link.textContent = fill(this.dataset.link ?? '', { newest: banner.newest });
+      link.href = banner.href;
+      this.hidden = false;
+      const exists = await fetch(banner.href, { method: 'HEAD' })
+        .then((r) => r.ok)
+        .catch(() => true);
+      if (!exists) link.href = banner.home;
+    }
+  }
+  customElements.define('capsule-version-banner', VersionBanner);
+</script>
+
+<style>
+  capsule-version-banner:not([hidden]) {
+    display: block;
+  }
+
+  p {
+    margin: 0;
+    padding: 0.5rem var(--sl-nav-pad-x);
+    border-bottom: 1px solid var(--sl-color-hairline);
+    background: var(--sl-color-accent-low);
+    color: var(--sl-color-white);
+    font-size: var(--sl-text-sm);
+    text-align: center;
+    text-wrap: balance;
+  }
+
+  a {
+    color: var(--sl-color-text-accent);
+    font-weight: 600;
+  }
+</style>

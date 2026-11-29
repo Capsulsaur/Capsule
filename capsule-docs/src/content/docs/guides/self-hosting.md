@@ -4,6 +4,8 @@ description: Running capsule-server on PostgreSQL and a filesystem blob store
 audit: none
 ---
 
+<!-- pre-release-only -->
+
 No release has been cut, so you build the server from source. The server stores only ciphertext and
 never decodes media; clients do all processing and encryption.
 

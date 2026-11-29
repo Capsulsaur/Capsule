@@ -123,7 +123,7 @@ describe('SHARED_ROOTS', () => {
                 .filter((entry) => entry.isDirectory())
                 .map(({ name }) => name),
             ...readdirSync(at('../../public')).filter(
-                (name) => name !== '_headers',
+                (name) => !['_headers', '_routes.json'].includes(name),
             ),
         ];
         for (const root of served) expect(SHARED_ROOTS, root).toContain(root);
