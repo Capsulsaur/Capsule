@@ -267,6 +267,7 @@ export const PAGES = [
     ]),
     page('development/architecture', 'foundations/rules'),
 
+    page(D('core'), 'core/crypto'),
     page(D('cryptography'), 'core/crypto'),
     page(D('cryptography/primitives'), 'core/crypto', [
         'Cryptographic primitives',
@@ -321,6 +322,7 @@ export const PAGES = [
         'Error codes',
     ]),
 
+    page(D('protocol'), 'protocol/api'),
     page(D('api-surfaces'), 'protocol/api', ['API surface to transport map']),
     page(D('networking'), 'protocol/api', [
         'Connection and retry classes',
@@ -357,6 +359,7 @@ export const PAGES = [
         'Capability tokens',
     ]),
 
+    page(D('library'), 'library/storage'),
     page(D('filesystem'), 'library/storage'),
     page(D('filesystem/client'), 'library/storage', [
         'Client filesystem',
@@ -403,6 +406,7 @@ export const PAGES = [
         'Memory state',
     ]),
 
+    page(D('server'), 'server/storage'),
     page(D('filesystem/server'), 'server/storage', [
         'Server filesystem',
         'Required services',
@@ -425,8 +429,10 @@ export const PAGES = [
     ]),
     page(D('server/runtime/metrics'), 'server/runtime', ['Metric catalogue']),
 
+    page(D('sdk'), 'sdk/network'),
     page(D('peering'), 'sdk/peering', ['LAN discovery', 'Peer channel']),
 
+    page(D('apps'), 'apps/shared'),
     page(D('clients'), 'apps/shared', [
         'Client validation duties',
         'Sandboxed decoder',
