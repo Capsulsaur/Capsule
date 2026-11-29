@@ -1,6 +1,6 @@
 ---
 title: Core
-description: The stateless Rust every client shares: cryptography, metadata and media
+description: 'The stateless Rust every client shares: cryptography, metadata and media'
 audit: none
 ---
 

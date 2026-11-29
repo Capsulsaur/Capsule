@@ -1,6 +1,6 @@
 ---
 title: Server
-description: The key-free server: storage, access, moderation and its runtime
+description: 'The key-free server: storage, access, moderation and its runtime'
 audit: none
 ---
 
