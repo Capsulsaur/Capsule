@@ -2,7 +2,12 @@
 #MISE description="Verify Swift formatting (macOS only)"
 set -euo pipefail
 if [ "$(uname)" != "Darwin" ]; then echo "Skipping swift format check (not macOS)"; exit 0; fi
+# Each package is checked in its own dir against its own .swiftformat, with
+# capsule-swift's pinned swiftformat. The binary is resolved up front because
+# `mise -C DIR exec` would also change the working directory to DIR.
 root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+mise -C "$root/capsule-swift" install --quiet swiftformat
+swiftformat="$(mise -C "$root/capsule-swift" which swiftformat)"
 for d in capsule-swift capsule-core-swift; do
-    (cd "$d" && mise -C "$root/capsule-swift" exec -- swiftformat --lint .)
+    (cd "$root/$d" && "$swiftformat" --lint .)
 done
