@@ -259,6 +259,9 @@ export const PAGES = [
         'Outbound licence',
         'Dependency-licence policy',
     ]),
+    page(D('foundations/version-registry'), 'foundations/rules', [
+        'Version schemes',
+    ]),
     page('development/components', 'foundations/rules', [
         'Component dependencies',
     ]),
@@ -284,6 +287,7 @@ export const PAGES = [
         'Provenance chains',
         'Signed manifests',
     ]),
+    page(D('core/crypto/owner-group-key'), 'core/crypto', ['Owner group key']),
     page(D('mls-resilience'), 'core/crypto', ['MLS resilience']),
     page(D('metadata'), 'core/metadata', [
         'CRDTs',
@@ -295,6 +299,11 @@ export const PAGES = [
         'LQIP',
         'Thumbnail and preview formats',
     ]),
+    page(D('core/media/derivative-versions'), 'core/media', [
+        'Derivative generator versions',
+        'Re-optimisation policy',
+    ]),
+    page(D('core/media/jxl-archival-research'), 'core/media', []),
     page(D('ai'), 'core/intelligence', [
         'ML pipelines',
         'Weight registry',
@@ -324,6 +333,9 @@ export const PAGES = [
         'Auth flow',
     ]),
     page(D('device-enrollment'), 'protocol/identity', ['Device enrollment']),
+    page(D('protocol/identity/sponsored-accounts'), 'protocol/identity', [
+        'Sponsored account provisioning',
+    ]),
     page(D('transfer'), 'protocol/transfer', ['Transfer failure model']),
     page(D('transfer/upload'), 'protocol/transfer', ['Upload protocol']),
     page(D('transfer/download'), 'protocol/transfer', [
@@ -333,6 +345,9 @@ export const PAGES = [
     page(D('transfer/durability'), 'protocol/transfer', [
         'Storage durability',
         'Verify-before-destroy',
+    ]),
+    page(D('protocol/transfer/image-latency'), 'protocol/transfer', [
+        'Image latency budget',
     ]),
     page(D('sync'), 'protocol/transfer', ['Sync feed', 'Auto-sync']),
     page(D('share-links'), 'protocol/sharing', ['Share links']),
@@ -371,6 +386,9 @@ export const PAGES = [
         'Trash retention',
     ]),
     page(D('search'), 'library/lifecycle', ['Search grammar', 'Search index']),
+    page(D('library/lifecycle/search-quality'), 'library/lifecycle', [
+        'Search success metrics',
+    ]),
     page(D('places'), 'library/lifecycle', [
         'Places',
         'Map clustering',
@@ -390,6 +408,9 @@ export const PAGES = [
         'Required services',
     ]),
     page(D('quota'), 'server/storage', ['Quota accounting and enforcement']),
+    page(D('server/storage/failure-matrix'), 'server/storage', [
+        'Failure classes',
+    ]),
     page(D('authorization'), 'server/access', [
         'Lifecycle action set',
         'Rate limits',
@@ -402,6 +423,7 @@ export const PAGES = [
         'Reporting',
         'Blocklists',
     ]),
+    page(D('server/runtime/metrics'), 'server/runtime', ['Metric catalogue']),
 
     page(D('peering'), 'sdk/peering', ['LAN discovery', 'Peer channel']),
 
@@ -409,10 +431,21 @@ export const PAGES = [
         'Client validation duties',
         'Sandboxed decoder',
     ]),
+    page(D('apps/shared/ui-inventory'), 'apps/shared', ['UI elements']),
+    page(D('apps/shared/inspection-tools'), 'apps/shared', [
+        'Image inspection tools',
+    ]),
+    page(D('apps/shared/client-floor'), 'apps/shared', [
+        'Minimum client specs',
+    ]),
     page('development/visual-language', 'apps/shared', [
         'Brand and docs-site presentation',
     ]),
     page(D('platform-integrations'), 'apps/platform', ['OS integrations']),
+    page(D('apps/platform/background-transfer'), 'apps/platform', [
+        'Background transfer',
+    ]),
+    page(D('apps/platform/push-relay'), 'apps/platform', ['Push relay']),
 
     page(D('threat-model'), 'assurance/threat-model', ['Client classes']),
     page(D('threat-model/risks'), 'assurance/threat-model', ['Risk register']),
