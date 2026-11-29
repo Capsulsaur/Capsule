@@ -4,42 +4,24 @@ description: Why Capsule's server surface is one REST/OpenAPI contract, and whic
 audit: none
 ---
 
-Capsule has one public server transport: Kynos REST with a
-checked-in OpenAPI 3.2 contract. The wire itself (headers, statuses, the exemptions from protocol
-negotiation, the error contract) is defined in the server's code and published as
-[](/reference/api/conventions/); this page records why the surface has that shape and which design
-doc owns each part. Error-code identity is [](/design/i18n/#server-error-codes); publication is
-[](/design/developer-docs/).
+- **G1.** Capsule has one public server transport: Kynos REST with a checked-in OpenAPI 3.2 contract.
+- **G2.** The wire itself (headers, statuses, the exemptions from protocol negotiation, the error contract) is defined in the server's code and published as [](/reference/api/conventions/); this page fixes the shape of the surface and which design doc owns each part.
+- **G3.** Error-code identity is [](/design/i18n/#server-error-codes); publication is [](/design/developer-docs/).
 
 ## Key Design Decisions
 
-- **REST/OpenAPI only.** One transport keeps negotiation, errors, streaming and test harnesses
-  uniform, and its semantics do not depend on the HTTP version underneath
-  ([](/design/networking/#http-transport)). GraphQL and gRPC are retired and must not return
-  ([ADR-0001](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0001-the-public-server-surface-is-kynos-rest-only.md));
-  `legacy-review/` may inform contract tests but is never mounted.
-- **The document is the contract.** The checked-in OpenAPI document is the public contract and
-  Spargen's input. Kynos owns routing, middleware and deterministic schema emission; Capsule owns
-  auth, protocol headers, error bodies, upload state, blob ports and business rules.
-- **The version is pinned at 3.2.** The server emits with `openapi_as(SpecVersion::V3_2)`, never
-  plain `openapi()`, which would pick the lowest version that expresses the API and churn the
-  committed contract whenever that changed. `openapi_as` fails on a construct 3.2 cannot express
-  instead of dropping the operation.
-- **Everything that parses is generated.** Every request and response body, every typed
-  parameter, and the byte-serving endpoints (ranged blob fetch, derivative reads) are generated
-  from the contract; a hand-written byte path would be a second parser. Only the resumable upload
-  state machine is hand-written: chunk scheduling, resumption, retry and the connection budget are
-  orchestration over generated calls.
-- **One credential scheme.** Session tokens and federation capabilities are distinct token types
-  verified by their own modules, but the document declares one `bearer` scheme, so the generated
-  client keeps one credential.
-- **Status is coarse; the code is the contract.** A client switches on the `error.*` code, never
-  the status alone.
-- **The server stays key-free.** The sync feed carries opaque envelopes, encrypted metadata and
-  blob references; content is fetched separately with `Range`. Content queries (timeline, albums,
-  search) have no server surface, because a key-free server cannot evaluate them. The signed
-  manifest travels as opaque canonical CBOR, never re-modelled as fields, which would detach its
-  signatures. The web client's authenticated view is a key-free projection of the sync feed.
+- **K1. REST/OpenAPI only.** One transport keeps negotiation, errors, streaming and test harnesses uniform, and its semantics do not depend on the HTTP version underneath ([](/design/networking/#http-transport)). GraphQL and gRPC are retired and must not return ([ADR-0001](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0001-the-public-server-surface-is-kynos-rest-only.md)); `legacy-review/` may inform contract tests but is never mounted.
+- **K2. The document is the contract.** The checked-in OpenAPI document is the public contract and Spargen's input.
+- **K3.** Kynos owns routing, middleware and deterministic schema emission; Capsule owns auth, protocol headers, error bodies, upload state, blob ports and business rules.
+- **K4. The version is pinned at 3.2.** The server emits with `openapi_as(SpecVersion::V3_2)`, never plain `openapi()`, which would pick the lowest version that expresses the API and churn the committed contract whenever that changed. `openapi_as` fails on a construct 3.2 cannot express instead of dropping the operation.
+- **K5. Everything that parses is generated.** Every request and response body, every typed parameter, and the byte-serving endpoints (ranged blob fetch, derivative reads) are generated from the contract; a hand-written byte path would be a second parser.
+- **K6.** Only the resumable upload state machine is hand-written: chunk scheduling, resumption, retry and the connection budget are orchestration over generated calls.
+- **K7. One credential scheme.** Session tokens and federation capabilities are distinct token types verified by their own modules, but the document declares one `bearer` scheme, so the generated client keeps one credential.
+- **K8. Status is coarse; the code is the contract.** A client switches on the `error.*` code, never the status alone.
+- **K9. The server stays key-free.** The sync feed carries opaque envelopes, encrypted metadata and blob references; content is fetched separately with `Range`.
+- **K10.** Content queries (timeline, albums, search) have no server surface, because a key-free server cannot evaluate them.
+- **K11.** The signed manifest travels as opaque canonical CBOR, never re-modelled as fields, which would detach its signatures.
+- **K12.** The web client's authenticated view is a key-free projection of the sync feed.
 
 ## Surfaces
 
@@ -62,12 +44,8 @@ Each surface's operations are its generated reference page; its design is the ow
 
 ## Validation
 
-- Every negotiation rule yields the same headers, status and code across representative routes of
-  each module (`capsule-server/tests/conformance.rs`).
-- Two generations of the contract are byte-identical and declare OpenAPI 3.2, and the Spargen
-  client regenerates without drift (`mise run openapi-check-kynos`).
-- The contract lists every operation exempt from the protocol gate
-  (`capsule-server/src/openapi/tests.rs`).
-- Streaming upload and ranged download handle cancellation, backpressure, retry and body limits
-  without live infrastructure.
-- Invalid federation capabilities are rejected compartmentalized and indistinguishably.
+- **V1.** Every negotiation rule yields the same headers, status and code across representative routes of each module (`capsule-server/tests/conformance.rs`).
+- **V2.** Two generations of the contract are byte-identical and declare OpenAPI 3.2, and the Spargen client regenerates without drift (`mise run openapi-check-kynos`).
+- **V3.** The contract lists every operation exempt from the protocol gate (`capsule-server/src/openapi/tests.rs`).
+- **V4.** Streaming upload and ranged download handle cancellation, backpressure, retry and body limits without live infrastructure.
+- **V5.** Invalid federation capabilities are rejected compartmentalized and indistinguishably.

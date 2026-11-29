@@ -34,41 +34,36 @@ Every client and server implementation, of any version, MUST uphold these. Toget
 
 ### Protocol Version Source
 
-The protocol date a build speaks is one constant, `PROTOCOL_VERSION` in `capsule-core::crypto::primitives`. Every client and every test that means "this build's protocol" reads it from there.
-
-- **Exported, never restated.** The core exports it over UniFFI and over wasm (`capsule-wasm`), so Swift, Kotlin and the web client read the value instead of typing it. No client source holds a protocol date literal. Test fixtures that pin a historical date are the one exception.
-- **Never a parameter.** No API takes the protocol date as an argument. The transport sets `X-Capsule-Protocol` from the constant on every request, generated and hand-written alike. A per-call or per-client argument would let one binary send two dates, which invariant 8 forbids.
-- **Checked in CI.** A gate fails on a protocol-date literal in client source outside fixtures. Each client's tests assert that the header it sends equals the exported constant.
+- **P1.** The protocol date a build speaks is one constant, `PROTOCOL_VERSION` in `capsule-core::crypto::primitives`. Every client and every test that means "this build's protocol" reads it from there.
+- **P2. Exported, never restated.** The core exports it over UniFFI and over wasm (`capsule-wasm`), so Swift, Kotlin and the web client read the value instead of typing it. No client source holds a protocol date literal. Test fixtures that pin a historical date are the one exception.
+- **P3. Never a parameter.** No API takes the protocol date as an argument. The transport sets `X-Capsule-Protocol` from the constant on every request, generated and hand-written alike. A per-call or per-client argument would let one binary send two dates, which invariant 8 forbids.
+- **P4. Checked in CI.** A gate fails on a protocol-date literal in client source outside fixtures. Each client's tests assert that the header it sends equals the exported constant.
 
 ## Update Policy
 
-**Servers update first.** A server release accepts a closed window `[Min, Max]` of `protocol_version` values and advertises it on every response. The window MUST include every version spoken by an app release still inside its support period, so a staggered app rollout never strands a user. A version leaves the window only through the deprecation policy ([](/design/threat-model/schema-rules/#min-supported-client-deprecation-policy)): announced ahead, after which writes from it are refused with `426` and reads keep working.
-
-**Apps stay lenient.** A native app must work against any server whose window contains its version, and treats every unknown response field as preserved data, not an error. It refuses to write, and tells the user to update, when the server answers `426` or advertises a minimum client build above its own. The web client ([](/design/clients/)) is the one exception: it is served by its own server and assumes that server's exact version.
-
-**Server upgrades are forward-only.** Migrations run before `serve` (which refuses an unmigrated schema), never downgrade, and are preceded by a backup. A failed migration means restoring the backup, never rolling back and continuing.
-
-**Compatibility is checked on every request.** The server gates every request against its window and answers every response with it. The client latches the window each response advertises, per origin, and refuses a write the latched window already refuses before it leaves, with the same typed upgrade error a server `426` produces. Neither side soft-degrades: a write outside the window fails loudly, and both sides agree on `protocol_version`, `crypto_suite_id` and `sidecar_schema` for every operation that proceeds.
+- **U1. Servers update first.** A server release accepts a closed window `[Min, Max]` of `protocol_version` values and advertises it on every response. The window MUST include every version spoken by an app release still inside its support period, so a staggered app rollout never strands a user. A version leaves the window only through the deprecation policy ([](/design/threat-model/schema-rules/#min-supported-client-deprecation-policy)): announced ahead, after which writes from it are refused with `426` and reads keep working.
+- **U2. Apps stay lenient.** A native app must work against any server whose window contains its version, and treats every unknown response field as preserved data, not an error. It refuses to write, and tells the user to update, when the server answers `426` or advertises a minimum client build above its own. The web client ([](/design/clients/)) is the one exception: it is served by its own server and assumes that server's exact version.
+- **U3. Server upgrades are forward-only.** Migrations run before `serve` (which refuses an unmigrated schema), never downgrade, and are preceded by a backup. A failed migration means restoring the backup, never rolling back and continuing.
+- **U4. Compatibility is checked on every request.** The server gates every request against its window and answers every response with it. The client latches the window each response advertises, per origin, and refuses a write the latched window already refuses before it leaves, with the same typed upgrade error a server `426` produces. Neither side soft-degrades: a write outside the window fails loudly, and both sides agree on `protocol_version`, `crypto_suite_id` and `sidecar_schema` for every operation that proceeds.
 
 ## Client Catalog Migration
 
-The client catalog is the library as the user experiences it, so it carries the server schema's obligation: a **forward-only stepwise migrator keyed on `PRAGMA user_version`**, one step per version, no downgrade. Rebuilding from sidecars is the repair path for a known-inconsistent index ([](/design/filesystem/maintenance/#repair)), not a migration strategy: it can only return what the sidecars carry. The derived cache (thumbnails, previews) is dropped and regenerated instead of migrated.
-
-A catalog stamped **above** the binary's version is refused with an error naming both versions and left byte-for-byte untouched (invariant 5). An older binary writing to it would fill columns it does not know are authoritative; refusing costs the user an update.
-
-The CLI's own database, `capsule.sqlite` (the sync store and peering's directory floor and tombstones), follows the same rule with its own `user_version` migrator. A copy written by an earlier sea-orm build is adopted in place, in one transaction, and one listing a migration this build does not know is refused untouched rather than recreated, so peering state is never discarded.
+- **C1.** The client catalog is the library as the user experiences it, so it carries the server schema's obligation: a **forward-only stepwise migrator keyed on `PRAGMA user_version`**, one step per version, no downgrade.
+- **C2.** Rebuilding from sidecars is the repair path for a known-inconsistent index ([](/design/filesystem/maintenance/#repair)), not a migration strategy: it can only return what the sidecars carry.
+- **C3.** The derived cache (thumbnails, previews) is dropped and regenerated instead of migrated.
+- **C4.** A catalog stamped **above** the binary's version is refused with an error naming both versions and left byte-for-byte untouched (invariant 5). An older binary writing to it would fill columns it does not know are authoritative; refusing costs the user an update.
+- **C5.** The CLI's own database, `capsule.sqlite` (the sync store and peering's directory floor and tombstones), follows the same rule with its own `user_version` migrator. A copy written by an earlier sea-orm build is adopted in place, in one transaction, and one listing a migration this build does not know is refused untouched rather than recreated, so peering state is never discarded.
 
 ## Album Protocol Version Pinning
 
-Each album declares a `protocol_version` at creation, immutable for its lifetime, and every event in it must conform. A faulty implementation of a newer version can therefore only corrupt albums of that version, which matters most under [](/design/federation/).
-
-- A client below the server's `Min` cannot write to any album.
-- A client below an album's pin cannot write to that album, even if the server still accepts its version elsewhere.
-- Reads are never affected by either rule.
+- **A1.** Each album declares a `protocol_version` at creation, immutable for its lifetime, and every event in it must conform. A faulty implementation of a newer version can therefore only corrupt albums of that version, which matters most under [](/design/federation/).
+- **A2.** A client below the server's `Min` cannot write to any album.
+- **A3.** A client below an album's pin cannot write to that album, even if the server still accepts its version elsewhere.
+- **A4.** Reads are never affected by either rule.
 
 ## Album Upgrade Ceremony
 
-An album moves to a newer version by **tombstone plus fork**: the old album freezes, a new album at the target version is forked from its frozen state, and members move over. It is atomic per client and resumable, and every step is keyed by an `intent_id` (UUIDv7) so a retried or contradictory proposal can never produce two forks.
+- **E1.** An album moves to a newer version by **tombstone plus fork**: the old album freezes, a new album at the target version is forked from its frozen state, and members move over. It is atomic per client and resumable, and every step is keyed by an `intent_id` (UUIDv7) so a retried or contradictory proposal can never produce two forks.
 
 ```mermaid title="Album upgrade ceremony"
 stateDiagram-v2
@@ -91,7 +86,7 @@ stateDiagram-v2
 6. **Replay.** Each member re-encodes its queued writes for `to_version` and replays them.
 7. **Resume.** A client that crashed mid-ceremony reads its local pending state and the album's phase from the server and continues from there.
 
-The server does only what clients cannot do themselves: verifying the proposer against the account's device directory ([](/design/cryptography/keys/#device-directory)), the expiry clock, the write filter and the drain count (upgrade routes in [](/reference/api/albums/)). It never judges `frozen_state_hash`, which is each member's independent statement about its own view.
+- **E2.** The server does only what clients cannot do themselves: verifying the proposer against the account's device directory ([](/design/cryptography/keys/#device-directory)), the expiry clock, the write filter and the drain count (upgrade routes in [](/reference/api/albums/)). It never judges `frozen_state_hash`, which is each member's independent statement about its own view.
 
 ## Known Gaps
 
@@ -102,10 +97,10 @@ The server does only what clients cannot do themselves: verifying the proposer a
 
 Each invariant above has an automated test at the layer that owns it ([](/development/testing/)). The version-specific ones:
 
-- A request outside the window is refused with `426` on every route class, and the client surfaces one typed upgrade error.
-- Golden records and wire messages from every released protocol version still decode, verify and round-trip byte-identically, unknown fields included.
-- An older reader handed a newer record stores it verbatim and refuses to modify it.
-- A catalog at every historical `user_version` migrates to the current one; a newer catalog is refused untouched.
-- The upgrade ceremony survives a crash after the tombstone without a second fork, and a divergent member aborts it cleanly with no queued write lost.
-- A client that sends a date other than the exported constant fails its platform's tests, and CI fails on a protocol-date literal in client source.
-- An `UpgradeIntent` whose `deadline` exceeds the bound is refused.
+- **V1.** A request outside the window is refused with `426` on every route class, and the client surfaces one typed upgrade error.
+- **V2.** Golden records and wire messages from every released protocol version still decode, verify and round-trip byte-identically, unknown fields included.
+- **V3.** An older reader handed a newer record stores it verbatim and refuses to modify it.
+- **V4.** A catalog at every historical `user_version` migrates to the current one; a newer catalog is refused untouched.
+- **V5.** The upgrade ceremony survives a crash after the tombstone without a second fork, and a divergent member aborts it cleanly with no queued write lost.
+- **V6.** A client that sends a date other than the exported constant fails its platform's tests, and CI fails on a protocol-date literal in client source.
+- **V7.** An `UpgradeIntent` whose `deadline` exceeds the bound is refused.

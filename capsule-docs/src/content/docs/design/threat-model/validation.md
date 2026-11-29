@@ -92,52 +92,55 @@ A drop ([](/design/web-upload/#security-contract)) has no manifest, so these rep
 
 Run before applying any received data; skipping one makes a client _faulty_.
 
-- Run `verify_asset` ([](/design/cryptography/keys/#write-authorization)) on every `AssetManifest`; quarantine on failure.
-- Refuse a `sidecar_schema` above the client's max (write never; read only by opt-in read-only mode).
-- Refuse a `protocol_version` outside the client's `[Min, Max]`.
-- Refuse unknown closed-enum values; preserve unknown CBOR keys, never act on them.
-- Keep `latest_provenance_hash` per asset; refuse and surface a manifest behind it.
-- Persisted sidecar MUST equal the decrypted blob byte-for-byte, blob hash = `metadata_blob_hash`; else quarantine ([](/design/metadata/#local-and-server-metadata-equivalence)).
-- Verify and keep every upload's `CustodyReceipt` ([](/design/transfer/durability/#custody-receipts)); failure → write unconfirmed.
-- Discarding the only copy of irreplaceable bytes requires a verified receipt, a `durable` verdict ([](/design/transfer/durability/#verify-before-destroy)), and a `verify_asset` accept. User deletes are not gated.
-- Keep a per-user `directory_version` high-water mark; refuse and surface a regression.
-- Refuse an OR-set remove of an unobserved `add_id`.
-- Refuse a `revoke_all_sessions` without master-key proof.
-- Decode remote-origin bytes only in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)). Until a platform has it, guest drops are decoded only by the memory-safe core codecs ([](/design/web-upload/#security-contract)); other remote-origin bytes are decoded in process, a documented deviation.
-- Classify a blob that will not open into exactly one state of [](/design/cryptography/encryption/#reading-a-blob): never decrypt on a commitment mismatch, and never report a ranged-read tag failure as _sealed bad at source_ before a whole-blob address check.
-- Cap every response body after content decoding, per operation, before parsing it; never size an allocation from a length the server or a peer states ([](/design/networking/#http-transport)).
-- Accept an `AlbumKeyDistribution` only if it equals the receiver's own export for that epoch; never overwrite a held key ([](/design/cryptography/keys/#key-delivery-and-who-may-send-it)).
+- **C1.** Run `verify_asset` ([](/design/cryptography/keys/#write-authorization)) on every `AssetManifest`; quarantine on failure.
+- **C2.** Refuse a `sidecar_schema` above the client's max (write never; read only by opt-in read-only mode).
+- **C3.** Refuse a `protocol_version` outside the client's `[Min, Max]`.
+- **C4.** Refuse unknown closed-enum values; preserve unknown CBOR keys, never act on them.
+- **C5.** Keep `latest_provenance_hash` per asset; refuse and surface a manifest behind it.
+- **C6.** Persisted sidecar MUST equal the decrypted blob byte-for-byte, blob hash = `metadata_blob_hash`; else quarantine ([](/design/metadata/#local-and-server-metadata-equivalence)).
+- **C7.** Verify and keep every upload's `CustodyReceipt` ([](/design/transfer/durability/#custody-receipts)); failure → write unconfirmed.
+- **C8.** Discarding the only copy of irreplaceable bytes requires a verified receipt, a `durable` verdict ([](/design/transfer/durability/#verify-before-destroy)), and a `verify_asset` accept. User deletes are not gated.
+- **C9.** Keep a per-user `directory_version` high-water mark; refuse and surface a regression.
+- **C10.** Refuse an OR-set remove of an unobserved `add_id`.
+- **C11.** Refuse a `revoke_all_sessions` without master-key proof.
+- **C12.** Decode remote-origin bytes only in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)). Until a platform has it, guest drops are decoded only by the memory-safe core codecs ([](/design/web-upload/#security-contract)); other remote-origin bytes are decoded in process, a documented deviation.
+- **C13.** Classify a blob that will not open into exactly one state of [](/design/cryptography/encryption/#reading-a-blob): never decrypt on a commitment mismatch, and never report a ranged-read tag failure as _sealed bad at source_ before a whole-blob address check.
+- **C14.** Cap every response body after content decoding, per operation, before parsing it; never size an allocation from a length the server or a peer states ([](/design/networking/#http-transport)).
+- **C15.** Accept an `AlbumKeyDistribution` only if it equals the receiver's own export for that epoch; never overwrite a held key ([](/design/cryptography/keys/#key-delivery-and-who-may-send-it)).
 
 ### Bulk and Automatic Changes
 
 Rules for any operation that changes many assets at once or runs without a per-asset decision: a scan, a watched folder, an import rule, a duplicate review, a migration.
 
-- **Absence is never a delete.** A file missing from a scanned folder, a source that disappears or a scan that matches nothing changes nothing in the library. It is reported, never acted on.
-- **Destructive bulk operations are previewed and capped.** Any bulk trash, release or replace shows a dry-run list first, and a single run past its cap pauses for confirmation ([](/design/organization/#import-rules)). No automatic process deletes or purges.
-- **Merges are reversible operations.** Merging people, duplicates or stacks writes ordinary signed operations that never delete their inputs, so a merge can be undone and a replayed or racing merge is a no-op ([](/design/people/#corrections), [](/design/organization/#near-duplicate-review)).
-- **Upgrades migrate, never reset.** A model bump, schema bump or feature migration carries user corrections forward or keeps them verbatim; it never asks the user to discard names, labels or edits to proceed ([](/design/people/#corrections-outlive-models)).
-- **State applies to a whole stack.** Hiding, trashing or restoring a stack member applies to every member in one atomic batch, so no member is stranded outside the state its stack is in.
-- **The server never moves files a user can see.** Server storage layout is opaque and content-addressed; user-facing folder layouts exist only in exports ([](/design/export/)).
+- **B1. Absence is never a delete.** A file missing from a scanned folder, a source that disappears or a scan that matches nothing changes nothing in the library. It is reported, never acted on.
+- **B2. Destructive bulk operations are previewed and capped.** Any bulk trash, release or replace shows a dry-run list first, and a single run past its cap pauses for confirmation ([](/design/organization/#import-rules)). No automatic process deletes or purges.
+- **B3. Merges are reversible operations.** Merging people, duplicates or stacks writes ordinary signed operations that never delete their inputs, so a merge can be undone and a replayed or racing merge is a no-op ([](/design/people/#corrections), [](/design/organization/#near-duplicate-review)).
+- **B4. Upgrades migrate, never reset.** A model bump, schema bump or feature migration carries user corrections forward or keeps them verbatim; it never asks the user to discard names, labels or edits to proceed ([](/design/people/#corrections-outlive-models)).
+- **B5. State applies to a whole stack.** Hiding, trashing or restoring a stack member applies to every member in one atomic batch, so no member is stranded outside the state its stack is in.
+- **B6. The server never moves files a user can see.** Server storage layout is opaque and content-addressed; user-facing folder layouts exist only in exports ([](/design/export/)).
 
 ## Protocol and Capability Negotiation
 
-One fail-closed, one-shot gate on every versioned surface, before any state is written.
+- **F1.** One fail-closed, one-shot gate on every versioned surface, before any state is written.
 
 ### Universal Headers
 
-The negotiation headers are specified in [](/reference/api/conventions/#protocol-negotiation). Clients and peers send `X-Capsule-Protocol` (the `YYYY-MM-DD` protocol version), `X-Capsule-Crypto-Suite` on writes (the suite id from [](/design/cryptography/primitives/#primitives-inventory)) and `X-Capsule-Sidecar-Schema` (the SDK sends it on every request). The server returns the accepted window as `X-Capsule-Protocol-Min/Max` on every response, and `X-Capsule-Min-Client-Build`, an advisory semver deprecation cutoff.
-
-**Census of `X-Capsule-*`:** new headers MUST register here. By pointer: `X-Capsule-Offset`, `-Committed`, `-Content-Length`, `-Upload-Status`, `-Upload-Error`, `-Checksum` (required on `PATCH`), `-Session-Expires-In`, `-Session-Idle-Expires-In` ([](/design/transfer/upload/#endpoints)); `X-Capsule-Advice` ([](/design/networking/#server-advice)); `X-Capsule-Identity-Key` (required on directory publish; invariant 23). `cohort_hash` is deliberately a body field ([](/design/authentication/#device-cohorts)).
+- **H1.** The negotiation headers are specified in [](/reference/api/conventions/#protocol-negotiation).
+- **H2.** Clients and peers send `X-Capsule-Protocol` (the `YYYY-MM-DD` protocol version), `X-Capsule-Crypto-Suite` on writes (the suite id from [](/design/cryptography/primitives/#primitives-inventory)) and `X-Capsule-Sidecar-Schema` (the SDK sends it on every request).
+- **H3.** The server returns the accepted window as `X-Capsule-Protocol-Min/Max` on every response, and `X-Capsule-Min-Client-Build`, an advisory semver deprecation cutoff.
+- **H4.** **Census of `X-Capsule-*`:** new headers MUST register here. By pointer: `X-Capsule-Offset`, `-Committed`, `-Content-Length`, `-Upload-Status`, `-Upload-Error`, `-Checksum` (required on `PATCH`), `-Session-Expires-In`, `-Session-Idle-Expires-In` ([](/design/transfer/upload/#endpoints)); `X-Capsule-Advice` ([](/design/networking/#server-advice)); `X-Capsule-Identity-Key` (required on directory publish; invariant 23).
+- **H5.** `cohort_hash` is deliberately a body field ([](/design/authentication/#device-cohorts)).
 
 ### Fail-Closed Rules
 
-- Protocol outside `[Min, Max]` on a write → `426`. Reads of any past version succeed ([](/design/versioning/)).
-- Unknown crypto suite or sidecar schema above max → `400`.
-- Federation capability is an extra `401`/`403` layer; it never substitutes for the protocol header.
+- **F2.** Protocol outside `[Min, Max]` on a write → `426`. Reads of any past version succeed ([](/design/versioning/)).
+- **F3.** Unknown crypto suite or sidecar schema above max → `400`.
+- **F4.** Federation capability is an extra `401`/`403` layer; it never substitutes for the protocol header.
 
 ## Idempotency Invariants
 
-Duplicates are no-ops; the same key with different content is corruption. An unlisted surface is **not** idempotent.
+- **I1.** Duplicates are no-ops; the same key with different content is corruption.
+- **I2.** An unlisted surface is **not** idempotent.
 
 | Surface                                                                                                                            | Key                                                | Duplicate                                                                                                                                                                                                                                                                    |
 | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -157,17 +160,16 @@ Duplicates are no-ops; the same key with different content is corruption. An unl
 
 ## Atomicity Invariants
 
-- **Blob finalization:** each blob of a bundle finalizes on its own, and its index rows and custody receipt commit in one transaction; failure → `FailedProcessing`, partials GC'd ([](/design/filesystem/maintenance/#atomic-writes-and-crash-recovery)). A bundle becomes visible only once its provenance and metadata blobs have finalized (the visibility gate in [](/design/transfer/upload/#what-gets-uploaded)), and a `replace` applies as one act when its manifest lands.
-- **Stack edits:** all `.tmp` staged, renamed together; any failure discards the bundle.
-- **Batch metadata changes** (time corrections, duplicate merges, rule actions, stack-wide hide or trash): staged and committed together under the same rule.
-- **AMK epoch bump + write-tier rotation:** one MLS commit.
-- **Album upgrade:** one MLS commit (`AlbumTombstone`) ([](/design/versioning/#album-upgrade-ceremony)).
-- **Lifecycle manifest + provenance:** the same act, because the entry _is_ the manifest plus its chain link.
+- **A1. Blob finalization:** each blob of a bundle finalizes on its own, and its index rows and custody receipt commit in one transaction; failure → `FailedProcessing`, partials GC'd ([](/design/filesystem/maintenance/#atomic-writes-and-crash-recovery)). A bundle becomes visible only once its provenance and metadata blobs have finalized (the visibility gate in [](/design/transfer/upload/#what-gets-uploaded)), and a `replace` applies as one act when its manifest lands.
+- **A2. Stack edits:** all `.tmp` staged, renamed together; any failure discards the bundle.
+- **A3. Batch metadata changes** (time corrections, duplicate merges, rule actions, stack-wide hide or trash): staged and committed together under the same rule.
+- **A4. AMK epoch bump + write-tier rotation:** one MLS commit.
+- **A5. Album upgrade:** one MLS commit (`AlbumTombstone`) ([](/design/versioning/#album-upgrade-ceremony)).
+- **A6. Lifecycle manifest + provenance:** the same act, because the entry _is_ the manifest plus its chain link.
 
 ## Known Gaps
 
 - Hiding or trashing one stack member does not yet carry the rest of the stack with it; the bulk-change rules have no shared preview and cap mechanism.
-
 - **7** compares the device's `added_at` with the manifest's `timestamp` (`capsule-server/src/upload/authority.rs`, `capsule-server/src/album/authority.rs`) instead of reading the directory version in force at receipt.
 - **14** has no independent counterpart: the content address is checked only by the hasher both sides share ([](/design/threat-model/risks/)).
 - **36** cannot run: blobs carry no header yet ([](/design/cryptography/encryption/#known-gaps)).

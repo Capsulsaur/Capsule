@@ -6,9 +6,9 @@ audit: none
 
 The server holds no keys and clients write canonical state, so the design must bound what a client can break, and must say plainly what it trusts in order to do so.
 
-**Invariant:** a faulty, malicious, or version-mismatched client MUST NOT cause **irreparable** damage (lost original bytes, lost audit trail, undetected overwrite of user intent). It may cause only **transient** damage: a quarantined asset, a rejected write with a clear error, a detected-and-reconciled divergence.
-
-This doc covers write-path harm and the assumptions under it; key loss is in [](/design/backup-recovery/#recovery-paths). Primitives and per-structure rules are declared once in their owner docs and only linked here.
+- **G1. Invariant:** a faulty, malicious, or version-mismatched client MUST NOT cause **irreparable** damage (lost original bytes, lost audit trail, undetected overwrite of user intent). It may cause only **transient** damage: a quarantined asset, a rejected write with a clear error, a detected-and-reconciled divergence.
+- **G2.** This doc covers write-path harm and the assumptions under it; key loss is in [](/design/backup-recovery/#recovery-paths).
+- **G3.** Primitives and per-structure rules are declared once in their owner docs and only linked here.
 
 | Sub-doc                                | Concern                                                                                    |
 | -------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -36,7 +36,8 @@ Each defense in this model holds only while these hold. A broken assumption is n
 
 ## Client Class Taxonomy
 
-No class is trusted to enforce its own correctness. A class names a device's behavior, not its key material: every enrolled device holds the same account keys (A1).
+- **C1.** No class is trusted to enforce its own correctness.
+- **C2.** A class names a device's behavior, not its key material: every enrolled device holds the same account keys (A1).
 
 | Class         | Holds                                                                                                                                                      | Stopped by                                                                                                                                                                                                                                                                                       |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -47,7 +48,7 @@ No class is trusted to enforce its own correctness. A class names a device's beh
 | **New**       | Real keys; version/suite/schema above the receiver's max                                                                                                   | Refuse-by-default on unknown enums, schemas and versions ([](/design/threat-model/schema-rules/))                                                                                                                                                                                                |
 | **Web guest** | Only an upload-link capability ([](/design/web-upload/)); no keys, no manifest                                                                             | Drops land only in the owner's inbox, quarantined by construction ([](/design/threat-model/scenarios/#quarantine-surfaces)), under per-link caps, quota and rate limits, and enter the library only via trusted adoption ([](/design/web-upload/#drop-and-adoption-lifecycle))                   |
 
-Confidentiality and authentication cannot stop a malicious key-holder, so the goal is that it can do nothing **silently**: every write is a signed provenance record, deletes are soft by default, and history is append-only.
+- **C3.** Confidentiality and authentication cannot stop a malicious key-holder, so the goal is that it can do nothing **silently**: every write is a signed provenance record, deletes are soft by default, and history is append-only.
 
 ## Other Actors
 
@@ -79,15 +80,15 @@ Confidentiality and authentication cannot stop a malicious key-holder, so the go
 
 Stated so nobody relies on them:
 
-- Reads by a compromised device, and every ciphertext it took before re-keying (A1).
-- A hostile server's browser code (A3), beyond publishing a reproducible web-bundle hash.
-- Traffic analysis: sizes, timing, and which addresses a client fetches.
-- Availability against a hostile or failed server.
-- Decoder exploits in v1: the sandboxed decoder is post-v1, so remote-origin bytes, guest drops included, are decoded in process, and drops only by the memory-safe core codecs ([](/design/clients/#sandboxed-decoder), [](/design/web-upload/#security-contract)).
+- **N1.** Reads by a compromised device, and every ciphertext it took before re-keying (A1).
+- **N2.** A hostile server's browser code (A3), beyond publishing a reproducible web-bundle hash.
+- **N3.** Traffic analysis: sizes, timing, and which addresses a client fetches.
+- **N4.** Availability against a hostile or failed server.
+- **N5.** Decoder exploits in v1: the sandboxed decoder is post-v1, so remote-origin bytes, guest drops included, are decoded in process, and drops only by the memory-safe core codecs ([](/design/clients/#sandboxed-decoder), [](/design/web-upload/#security-contract)).
 
 ## Damage Containment Layers
 
-A bug or compromise on one side of a shell cannot cross it.
+- **L1.** A bug or compromise on one side of a shell cannot cross it.
 
 | Shell                 | Boundary                                                                                                   | Owner                                                                                |
 | --------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
