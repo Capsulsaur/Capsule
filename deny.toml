@@ -81,7 +81,8 @@ ignore = [
     # curve25519-dalek 4.1.3 is required (`^4`) by ed25519-dalek 2 and x25519-dalek 2, and
     # openmls_basic_credential 0.6.0, the latest release, pins that line; the fix is 5.1.0.
     # The wrong results need the AVX-512 backend, which 4.0.0 to 4.1.3 select only when built
-    # with nightly on a CPU that has it. Capsule builds on stable (rust-toolchain.toml); nightly
+    # with nightly on a CPU that has it. rust-toolchain.toml selects stable since #1353 (it was a
+    # pinned nightly before); nightly now
     # runs rustfmt and cargo-fuzz only. Do not ship a nightly build while this entry stands.
     # Remove in #1417.
     { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 via ed25519-dalek 2 and x25519-dalek 2, held by openmls_basic_credential 0.6.0 (latest); AVX-512 backend needs nightly, Capsule ships stable; tracked in #1417" },
