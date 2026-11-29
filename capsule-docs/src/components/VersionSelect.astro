@@ -1,6 +1,6 @@
 ---
-// The docs version switcher: Latest (master, at /) and every released
-// version (/v/X.Y/). Always shown, so a reader can see which version they are
+// The docs version switcher: every released version (/v/X.Y/) and master's
+// unreleased docs (/v/dev/, or / until there is a release). Always shown, so a reader can see which version they are
 // reading; until a release exists it holds this build's version alone. The
 // released list is /versions.json on production, read at runtime, so an old
 // version's switcher lists the releases after it without being rebuilt. The
@@ -17,17 +17,27 @@
 // release published mid-session appears on the next navigation. An inline
 // script reserves the chevron's width before the first paint when a menu is
 // expected, so the pill keeps its size across navigations.
-import { currentLabel, reserveScript } from '../lib/version-menu.mjs';
+import { localizeLabel } from '../lib/nav-labels.mjs';
+import { currentLabel, ENGLISH, reserveScript } from '../lib/version-menu.mjs';
 
-// Set in astro.config.mjs: the release this build is, or null for Latest.
+// Set in astro.config.mjs: the release this build is, or null for master.
 declare const __DOCS_VERSION__: string | null;
 const current = __DOCS_VERSION__;
+const { locale } = Astro.locals.starlightRoute;
+const labels = {
+    unreleased: localizeLabel(ENGLISH.unreleased, locale),
+    latest: localizeLabel(ENGLISH.latest, locale),
+};
 ---
 
-<capsule-version-select data-current={current ?? ''}>
+<capsule-version-select
+  data-current={current ?? ''}
+  data-unreleased={labels.unreleased}
+  data-latest={labels.latest}
+>
   <button type="button" class="trigger" aria-expanded="false" disabled>
     <span class="sr-only">Docs version:</span>
-    <span class="label">{currentLabel(current ?? '')}</span>
+    <span class="label">{currentLabel(current ?? '', labels)}</span>
     <svg
       class="chevron"
       aria-hidden="true"
@@ -51,9 +61,12 @@ const current = __DOCS_VERSION__;
 <script>
   import { normalizeBase } from '../lib/docs-version.mjs';
   import {
+    ENGLISH,
+    fetchVersions,
     menuEntries,
     moveFocus,
     placement,
+    sessionStore,
     versionsForMenu,
   } from '../lib/version-menu.mjs';
 
@@ -68,20 +81,9 @@ const current = __DOCS_VERSION__;
       const trigger = this.querySelector<HTMLButtonElement>('.trigger');
       const menu = this.querySelector<HTMLUListElement>('.menu');
       if (!trigger || !menu) return;
-      let storage: Storage | null = null;
-      try {
-        storage = window.sessionStorage;
-      } catch {
-        // Storage refused: fetch on every page.
-      }
       // The cached copy builds the menu at once; the refresh it starts
       // updates the cache for the next page.
-      const json = await versionsForMenu(storage, async () => {
-        // Absolute: production serves the list to every version.
-        const response = await fetch('/versions.json', { cache: 'no-cache' });
-        if (!response.ok) throw new Error(`versions.json: ${response.status}`);
-        return response.json();
-      });
+      const json = await versionsForMenu(sessionStore(), fetchVersions);
       if (json === undefined) {
         // No list (offline, or a preview without it): the switcher keeps
         // naming this build's version and offers nothing to switch to.
@@ -94,6 +96,10 @@ const current = __DOCS_VERSION__;
         this.dataset.current ?? '',
         location.pathname,
         fromBase,
+        {
+          unreleased: this.dataset.unreleased ?? ENGLISH.unreleased,
+          latest: this.dataset.latest ?? ENGLISH.latest,
+        },
       );
       // Nothing to switch to: it stays a label, not a control.
       if (entries.length === 0) {

@@ -5,6 +5,7 @@ import {
     NAV_LABELS,
     sidebarTranslations,
 } from './nav-labels.mjs';
+import { VERSION_LABELS } from './version-banner.mjs';
 
 describe('NAV_LABELS', () => {
     it.each(Object.keys(NAV_LABELS))(
@@ -16,6 +17,16 @@ describe('NAV_LABELS', () => {
             );
             for (const text of Object.values(byLang)) {
                 expect(text.trim()).not.toBe('');
+            }
+        },
+    );
+
+    it.each(Object.keys(NAV_LABELS))(
+        'keeps the placeholders of %s',
+        (label) => {
+            const holes = (text) => (text.match(/\{\w+\}/g) ?? []).sort();
+            for (const text of Object.values(NAV_LABELS[label])) {
+                expect(holes(text)).toEqual(holes(label));
             }
         },
     );
@@ -34,6 +45,7 @@ describe('NAV_LABELS', () => {
             'Discussions',
             'Downloads',
             'Support',
+            ...VERSION_LABELS,
         ]) {
             expect(NAV_LABELS).toHaveProperty(label);
         }
