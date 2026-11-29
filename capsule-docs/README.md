@@ -38,17 +38,18 @@ in a client or server artifact.
 
 ## Development
 
-Start development server:
+Every script has a mise task that runs from anywhere in the repository; from this directory,
+`bun run <script>` is equivalent. Start the development server:
 
 ```bash
-bun install
-bun dev
+mise run setup
+mise run dev-docs
 ```
 
 Build the site and serve it with the Pages Functions (`/rustdoc/`, `/v/`), as Cloudflare does:
 
 ```bash
-bun run preview
+mise run preview-docs
 ```
 
 A push deploys: there is no deploy command. To build a release's docs locally, set the branch

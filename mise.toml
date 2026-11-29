@@ -688,6 +688,27 @@ run = "bun run test"
 dir = "capsule-docs"
 run = "bun run build"
 
+# The long-running and passthrough tasks are `raw` so they own the terminal. Arguments after
+# `--` reach the underlying CLI: `mise run dev-docs -- --port 4000`.
+[tasks.dev-docs]
+alias = "start-docs"
+description = "Start the docs dev server"
+dir = "capsule-docs"
+raw = true
+run = "bun run dev"
+
+[tasks.preview-docs]
+description = "Build the docs and serve them with the Pages Functions, as Cloudflare does"
+dir = "capsule-docs"
+raw = true
+run = "bun run preview"
+
+[tasks.astro-docs]
+description = "Run the Astro CLI in capsule-docs: mise run astro-docs -- <args>..."
+dir = "capsule-docs"
+raw = true
+run = "bun run astro"
+
 # Deliberately NOT a dependency of `check-docs`, and not part of `check-rust`.
 # `check-docs`'s expensive step is the Astro build, which this check does not
 # need and should not trigger. `check-rust`'s CI paths filter excludes

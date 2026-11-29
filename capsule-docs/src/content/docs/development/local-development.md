@@ -39,6 +39,8 @@ Frequently used tasks:
 - `test-rust-containers`: see [](#the-container-tiers).
 - `test-web`: builds the WASM glue and KAT fixtures first.
 - `i18n` and `openapi-kynos`.
+- `dev-docs` (alias `start-docs`), `preview-docs`, `build-docs` and `test-docs`: the
+  `capsule-docs` scripts, run from the root. `astro-docs -- <args>...` runs the Astro CLI.
 - `audit-docs -- <page.md>...`: stamps docs pages as audited at HEAD
   ([](/design/principles/#audit-status)).
 - For FFI, `targets-add`, then `build-ffi` and `gen-bindings`. On macOS, `setup-swift` builds the
