@@ -67,7 +67,6 @@ sealed   = nonce(12) || AES-256-GCM(seal_key, nonce, aad, plaintext)
 | `master-seal/album-escrow/v1`       | One album's key escrow                          | `album_id`  |
 | `master-seal/drop-key/v1`           | Private half of an upload link's Drop Key       | `link_id`   |
 
-
 ### Password-based KDF
 
 - **P1.** Argon2id with a 32-byte random salt, only for secrets a person types: the recovery secret, and share-link and drop passphrases ([](/design/share-links/), [](/design/web-upload/)).
