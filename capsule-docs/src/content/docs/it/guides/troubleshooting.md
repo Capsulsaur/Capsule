@@ -15,6 +15,8 @@ indica dove chiedere, e la diagnostica della prima sezione è ciò che serve a u
 
 ### Versione
 
+<!-- pre-release-only -->
+
 Non è stata pubblicata alcuna release, quindi il numero di versione non distingue una build
 dall'altra. Tutto viene compilato dal codice sorgente, quindi indica il commit da cui hai compilato:
 `git rev-parse --short HEAD` nella tua copia del repository. La CLI non ha un'opzione per la

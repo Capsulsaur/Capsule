@@ -224,7 +224,7 @@ export const SUBSYSTEMS = [
         label: 'Client Standards',
         modules: mods(
             'capsule-cli',
-            'cache camera_discovery camera_import camera_pairing cli client_build_wiring_tests cull db demo edit escrow_tests federation federation_report_tests i18n import_report import_run library_info_tests oidc oidc_login_tests peer peering_state reannounce remote repair restore server_info_tests session share show status stdin_secret_tests syncstore tui utils verify',
+            'cache camera_discovery camera_import camera_pairing cli client_build_wiring_tests cull db demo docs edit escrow_tests federation federation_report_tests i18n import_report import_run library_info_tests oidc oidc_login_tests peer peering_state reannounce remote repair restore server_info_tests session share show status stdin_secret_tests syncstore tui utils verify',
         ),
     },
     { id: 'apps/platform', label: 'Platforms', modules: [] },

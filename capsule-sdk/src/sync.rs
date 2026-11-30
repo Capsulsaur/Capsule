@@ -657,6 +657,10 @@ impl SyncConsumer {
         Ok(page)
     }
 
+    #[allow(
+        clippy::result_large_err,
+        reason = "the error type is the generated client's"
+    )]
     async fn call(
         &self,
         cursor: &SyncCursor,

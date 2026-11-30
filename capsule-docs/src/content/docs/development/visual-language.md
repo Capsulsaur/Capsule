@@ -97,8 +97,8 @@ one is designed.
 - **Header.** The wordmark (the capsule mark beside "Capsule" in heavy, tightly tracked Geist), then
   the section links centred in the free space: Guides, Design, Reference and, once the blog is live,
   Blog. The current section is an accent-tinted pill. Then search, a version switcher (always
-  shown, naming the version being read: Latest, or `vX.Y`, with each released version once one
-  exists, in a menu drawn like the site's other controls rather than the browser's native
+  shown, naming the version being read: Unreleased, or `vX.Y`, with each released version, the
+  newest marked latest, and Unreleased once a release exists, in a menu drawn like the site's other controls rather than the browser's native
   dropdown, the version being read an accent-tinted pill), a labelled GitHub button and a theme toggle that cycles Auto, Light and Dark. The bar
   is one even pane of tinted glass from its top edge to its bottom edge, the page blurred beneath
   it, so text scrolling under it fades uniformly rather than showing through at the edges. The bar
@@ -119,6 +119,9 @@ one is designed.
   stays in that language, with the section labels translated, and a page with no translation
   shows the English page with Starlight's fallback notice. The language picker sits in the bar on
   wide windows and in the menu, or the section pill's list on a splash page, on narrow ones.
+- **Version banner.** One line across the top of a page that is not the newest release's, saying
+  which version it is or that it is unreleased, with one link to the page in the newest release.
+  In the accent's low tint. Absent on the newest release and until there is one.
 - **Page transitions.** Moving between pages animates the content, never the chrome: the header
   holds still, the sidebar crossfades so only its current-page pill changes, and the content and
   table of contents fade out as the new page's fade in, the content leaving from where the reader
@@ -213,6 +216,8 @@ one is designed.
 - `src/lib/nav-fit.test.mjs` proves which form the section links take for a given free space,
   the margin before they grow back, and that the header script sets the form before the first
   frame and enables animation only after it.
+- `src/lib/version-banner.test.mjs` proves when a page says it is unreleased or not the newest
+  release, and where it points.
 - `src/lib/version-menu.test.mjs` proves what the version switcher lists, where its keyboard focus
   moves and which side of the button it opens on.
 - `src/lib/theme-cycle.test.mjs` proves the toggle's cycle and that it stores what Starlight reads;

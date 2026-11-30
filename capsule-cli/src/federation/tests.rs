@@ -93,8 +93,7 @@ async fn serve_as(
                             .into_owned(),
                     });
                 let content_type = content_type
-                    .map(|content_type| format!("content-type: {content_type}\r\n"))
-                    .unwrap_or_default();
+                    .map_or_default(|content_type| format!("content-type: {content_type}\r\n"));
                 // The negotiation headers every answer of the real server carries.
                 let window = format!(
                     "x-capsule-protocol-min: {PROTOCOL_VERSION}\r\n\

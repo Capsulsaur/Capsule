@@ -4,6 +4,8 @@ description: Faire tourner capsule-server sur PostgreSQL et un stockage de blobs
 audit: none
 ---
 
+<!-- pre-release-only -->
+
 Aucune version n'a encore été publiée : vous compilez donc le serveur depuis les sources. Le
 serveur ne stocke que du texte chiffré et ne décode jamais les médias ; les clients se chargent de
 tout le traitement et du chiffrement.

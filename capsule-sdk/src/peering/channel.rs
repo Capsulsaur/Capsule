@@ -1621,6 +1621,10 @@ impl PeerClient {
     ///
     /// A [`RangeFailure`] carrying whatever arrived before the failure; its error is
     /// [`PeeringError::Timeout`] when a frame, or the whole answer, came too slowly.
+    #[allow(
+        clippy::result_large_err,
+        reason = "RangeFailure carries the bytes received before the failure"
+    )]
     pub async fn range(
         &self,
         address: &str,

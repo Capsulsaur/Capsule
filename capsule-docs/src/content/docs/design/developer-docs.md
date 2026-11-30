@@ -68,23 +68,49 @@ maintained by hand.
 - `/llms.txt`: the [llms.txt](https://llmstxt.org) entry point for LLM agents, linking plain-text
   bundles of the same pages: `/llms-full.txt`, `/llms-small.txt`, and one `/_llms-txt/<set>.txt`
   per topic set curated in `capsule-docs/src/lib/llms-sets.mjs`. Generated from the pages at
-  build time, latest only.
+  build time, in every version.
 
 ## Hosting and Versions
 
 - **One domain.** Cloudflare Pages builds every push through its Git integration, so no deploy
-  credential lives in the repository. `master` is production, served at `/` as "Latest".
+  credential lives in the repository. `master` is the production deployment.
+- **The root is the newest release.** An unversioned page redirects, temporarily, to the newest
+  release that has it, else to `master`'s copy, so a link with no version in it never dies. Until
+  there is a release, `master` itself is served at `/`.
+
+  | URL                              | Before a release | After                               |
+  | -------------------------------- | ---------------- | ----------------------------------- |
+  | `/…`                             | `master`         | the newest release, else `/v/dev/…` |
+  | `/v/X.Y/…`                       | `/…`             | release X.Y                         |
+  | `/v/X.Y.Z/…`                     | `/…`             | `/v/X.Y/…`                          |
+  | `/v/latest/…`                    | `/…`             | the newest release                  |
+  | `/v/dev/…`                       | `/…`             | `master`, labelled Unreleased       |
+  | a version newer than any release | `/…`             | `/v/dev/…`                          |
+
 - **Rustdoc** is too large for Pages (22k files, one over 25 MiB), so GitHub Pages hosts it,
-  latest only. Production serves it under `/rustdoc/` through a Pages Function.
+  from `master` only. Production serves it under `/rustdoc/` through a Pages Function.
 - **One deployment per release.** A release freezes its docs as the branch `docs/vX.Y`, built
-  once with base `/v/X.Y/` and served by production under that path. A patch release moves the
-  same branch forward; nothing older is rebuilt, so each build is one version's size.
-- **The switcher** reads `/versions.json` from production at runtime, so an old version lists
-  the releases after it. Switching keeps the page when it exists in the target version.
+  with base `/v/X.Y/` and served by production under that path. A patch release moves the same
+  branch forward; nothing older is rebuilt, so each build is one version's size. The branch is
+  written only by the release workflow: the next patch's tree replaces any other commit's changes.
+  A pre-release freezes nothing.
+- **A frozen copy stays in its version.** Its links are rebased, its repository links name the
+  release's tag (the roadmap excepted), and it offers no edit link. The blog is not versioned and
+  is always `master`'s. A page that says nothing is released marks that paragraph
+  `pre-release-only`, and `check-docs-truth` refuses a release while a marker is left.
+- **A release appears when it is deployed.** `versions.json` records a release before its docs
+  exist, so `/versions.json` serves only the recorded versions whose deployment answers, and until
+  then the version's URLs show `master`'s docs. The release workflow fails if it never answers.
+- **The switcher and the banner** read `/versions.json` from production at runtime, so an old
+  version lists the releases after it and says it is old. Switching keeps the page when it exists
+  in the target version, and the language when it does not.
+- **`capsule docs`** and the release notes link the exact version.
+- **Search engines** index the newest release; every older one and `/v/dev/` are `noindex`.
 - **What is published is verified.** Production builds only `master`, which takes only commits
   whose `CI / required` passed, so every artifact a published page reads has passed its gate.
 
-The URL layout and the proxy mapping are `capsule-docs/src/lib/docs-version.mjs`.
+The URL layout is `capsule-docs/src/lib/docs-version.mjs`; `capsule-docs/src/lib/docs-router.mjs`
+carries it out.
 
 ## No Playground
 

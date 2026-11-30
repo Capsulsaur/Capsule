@@ -4,6 +4,8 @@ description: Cómo ejecutar capsule-server sobre PostgreSQL y un almacén de blo
 audit: none
 ---
 
+<!-- pre-release-only -->
+
 Todavía no se ha publicado ninguna versión, así que el servidor se compila desde el código fuente.
 El servidor solo almacena texto cifrado y nunca decodifica contenido multimedia; los clientes hacen
 todo el procesamiento y el cifrado.

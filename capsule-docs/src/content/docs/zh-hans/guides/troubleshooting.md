@@ -14,6 +14,8 @@ audit: none
 
 ### 版本
 
+<!-- pre-release-only -->
+
 目前尚未发布任何版本，因此版本号无法区分不同的构建。所有内容都从源代码构建，所以请报告你构建时所用的提交：在你的检出目录中运行 `git rev-parse --short HEAD`。CLI 没有版本参数，而 `capsule-server --version` 只打印 crate 版本，所有构建的这个版本都相同。
 
 <a id="logs"></a>
