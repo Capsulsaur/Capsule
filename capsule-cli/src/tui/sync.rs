@@ -102,6 +102,18 @@ pub fn summary_lines(summary: &SyncSummary) -> Vec<Line<'static>> {
         lines.push(Line::from(
             "The server rebuilt this library's index; resynced from the start.".fg(Color::Yellow),
         ));
+    }
+    if !summary.held.is_empty() {
+        lines.push(Line::from(
+            format!(
+                "The server's copy of {} asset(s) is behind what this device holds; what this \
+                 device holds was kept.",
+                summary.held.len()
+            )
+            .fg(Color::Yellow),
+        ));
+    }
+    if summary.resynced || !summary.held.is_empty() {
         lines.push(Line::from(
             "Run `capsule sync reannounce --library PATH` to give it back what your library holds.",
         ));

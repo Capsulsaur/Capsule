@@ -899,31 +899,173 @@ async fn bytes_that_are_not_a_manifest_are_malformed() {
     );
 }
 
+/// A held delete restores its row as a tombstone under the floor it signed, whatever of its
+/// bytes the store still holds, and a rebuild brings the same row back.
 #[tokio::test]
-async fn a_deletion_is_not_reannounced() {
+async fn a_held_delete_restores_its_row_as_a_tombstone() {
+    for bytes_held in [true, false] {
+        let server = Server::new();
+        let asset = Asset::new("deleted");
+        if bytes_held {
+            asset.hold(&server).await;
+        }
+        let create = asset.create();
+        server.store(&create).await;
+        // The store need not hold the delete itself: the client sends it.
+        let delete = asset.after(&create, Action::Delete);
+
+        let answer = server.reannounce(alice(), &delete).await;
+        assert!(matches!(answer, Answer::Restored { .. }), "{answer:?}");
+        let read = async |index: &InMemoryAssetIndex| {
+            index
+                .read(&asset.asset_id())
+                .await
+                .expect("read")
+                .expect("a row")
+        };
+        let row = read(&server.index).await;
+        assert_eq!(row.state, AssetState::Tombstoned);
+        assert_eq!(
+            row.retention_until,
+            Some("2026-02-01T00:00:00Z".parse().expect("an instant"))
+        );
+        assert_eq!(row.chain_head, Some(hash_bytes(&delete)));
+        assert_eq!(row.superseded, [address(&create)]);
+        assert_eq!(roles(&row).len(), if bytes_held { 3 } else { 1 });
+
+        let rebuilt = read(server.rebuilt().await.as_ref()).await;
+        assert_eq!(rebuilt.state, AssetState::Tombstoned);
+        assert_eq!(rebuilt.retention_until, row.retention_until);
+        assert_eq!(rebuilt.position(), row.position());
+        assert_eq!(roles(&rebuilt), roles(&row));
+
+        assert!(matches!(
+            server.reannounce(alice(), &delete).await,
+            Answer::AlreadyIndexed { .. }
+        ));
+    }
+}
+
+/// A row held behind the announced head is brought up to it, record by record, and the feed
+/// carries the result: a rebuild that lost a delete does not keep the asset alive.
+#[tokio::test]
+async fn a_row_behind_the_announced_head_is_advanced_to_it() {
     let server = Server::new();
-    let asset = Asset::new("deleted");
+    let asset = Asset::new("behind");
     asset.hold(&server).await;
     let create = asset.create();
     server.store(&create).await;
-    let delete = asset.after(&create, Action::Delete);
-    server.store(&delete).await;
+    assert!(matches!(
+        server.reannounce(alice(), &create).await,
+        Answer::Restored { .. }
+    ));
+    let edited = b"edited metadata".to_vec();
+    server.store(&edited).await;
+    let update = asset.update(&create, &edited);
+    server.store(&update).await;
+    let delete = asset.after(&update, Action::Delete);
 
     let answer = server.reannounce(alice(), &delete).await;
     assert_eq!(
         answer,
-        Answer::Refused {
-            asset: Some(asset.asset_id()),
-            refusal: Refusal::Deleted
+        Answer::Restored {
+            asset: asset.asset_id(),
+            sync_seq: Some(3)
         }
     );
-    assert!(
-        server
-            .index
-            .read(&asset.asset_id())
-            .await
-            .expect("read")
-            .is_none()
+    let row = server
+        .index
+        .read(&asset.asset_id())
+        .await
+        .expect("read")
+        .expect("a row");
+    assert_eq!(row.state, AssetState::Tombstoned);
+    assert_eq!(row.chain_head, Some(hash_bytes(&delete)));
+    assert_eq!(row.superseded, [address(&create), address(&update)]);
+    assert_eq!(row.address_for(BlobRole::Metadata), Some(&address(&edited)));
+    let rebuilt = server.rebuilt().await;
+    let rebuilt = rebuilt
+        .read(&asset.asset_id())
+        .await
+        .expect("read")
+        .expect("a row");
+    assert_eq!(rebuilt.state, AssetState::Tombstoned);
+    assert_eq!(rebuilt.position(), row.position());
+
+    // What the row now holds is not rewound by announcing an earlier record.
+    assert_eq!(
+        server.reannounce(alice(), &update).await,
+        Answer::AlreadyIndexed {
+            asset: asset.asset_id()
+        }
+    );
+    // Nor by another head over the same create.
+    let fork = asset.update(&create, b"a fork");
+    assert_eq!(
+        server.reannounce(alice(), &fork).await,
+        Answer::AlreadyIndexed {
+            asset: asset.asset_id()
+        }
+    );
+    assert_eq!(
+        server.index.read(&asset.asset_id()).await.expect("read"),
+        Some(row)
+    );
+}
+
+/// An advance names the metadata it lacks and applies nothing, so it is whole or not at all.
+#[tokio::test]
+async fn an_advance_missing_a_blob_applies_nothing() {
+    let server = Server::new();
+    let asset = Asset::new("partial");
+    asset.hold(&server).await;
+    let create = asset.create();
+    server.store(&create).await;
+    server.reannounce(alice(), &create).await;
+    let before = server.index.read(&asset.asset_id()).await.expect("read");
+    let update = asset.update(&create, b"never uploaded");
+    server.store(&update).await;
+    let delete = asset.after(&update, Action::Delete);
+    assert_eq!(
+        server.reannounce(alice(), &delete).await,
+        Answer::MissingBlobs {
+            asset: asset.asset_id(),
+            missing: vec![address(b"never uploaded")]
+        }
+    );
+    assert_eq!(
+        server.index.read(&asset.asset_id()).await.expect("read"),
+        before
+    );
+}
+
+/// An advance is refused in the index transaction like any other write.
+#[tokio::test]
+async fn an_advance_whose_authority_lapsed_is_refused() {
+    let server = Server::new();
+    let asset = Asset::new("lapsed");
+    asset.hold(&server).await;
+    let create = asset.create();
+    server.store(&create).await;
+    server.reannounce(alice(), &create).await;
+    let before = server.index.read(&asset.asset_id()).await.expect("read");
+    let delete = asset.after(&create, Action::Delete);
+    server
+        .authority
+        .devices
+        .lock()
+        .expect("no case panics holding it")
+        .clear();
+    assert!(matches!(
+        server.reannounce(alice(), &delete).await,
+        Answer::Refused {
+            refusal: Refusal::Denied,
+            ..
+        }
+    ));
+    assert_eq!(
+        server.index.read(&asset.asset_id()).await.expect("read"),
+        before
     );
 }
 
@@ -945,9 +1087,9 @@ async fn an_unanswering_authority_is_unavailable_not_a_refusal() {
 
 #[test]
 fn each_refusal_has_its_own_code() {
-    let codes: BTreeSet<&str> = [Refusal::Malformed, Refusal::Denied, Refusal::Deleted]
+    let codes: BTreeSet<&str> = [Refusal::Malformed, Refusal::Denied]
         .into_iter()
         .map(Refusal::code)
         .collect();
-    assert_eq!(codes.len(), 3);
+    assert_eq!(codes.len(), 2);
 }

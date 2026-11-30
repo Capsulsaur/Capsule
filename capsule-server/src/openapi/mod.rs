@@ -229,6 +229,18 @@ const EXTRAS: &[Extra] = &[
         }],
     },
     Extra {
+        component: "StaleCursorProblem",
+        operation: "sync_feed",
+        status: 409,
+        members: &[Member {
+            name: "sync_epoch",
+            json_type: "integer",
+            format: Some("uint64"),
+            description: "The sync epoch the library is in now. A client resyncs only to one above its own.",
+            nullable: false,
+        }],
+    },
+    Extra {
         component: "StaleRevivalProblem",
         operation: "album_lifecycle_op",
         status: 409,

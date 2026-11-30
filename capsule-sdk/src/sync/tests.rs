@@ -41,6 +41,7 @@ fn page(entries: Vec<FeedEntry>, cursor_tag: u8) -> SyncPage {
         entries,
         next_cursor: SyncCursor::from_bytes(vec![cursor_tag; 41]),
         has_more: false,
+        sync_epoch: 0,
     }
 }
 
@@ -418,30 +419,68 @@ fn a_stale_cursor_is_recognised_by_its_code() {
 /// After an epoch change the client starts from zero with no floor, so the rebuilt numbering —
 /// which may sit below the marks it held — applies rather than reading as a rewind.
 #[test]
-fn a_resync_after_an_epoch_change_drops_the_cursor_and_the_marks() {
+fn a_resync_to_a_higher_epoch_drops_the_cursor_and_the_marks() {
     let a = album(11);
     let mut state = SyncState::new(MAX_KNOWN);
     state
         .apply_page(&page(vec![entry(&a, 9, "2026-05-31")], 0x40))
         .unwrap();
     assert_eq!(state.high_water(&a), Some(9));
+    assert_eq!(state.epoch(), Some(0));
 
-    state.reset_for_resync();
+    state.begin_resync(1).unwrap();
     assert!(state.cursor().is_start());
     assert_eq!(state.high_water(&a), None);
+    assert_eq!(state.epoch(), Some(1));
 
     // The rebuilt library numbers the same asset lower; it applies and becomes the new floor.
-    state
-        .apply_page(&page(vec![entry(&a, 4, "2026-05-31")], 0x41))
-        .unwrap();
+    let rebuilt = |seq, tag| SyncPage {
+        sync_epoch: 1,
+        ..page(vec![entry(&a, seq, "2026-05-31")], tag)
+    };
+    state.apply_page(&rebuilt(4, 0x41)).unwrap();
     assert_eq!(state.high_water(&a), Some(4));
-    let err = state
-        .apply_page(&page(vec![entry(&a, 3, "2026-05-31")], 0x42))
-        .unwrap_err();
+    let err = state.apply_page(&rebuilt(3, 0x42)).unwrap_err();
     assert!(
         matches!(err, SyncError::Rewind { high_water: 4, .. }),
         "the anti-rewind layer is re-established from the new epoch's first page"
     );
+}
+
+/// A resync to an epoch that does not increase resets nothing: the marks still refuse an older
+/// number, whatever the server answered.
+#[test]
+fn an_epoch_that_does_not_increase_resets_nothing() {
+    let a = album(21);
+    let mut state = SyncState::new(MAX_KNOWN);
+    let at = |epoch, seq, tag| SyncPage {
+        sync_epoch: epoch,
+        ..page(vec![entry(&a, seq, "2026-05-31")], tag)
+    };
+    state.apply_page(&at(3, 9, 0x40)).unwrap();
+    for served in [0, 2, 3] {
+        assert!(matches!(
+            state.begin_resync(served),
+            Err(SyncError::EpochNotAdvanced { held: 3, .. })
+        ));
+    }
+    assert_eq!(state.high_water(&a), Some(9));
+    assert!(matches!(
+        state.apply_page(&at(3, 3, 0x41)),
+        Err(SyncError::Rewind { .. })
+    ));
+    // A page of an earlier epoch is refused, and one of a later epoch asks for the resync.
+    assert!(matches!(
+        state.apply_page(&at(2, 10, 0x41)),
+        Err(SyncError::EpochNotAdvanced { held: 3, served: 2 })
+    ));
+    let ahead = state.apply_page(&at(4, 10, 0x41)).unwrap_err();
+    assert!(ahead.is_stale_cursor(), "{ahead:?}");
+    assert_eq!(state.high_water(&a), Some(9));
+    assert_eq!(state.cursor().as_bytes(), &[0x40; 41]);
+    // And the epoch a client persisted is the one it is held to after a restart.
+    let mut restored = SyncState::restore(MAX_KNOWN, state.cursor().clone(), []).in_epoch(Some(3));
+    assert!(restored.begin_resync(3).is_err());
 }
 
 /// A manifest that is not base64 is a server that cannot be talked to, as for `manifest_cbor`.
@@ -749,4 +788,95 @@ fn a_malformed_head_has_no_window_to_judge() {
         Err(HistoryError::Malformed { hash, .. }) => assert_eq!(hash, "head"),
         other => panic!("{other:?}"),
     }
+}
+
+/// An entry serving `record` of the chain's asset.
+fn serving(record: &[u8], kind: ChangeKind) -> FeedEntry {
+    let asset = capsule_core::crypto::provenance::ProvenanceRecord::decode(record)
+        .unwrap()
+        .asset_id;
+    FeedEntry {
+        asset_id: asset.to_string().into_bytes(),
+        manifest_cbor: record.to_vec(),
+        kind,
+        ..entry(&album(31), 1, "2026-05-31")
+    }
+}
+
+fn held_at(record: &[u8], deleted: bool) -> HeldHead {
+    HeldHead {
+        hash: capsule_core::crypto::hash::hash_bytes(record),
+        deleted,
+    }
+}
+
+/// Across a resync the chain orders what the numbers no longer do: the held head is a no-op, a
+/// record naming it applies, and everything else is unproven, an older record above all.
+#[test]
+fn a_resynced_entry_is_judged_by_its_chain() {
+    let (_lib, chain) = real_chain();
+    let [create, edit, again, delete] = &chain[..] else {
+        panic!("a chain of four");
+    };
+    let held = held_at(edit, false);
+    let judge = |held: &HeldHead, entry: &FeedEntry| continuity(Some(held), entry);
+    let updated = |record| serving(record, ChangeKind::Updated);
+
+    assert_eq!(continuity(None, &updated(create)), Continuity::New);
+    assert_eq!(judge(&held, &updated(edit)), Continuity::Same);
+    assert_eq!(judge(&held, &updated(again)), Continuity::Extends);
+    assert_eq!(judge(&held, &updated(create)), Continuity::Unproven);
+    let deleted = serving(delete, ChangeKind::Deleted);
+    assert_eq!(
+        judge(&held, &deleted),
+        Continuity::Unproven,
+        "two records on"
+    );
+    assert_eq!(judge(&held_at(again, false), &deleted), Continuity::Extends);
+
+    // A held delete: an older record is unproven, and the head it was landed beside does not
+    // bring the asset back by being served as live.
+    let gone = held_at(delete, true);
+    assert_eq!(judge(&gone, &updated(create)), Continuity::Unproven);
+    assert_eq!(judge(&gone, &deleted), Continuity::Same);
+    assert_eq!(
+        judge(&held_at(edit, true), &updated(edit)),
+        Continuity::Unproven
+    );
+
+    // A purge carries no record: it ends what is deleted here and takes back nothing live.
+    let purge = FeedEntry {
+        manifest_cbor: Vec::new(),
+        purged: true,
+        ..deleted.clone()
+    };
+    assert_eq!(judge(&gone, &purge), Continuity::Extends);
+    assert_eq!(judge(&held, &purge), Continuity::Unproven);
+    let bare = FeedEntry {
+        purged: false,
+        ..purge
+    };
+    assert_eq!(judge(&gone, &bare), Continuity::Unproven);
+
+    // Another asset's record under this asset's id serves no head at all.
+    let mut foreign = updated(again);
+    foreign.asset_id = b"018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e09".to_vec();
+    assert_eq!(served_head(&foreign), None);
+    assert_eq!(judge(&held, &foreign), Continuity::Unproven);
+}
+
+/// Records between the held head and a resynced entry are walked; a chain that does not hold the
+/// head, or cannot be walked, proves nothing.
+#[tokio::test]
+async fn a_longer_stretch_is_proven_by_walking_it() {
+    let (_lib, chain) = real_chain();
+    let (_other, other) = real_chain();
+    let deleted = serving(&chain[3], ChangeKind::Deleted);
+    let source = Blobs::new(chain.clone());
+    assert!(descends(&fetcher(), &source, &held_at(&chain[0], false), &deleted).await);
+    assert!(!descends(&fetcher(), &source, &held_at(&other[1], false), &deleted).await);
+    // The entry's own head is not its ancestor.
+    assert!(!descends(&fetcher(), &source, &held_at(&chain[3], true), &deleted).await);
+    let broken = Blobs::new([chain[0].clone()]);
+    assert!(!descends(&fetcher(), &broken, &held_at(&chain[0], false), &deleted).await);
 }

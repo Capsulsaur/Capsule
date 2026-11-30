@@ -23,8 +23,9 @@
 //! It is refused with its own code, `409 error.sync.cursor_stale`, because the client's recovery
 //! differs from a forged cursor's in one way that matters: it drops its anti-rewind high-water
 //! marks too, since the rebuilt numbering may sit below them, and it keeps everything it holds.
-//! The refusal names no epoch; the client starts from an empty cursor, which is valid in every
-//! epoch.
+//! The refusal and every page name the epoch, and the client accepts only one above the epoch it
+//! holds: the number alone proves nothing, since the server states it, so what a resync delivers
+//! is also judged against the per-asset heads the client kept.
 //!
 //! # A peer reads the same page
 //!
@@ -238,6 +239,12 @@ pub struct SyncPageResponse {
     /// Answered from the feed's high-water mark rather than by fetching one more entry, so a
     /// caught-up client is told so without paying for a page it will not receive.
     pub has_more: bool,
+    /// The sync epoch of the library the page is read from (#697).
+    ///
+    /// A client keeps it, and accepts a page of another epoch only after a resync to a higher
+    /// one: an epoch never goes back. Absent reads as 0, the epoch every library starts in.
+    #[serde(default)]
+    pub sync_epoch: u64,
 }
 
 // ===========================================================================================
@@ -263,10 +270,14 @@ pub enum SyncRejection {
     /// The cursor is authentic but was minted before the owner's sync epoch moved (#697).
     ///
     /// The client drops its cursor and its high-water marks, resyncs from an empty cursor, and
-    /// discards nothing it holds.
+    /// discards nothing it holds: an entry that does not descend from the head it holds is not
+    /// applied.
     #[error("the sync cursor predates a rebuild of this library")]
     #[problem(status = 409, title = "Stale sync cursor")]
     CursorStale {
+        /// The epoch the library is in now. A client resyncs only to one above its own.
+        #[problem(extension)]
+        sync_epoch: u64,
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
@@ -345,8 +356,9 @@ impl SyncRejection {
     }
 
     /// The cursor predates the owner's current sync epoch.
-    fn cursor_stale() -> Self {
+    fn cursor_stale(sync_epoch: u64) -> Self {
         Self::CursorStale {
+            sync_epoch,
             code: error_codes::SYNC_CURSOR_STALE.into(),
         }
     }
@@ -506,7 +518,7 @@ pub async fn sync_feed(
                 epoch,
                 "a sync cursor from before a rebuild was refused; the client will resync from zero"
             );
-            return Err(SyncRejection::cursor_stale());
+            return Err(SyncRejection::cursor_stale(epoch));
         }
         // An epoch this owner has not reached. The server never minted it, so it is a cursor
         // from another deployment's database under the same key: invalid, not stale.
@@ -578,6 +590,7 @@ pub async fn sync_feed(
         // Strictly greater: `position == head` is a caught-up client, and telling it otherwise
         // would make every idle client poll one extra time forever.
         has_more: head > position,
+        sync_epoch: epoch,
     }))
 }
 

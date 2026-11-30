@@ -54,24 +54,38 @@ fn import(ws: &mut Workspace, album: uuid::Uuid, dir: &std::path::Path, name: &s
     ws.import_asset(album, &path).expect("the import")
 }
 
+/// Every asset is held as its encoded chain head, a deletion too, beside the records its chain
+/// has moved past.
 #[test]
-fn every_live_asset_is_held_as_its_encoded_chain_head_and_a_deletion_is_left_out() {
+fn every_asset_is_held_as_its_encoded_chain_head_and_what_it_moved_past() {
     let dir = Scratch::new("lib");
     let sources = Scratch::new("src");
     let (mut ws, album) = library(dir.path());
     let kept = import(&mut ws, album, sources.path(), "kept.jpg");
     let deleted = import(&mut ws, album, sources.path(), "deleted.jpg");
+    let create = ws.asset(&deleted).expect("held").chain.records()[0].record_hash();
     ws.soft_delete(&deleted, 30).expect("the asset is deleted");
 
-    let (held, skipped) = held_manifests(&ws).expect("the library reads");
-    assert_eq!(skipped, 1);
-    assert_eq!(held.len(), 1);
-    assert_eq!(held[0].asset_id, kept.to_string());
+    let held = held_manifests(&ws).expect("the library reads");
+    assert_eq!(held.len(), 2);
+    let of = |id: uuid::Uuid| {
+        held.iter()
+            .find(|held| held.asset_id == id.to_string())
+            .expect("held")
+    };
     let bundle = ws.upload_bundle(&kept).expect("a bundle builds");
     assert_eq!(
-        held[0].manifest, bundle.provenance_blob,
+        of(kept).manifest,
+        bundle.provenance_blob,
         "the held record is the bytes an upload sends"
     );
+    assert!(of(kept).earlier.is_empty());
+    let record = ProvenanceRecord::decode(&of(deleted).manifest).expect("a record");
+    assert_eq!(
+        record.manifest.core.action,
+        capsule_core::crypto::provenance::Action::Delete
+    );
+    assert_eq!(of(deleted).earlier, HashSet::from([create]));
 }
 
 fn result(outcome: ReannounceOutcome) -> ReannounceResult {
@@ -85,7 +99,6 @@ fn result(outcome: ReannounceOutcome) -> ReannounceResult {
 fn each_answer_is_counted_and_reported_in_the_order_sent() {
     let summary = ReannounceSummary::answered(
         5,
-        1,
         1,
         vec![
             (
@@ -134,14 +147,16 @@ fn a_dry_run_plans_every_unlisted_asset_and_sends_nothing() {
         HeldManifest {
             asset_id: "a".to_owned(),
             manifest: vec![1],
+            earlier: HashSet::new(),
         },
         HeldManifest {
             asset_id: "b".to_owned(),
             manifest: vec![2],
+            earlier: HashSet::new(),
         },
     ];
     let unlisted: Vec<&HeldManifest> = held.iter().collect();
-    let summary = ReannounceSummary::planned(2, 0, 0, &unlisted);
+    let summary = ReannounceSummary::planned(2, 0, &unlisted);
     assert!(summary.dry_run);
     assert_eq!(summary.reannounced, 2);
     assert_eq!(summary.restored, 0);

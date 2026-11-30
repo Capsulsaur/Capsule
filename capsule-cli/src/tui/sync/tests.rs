@@ -33,6 +33,7 @@ fn summary(applied: usize, resynced: bool) -> SyncSummary {
         pages: 1,
         dry_run: false,
         resynced,
+        held: Vec::new(),
     }
 }
 
@@ -112,4 +113,26 @@ fn sync_failed() {
         "Not authenticated. Run 'capsule auth login' first.".to_owned(),
     ))));
     insta::assert_snapshot!(draw(&state));
+}
+
+/// What a resync kept against the server is said, with the command that gives it back.
+#[test]
+fn what_a_resync_kept_is_surfaced() {
+    let kept = SyncSummary {
+        held: vec!["asset".to_owned()],
+        ..summary(0, true)
+    };
+    let text: Vec<String> = summary_lines(&kept)
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect();
+    assert!(
+        text.iter()
+            .any(|line| line.contains("1 asset(s) is behind")),
+        "{text:?}"
+    );
+    assert!(
+        text.iter()
+            .any(|line| line.contains("capsule sync reannounce"))
+    );
 }

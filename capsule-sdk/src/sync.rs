@@ -233,6 +233,8 @@ pub struct SyncPage {
     /// Answered from the owner's high-water mark rather than by fetching one more entry, so a
     /// caught-up client learns it is caught up without paying for an empty page.
     pub has_more: bool,
+    /// The sync epoch of the library the page is read from.
+    pub sync_epoch: u64,
 }
 
 // ─── Errors ──────────────────────────────────────────────────────────────────
@@ -277,6 +279,25 @@ pub enum SyncError {
     /// fails to decode is a server that cannot be talked to, not an asset to quarantine.
     #[error("a feed entry's manifest is not base64: {0}")]
     MalformedManifest(String),
+    /// The server moved the library to another sync epoch: it refused the cursor as one from
+    /// before, or answered a page of an epoch above the one this client is in.
+    ///
+    /// The recovery is [`SyncState::begin_resync`] with the epoch it names, and a pull from the
+    /// start.
+    #[error("the library moved to sync epoch {served}")]
+    StaleCursor {
+        /// The epoch the server says the library is in.
+        served: u64,
+    },
+    /// The server named a sync epoch that does not increase on the one this client holds. An
+    /// epoch only rises, so this is not a rebuild: nothing is reset and nothing is applied.
+    #[error("the server named sync epoch {served}, which does not follow epoch {held}")]
+    EpochNotAdvanced {
+        /// The epoch this client holds.
+        held: u64,
+        /// The epoch the server named.
+        served: u64,
+    },
     /// The server rejected the call (cursor invalid, forward-version, auth, …).
     /// Carries the stable `error.*` code when the server supplied one.
     #[error("sync rejected (code {code:?}): {message}")]
@@ -300,6 +321,7 @@ impl SyncError {
     pub fn error_code(&self) -> Option<&str> {
         match self {
             Self::ForwardVersion { .. } => Some(error_codes::PROTOCOL_VERSION_UNSUPPORTED),
+            Self::StaleCursor { .. } => Some(error_codes::SYNC_CURSOR_STALE),
             Self::Rejected { code, .. } => code.as_deref(),
             _ => None,
         }
@@ -308,9 +330,10 @@ impl SyncError {
     /// Whether the server refused the cursor because the library's sync epoch moved: the server
     /// rebuilt its index and could not prove the numbering the cursor resumes (#697).
     ///
-    /// The recovery is [`SyncState::reset_for_resync`] and a pull from the start. Nothing the
-    /// client holds is discarded: the resync re-delivers what the server holds, and what it no
-    /// longer does is for the client to re-announce, never to delete.
+    /// The recovery is [`SyncState::begin_resync`] and a pull from the start. Nothing the client
+    /// holds is discarded, and nothing it holds is taken back: the resync re-delivers what the
+    /// server holds, each entry is judged against the head the client holds
+    /// ([`continuity`]), and what the server no longer holds is for the client to re-announce.
     #[must_use]
     pub fn is_stale_cursor(&self) -> bool {
         self.error_code() == Some(error_codes::SYNC_CURSOR_STALE)
@@ -328,6 +351,8 @@ pub struct SyncState {
     max_known_protocol: String,
     high_water: HashMap<Vec<u8>, u64>,
     cursor: SyncCursor,
+    /// The sync epoch the cursor and the marks belong to; `None` before the first page.
+    epoch: Option<u64>,
 }
 
 impl SyncState {
@@ -338,6 +363,7 @@ impl SyncState {
             max_known_protocol: max_known_protocol.into(),
             high_water: HashMap::new(),
             cursor: SyncCursor::start(),
+            epoch: None,
         }
     }
 
@@ -360,7 +386,21 @@ impl SyncState {
             max_known_protocol: max_known_protocol.into(),
             high_water: high_water.into_iter().collect(),
             cursor,
+            epoch: None,
         }
+    }
+
+    /// The same state, in the sync epoch a client persisted beside its cursor.
+    #[must_use]
+    pub fn in_epoch(mut self, epoch: Option<u64>) -> Self {
+        self.epoch = epoch;
+        self
+    }
+
+    /// The sync epoch this state is in, for persistence beside the cursor.
+    #[must_use]
+    pub fn epoch(&self) -> Option<u64> {
+        self.epoch
     }
 
     /// Every applied per-album high-water mark, for persistence across restarts.
@@ -371,21 +411,39 @@ impl SyncState {
             .map(|(album, seq)| (album.as_slice(), *seq))
     }
 
-    /// Start over after the server moved the library to a new sync epoch
-    /// ([`SyncError::is_stale_cursor`]): the cursor goes back to the start and every
-    /// high-water mark is dropped.
+    /// Start over after the server moved the library to sync epoch `served`
+    /// ([`SyncError::StaleCursor`]): the cursor goes back to the start and every high-water mark
+    /// is dropped.
     ///
     /// The marks go too, unlike a `--force` re-drain, because the rebuilt numbering may sit
     /// below them, and a floor the server can no longer honour would refuse every entry as a
-    /// rewind. The anti-rewind layer is re-established from the first page of the new epoch.
-    /// Only the reconciliation state is reset: nothing the client holds is discarded.
-    pub fn reset_for_resync(&mut self) {
+    /// rewind. What stops the server taking back an asset while they are gone is the head the
+    /// client holds for it ([`continuity`]), which no epoch resets.
+    ///
+    /// # Errors
+    ///
+    /// [`SyncError::EpochNotAdvanced`] when `served` is not above the epoch held: the state is
+    /// left as it is.
+    pub fn begin_resync(&mut self, served: u64) -> Result<(), SyncError> {
+        let held = self.epoch.unwrap_or(0);
+        if served <= held {
+            tracing::warn!(
+                held,
+                served,
+                "a resync to an epoch that does not increase was refused"
+            );
+            return Err(SyncError::EpochNotAdvanced { held, served });
+        }
         tracing::info!(
             albums = self.high_water.len(),
+            held,
+            served,
             "the server moved this library to a new sync epoch; resyncing from the start"
         );
         self.high_water.clear();
         self.cursor = SyncCursor::start();
+        self.epoch = Some(served);
+        Ok(())
     }
 
     /// The cursor to hand to the next pull (round-tripped verbatim).
@@ -413,6 +471,7 @@ impl SyncState {
             let slot = self.high_water.entry(entry.album_id.clone()).or_insert(0);
             *slot = (*slot).max(entry.sync_seq);
         }
+        self.epoch = Some(page.sync_epoch);
         self.cursor = page.next_cursor.clone();
         tracing::debug!(
             entries = page.entries.len(),
@@ -424,6 +483,22 @@ impl SyncState {
     /// The full validation pass, sharing nothing with the apply pass so a failure
     /// leaves `self` untouched.
     fn validate(&self, page: &SyncPage) -> Result<(), SyncError> {
+        // A page belongs to the epoch the marks belong to. Another one is either a rebuild this
+        // client has not resynced for, or no rebuild at all.
+        match self.epoch {
+            Some(held) if page.sync_epoch > held => {
+                return Err(SyncError::StaleCursor {
+                    served: page.sync_epoch,
+                });
+            }
+            Some(held) if page.sync_epoch < held => {
+                return Err(SyncError::EpochNotAdvanced {
+                    held,
+                    served: page.sync_epoch,
+                });
+            }
+            _ => {}
+        }
         // Per-album working floor: the max of the persisted high-water mark and the
         // highest seq seen earlier in this page (enforces strictly-increasing
         // within the page too).
@@ -457,6 +532,107 @@ impl SyncState {
             seen.insert(entry.album_id.as_slice(), entry.sync_seq);
         }
         Ok(())
+    }
+}
+
+// ─── Continuity across a resync (pure) ───────────────────────────────────────
+
+/// What a client holds for one asset, as far as a resync is judged by it: the chain head and
+/// whether that head deleted the asset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldHead {
+    /// The SHA-256 of the head's provenance record, as the feed served it.
+    pub hash: capsule_core::crypto::hash::Hash32,
+    /// Whether the asset is deleted here.
+    pub deleted: bool,
+}
+
+/// How an entry of a resync stands to the head a client holds for its asset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Continuity {
+    /// Nothing is held for the asset: the entry applies.
+    New,
+    /// The entry is the held head, deleted or live as it is held: there is nothing to apply.
+    Same,
+    /// The entry's record names the held head as its predecessor: it applies.
+    Extends,
+    /// The entry is neither. It may descend from the held head through records it does not
+    /// carry, which [`descends`] establishes; until then what is held stands.
+    Unproven,
+}
+
+/// The chain head `entry` serves: its record's hash, when the record decodes and is one of the
+/// asset the entry names.
+#[must_use]
+pub fn served_head(entry: &FeedEntry) -> Option<capsule_core::crypto::hash::Hash32> {
+    let record =
+        capsule_core::crypto::provenance::ProvenanceRecord::decode(&entry.manifest_cbor).ok()?;
+    let named = String::from_utf8_lossy(&entry.asset_id);
+    (named == record.asset_id.to_string() || entry.asset_id == record.asset_id.as_bytes())
+        .then(|| capsule_core::crypto::hash::hash_bytes(&entry.manifest_cbor))
+}
+
+/// Judge one entry of a resync against what is held for its asset.
+///
+/// The server's word that the numbering was rebuilt resets the marks, so during a resync they
+/// order nothing. The chain does: every record names its predecessor, so an entry is newer than
+/// what is held exactly when it descends from it, whatever number it was given. A purge carries
+/// no record; it ends an asset already deleted here and takes back nothing else.
+#[must_use]
+pub fn continuity(held: Option<&HeldHead>, entry: &FeedEntry) -> Continuity {
+    let Some(held) = held else {
+        return Continuity::New;
+    };
+    let Some(served) = served_head(entry) else {
+        let purges = entry.kind == ChangeKind::Deleted && entry.purged && held.deleted;
+        return if purges {
+            Continuity::Extends
+        } else {
+            Continuity::Unproven
+        };
+    };
+    if served == held.hash {
+        // A delete can land with no record of its own, so the head alone does not say that the
+        // asset is live: one entry's word for that is not a restore.
+        return if (entry.kind == ChangeKind::Deleted) == held.deleted {
+            Continuity::Same
+        } else {
+            Continuity::Unproven
+        };
+    }
+    match prior_of(&entry.manifest_cbor, "head") {
+        Ok(Some(prior)) if prior == held.hash => Continuity::Extends,
+        _ => Continuity::Unproven,
+    }
+}
+
+/// Whether `entry` descends from `held` through records it does not carry: its chain, walked back
+/// through `source` ([`fetch_history`]), holds the held head.
+///
+/// `false` for a chain that cannot be walked: what is not proven to be newer does not replace
+/// what is held.
+pub async fn descends<B, S, C>(
+    fetcher: &crate::fetch::RangedFetcher<S, C>,
+    source: &B,
+    held: &HeldHead,
+    entry: &FeedEntry,
+) -> bool
+where
+    B: crate::fetch::BlobSource,
+    S: Sleeper,
+    C: crate::net::MonotonicClock,
+{
+    if served_head(entry).is_none() {
+        return false;
+    }
+    match fetch_history(fetcher, source, &entry.manifest_cbor).await {
+        Ok(history) => history
+            .iter()
+            .any(|record| capsule_core::crypto::hash::hash_bytes(record) == held.hash),
+        Err(error) => {
+            tracing::warn!(asset = %lossy(&entry.asset_id), %error, "a resynced entry's chain could not be walked; what is held stands");
+            false
+        }
     }
 }
 
@@ -753,12 +929,16 @@ fn map_error(error: rest::Error<rest::SyncFeedError>) -> SyncError {
                 // The 429 is a federated peer's events budget: a capability puller
                 // over its hour. Rejected rather than retried, because the window is an hour
                 // and the interactive retry class would give up long before it turned.
-                // The 409 is a cursor from before the library's sync epoch moved (#697); the
-                // caller recognises it by its code (`SyncError::is_stale_cursor`).
+                // The 409 is a cursor from before the library's sync epoch moved (#697).
+                rest::SyncFeedError::Status409(problem) => {
+                    return SyncError::StaleCursor {
+                        // Zero follows no epoch: an answer that names none resets nothing.
+                        served: problem.sync_epoch.unwrap_or(0),
+                    };
+                }
                 rest::SyncFeedError::Status400(problem)
                 | rest::SyncFeedError::Status401(problem)
                 | rest::SyncFeedError::Status403(problem)
-                | rest::SyncFeedError::Status409(problem)
                 | rest::SyncFeedError::Status429(problem)
                 | rest::SyncFeedError::Status500(problem) => (
                     Some(problem.code.clone()),
@@ -786,6 +966,8 @@ fn decode_page(page: rest::types::SyncPageResponse) -> Result<SyncPage, SyncErro
         entries,
         next_cursor: SyncCursor::from_bytes(page.next_cursor.into_bytes()),
         has_more: page.has_more,
+        // Absent is the epoch every library starts in.
+        sync_epoch: page.sync_epoch.unwrap_or(0),
     })
 }
 

@@ -14,11 +14,14 @@
 //! all its assets plus the advanced cursor — so a crash never leaves the cursor
 //! ahead of the assets it names.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use base64::Engine as _;
+use capsule_core::crypto::hash::Hash32;
 use capsule_core::crypto::provenance::{Action, ProvenanceRecord};
-use capsule_sdk::sync::{ChangeKind, FeedEntry, SyncCursor, SyncPage, SyncState};
+use capsule_sdk::sync::{
+    ChangeKind, FeedEntry, HeldHead, SyncCursor, SyncPage, SyncState, served_head,
+};
 use jiff::Timestamp;
 use rusqlite::OptionalExtension;
 use thiserror::Error;
@@ -77,13 +80,13 @@ pub async fn load_sync_state(
     db: &LocalDb,
     max_known_protocol: &str,
 ) -> Result<SyncState, SyncStoreError> {
-    let (cursor, albums) = db
+    let (stored, albums) = db
         .call(|conn| {
-            let cursor: Option<Vec<u8>> = conn
+            let stored: Option<(Vec<u8>, Option<i64>)> = conn
                 .query_row(
-                    "SELECT cursor FROM sync_cursor WHERE id = ?1",
+                    "SELECT cursor, epoch FROM sync_cursor WHERE id = ?1",
                     [CURSOR_ROW_ID],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
             let mut stmt = conn.prepare("SELECT album_id, sync_seq FROM synced_assets")?;
@@ -92,10 +95,15 @@ pub async fn load_sync_state(
                     Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok((cursor, albums))
+            Ok((stored, albums))
         })
         .await?;
-    let cursor = cursor.map_or_else(SyncCursor::start, SyncCursor::from_bytes);
+    // A cursor stored with no epoch is one from before the store kept it: epoch 0, so the next
+    // one the server names is above it.
+    let epoch = stored.as_ref().map(|(_, epoch)| epoch.unwrap_or(0) as u64);
+    let cursor = stored.map_or_else(SyncCursor::start, |(cursor, _)| {
+        SyncCursor::from_bytes(cursor)
+    });
 
     // The per-album high-water mark is MAX(sync_seq) — every applied entry was
     // recorded, so this reconstructs the anti-rewind floor exactly.
@@ -107,27 +115,89 @@ pub async fn load_sync_state(
         *slot = (*slot).max(seq);
     }
 
-    Ok(SyncState::restore(max_known_protocol, cursor, high_water))
+    Ok(SyncState::restore(max_known_protocol, cursor, high_water).in_epoch(epoch))
 }
 
-/// Start the durable sync state over after the server moved the library to a new sync epoch
-/// (#697): the stored cursor is dropped and every synced asset's `sync_seq` is zeroed, in one
-/// transaction.
+/// Start the durable sync state over in sync `epoch`, which the server moved the library to
+/// (#697): the stored cursor goes back to the start, the store is marked as resyncing and every
+/// synced asset's `sync_seq` is zeroed, in one transaction.
 ///
-/// The rows stay — nothing the client holds is discarded — but the anti-rewind floor
-/// [`load_sync_state`] derives from them goes, for the reason [`SyncState::reset_for_resync`]
-/// drops its in-memory marks: the rebuilt numbering may sit below them. The resync that follows
-/// re-delivers every asset the server holds and writes its new number back.
-pub async fn reset_for_resync(db: &LocalDb) -> Result<(), SyncStoreError> {
-    db.call(|conn| {
+/// The rows stay, and so does each asset's head: the anti-rewind floor [`load_sync_state`]
+/// derives goes, because the rebuilt numbering may sit below it, and what the resync delivers is
+/// judged against the heads instead ([`held_heads`]). The mark outlives a run that stops half
+/// way, so the pages after the break are judged the same way ([`finish_resync`] clears it).
+pub async fn begin_resync(db: &LocalDb, epoch: u64) -> Result<(), SyncStoreError> {
+    db.call(move |conn| {
         let txn = conn.transaction()?;
-        txn.execute("DELETE FROM sync_cursor WHERE id = ?1", [CURSOR_ROW_ID])?;
+        txn.execute(
+            "INSERT INTO sync_cursor (id, cursor, epoch, resyncing) VALUES (?1, x'', ?2, 1) \
+             ON CONFLICT (id) DO UPDATE SET cursor = x'', epoch = excluded.epoch, resyncing = 1",
+            rusqlite::params![CURSOR_ROW_ID, epoch as i64],
+        )?;
         txn.execute("UPDATE synced_assets SET sync_seq = 0", [])?;
         txn.commit()
     })
     .await?;
-    tracing::info!("the sync cursor and high-water marks were reset for a new sync epoch");
+    tracing::info!(
+        epoch,
+        "the sync cursor and high-water marks were reset for a new sync epoch"
+    );
     Ok(())
+}
+
+/// Whether a resync has begun and not yet reached the feed's head.
+pub async fn is_resyncing(db: &LocalDb) -> Result<bool, SyncStoreError> {
+    Ok(db
+        .call(|conn| {
+            conn.query_row(
+                "SELECT resyncing FROM sync_cursor WHERE id = ?1",
+                [CURSOR_ROW_ID],
+                |row| row.get(0),
+            )
+            .optional()
+        })
+        .await?
+        .unwrap_or(false))
+}
+
+/// Record that the resync reached the feed's head.
+pub async fn finish_resync(db: &LocalDb) -> Result<(), SyncStoreError> {
+    db.call(|conn| {
+        conn.execute(
+            "UPDATE sync_cursor SET resyncing = 0 WHERE id = ?1",
+            [CURSOR_ROW_ID],
+        )
+    })
+    .await?;
+    Ok(())
+}
+
+/// The head held for every asset that has one, by the feed's own id bytes.
+pub async fn held_heads(db: &LocalDb) -> Result<HashMap<Vec<u8>, HeldHead>, SyncStoreError> {
+    let rows = db
+        .call(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT asset_id, head, tombstoned FROM synced_assets WHERE head IS NOT NULL",
+            )?;
+            stmt.query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, [u8; 32]>(1)?,
+                    row.get::<_, bool>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()
+        })
+        .await?;
+    rows.into_iter()
+        .map(|(asset, head, deleted)| {
+            let held = HeldHead {
+                hash: Hash32::from_bytes(head),
+                deleted,
+            };
+            Ok((decode_id(&asset)?, held))
+        })
+        .collect()
 }
 
 /// What a feed entry says about the asset's retention window.
@@ -222,17 +292,25 @@ pub fn latest_changed_at(page: &SyncPage) -> Option<Timestamp> {
 }
 
 /// Land a validated page: upsert every asset and advance the stored cursor, in one transaction.
-/// Returns the number of entries written.
+/// Returns the number of entries applied.
 ///
 /// A `Deleted` entry marks the asset tombstoned and stores its retention deadline, the
 /// `retention_until` of its delete record: a delete moves the asset to trash, which a
 /// `trash-restore` reverses until that deadline, so the delete alone is not a peering tombstone.
 /// A tombstone carrying the server's purge signal stores a deadline that has always passed.
 /// Any other entry clears the deadline, which is how a restore takes the asset out of the sweep.
+/// An entry whose asset is in `kept` moves only the asset's position: what is held for it stands,
+/// because the entry does not descend from it ([`continuity`](capsule_sdk::sync::continuity)).
+/// Every other entry that serves a record becomes the asset's head.
+///
 /// Landing a page records no purge: a restore of the same asset may sit on a later page, so the
 /// sweep ([`record_elapsed_purges`]) runs only once the drain has reached the feed's head.
 #[instrument(level = "debug", skip_all, fields(entries = page.entries.len()), err)]
-pub async fn persist_page(db: &LocalDb, page: &SyncPage) -> Result<usize, SyncStoreError> {
+pub async fn persist_page(
+    db: &LocalDb,
+    page: &SyncPage,
+    kept: &HashSet<Vec<u8>>,
+) -> Result<usize, SyncStoreError> {
     let rows: Vec<SyncedAssetRow> = page
         .entries
         .iter()
@@ -248,23 +326,39 @@ pub async fn persist_page(db: &LocalDb, page: &SyncPage) -> Result<usize, SyncSt
                 Retention::Until(until) => Some(until),
                 Retention::Purged => Some(PURGED_DEADLINE),
             },
+            head: served_head(entry).map(|head| head.as_bytes().to_vec()),
         })
         .collect();
     let cursor = page.next_cursor.as_bytes().to_vec();
+    let epoch = page.sync_epoch as i64;
+    let kept: HashSet<String> = kept.iter().map(|asset| encode_id(asset)).collect();
+    let applied = rows
+        .iter()
+        .filter(|row| !kept.contains(&row.asset_id))
+        .count();
 
     db.call(move |conn| {
         let txn = conn.transaction()?;
         {
             let mut upsert = txn.prepare(
                 "INSERT INTO synced_assets \
-                 (asset_id, album_id, sync_seq, kind, original_held, tombstoned, retention_until) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+                 (asset_id, album_id, sync_seq, kind, original_held, tombstoned, \
+                  retention_until, head) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
                  ON CONFLICT (asset_id) DO UPDATE SET \
                  album_id = excluded.album_id, sync_seq = excluded.sync_seq, \
                  kind = excluded.kind, original_held = excluded.original_held, \
-                 tombstoned = excluded.tombstoned, retention_until = excluded.retention_until",
+                 tombstoned = excluded.tombstoned, retention_until = excluded.retention_until, \
+                 head = COALESCE(excluded.head, synced_assets.head)",
+            )?;
+            let mut keep = txn.prepare(
+                "UPDATE synced_assets SET album_id = ?2, sync_seq = ?3 WHERE asset_id = ?1",
             )?;
             for row in &rows {
+                if kept.contains(&row.asset_id) {
+                    keep.execute(rusqlite::params![row.asset_id, row.album_id, row.sync_seq])?;
+                    continue;
+                }
                 upsert.execute(rusqlite::params![
                     row.asset_id,
                     row.album_id,
@@ -273,18 +367,19 @@ pub async fn persist_page(db: &LocalDb, page: &SyncPage) -> Result<usize, SyncSt
                     row.original_held,
                     row.tombstoned,
                     row.retention_until,
+                    row.head,
                 ])?;
             }
         }
         txn.execute(
-            "INSERT INTO sync_cursor (id, cursor) VALUES (?1, ?2) \
-             ON CONFLICT (id) DO UPDATE SET cursor = excluded.cursor",
-            rusqlite::params![CURSOR_ROW_ID, cursor],
+            "INSERT INTO sync_cursor (id, cursor, epoch) VALUES (?1, ?2, ?3) \
+             ON CONFLICT (id) DO UPDATE SET cursor = excluded.cursor, epoch = excluded.epoch",
+            rusqlite::params![CURSOR_ROW_ID, cursor, epoch],
         )?;
         txn.commit()
     })
     .await?;
-    Ok(page.entries.len())
+    Ok(applied)
 }
 
 /// Record as purged every asset in trash whose retention deadline has passed at `at`, and return
@@ -361,6 +456,7 @@ pub(crate) struct SyncedAssetRow {
     pub(crate) original_held: bool,
     pub(crate) tombstoned: bool,
     pub(crate) retention_until: Option<i64>,
+    pub(crate) head: Option<Vec<u8>>,
 }
 
 /// Run `sql`, a `SELECT *` over `synced_assets`, and read each row by column name.
@@ -379,6 +475,7 @@ pub(crate) fn query_synced_assets<P: rusqlite::Params>(
             original_held: row.get("original_held")?,
             tombstoned: row.get("tombstoned")?,
             retention_until: row.get("retention_until")?,
+            head: row.get("head")?,
         })
     })?
     .collect()

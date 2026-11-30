@@ -47,7 +47,7 @@ async fn two_handles_on_one_file_see_each_others_writes() {
         .await
         .expect("opens again");
     first
-        .call(|conn| conn.execute("INSERT INTO sync_cursor VALUES (0, x'07')", []))
+        .call(|conn| conn.execute("INSERT INTO sync_cursor (id, cursor) VALUES (0, x'07')", []))
         .await
         .expect("writes");
     let cursor: Vec<u8> = second

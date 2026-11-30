@@ -3,26 +3,29 @@
 //! When the feed answers a cursor with `409 error.sync.cursor_stale`
 //! ([`SyncError::is_stale_cursor`](super::SyncError::is_stale_cursor)), the server rebuilt this
 //! library's index and may have lost rows. The client resyncs from zero, and then every asset it
-//! holds that the resynced feed does not list is **re-announced**: its chain-head provenance
+//! holds that the resynced feed does not list, or lists behind what it holds, deletions
+//! included, is **re-announced**: its chain-head provenance
 //! record goes to `POST /v1/sync/reannounce`, manifests only, never bytes
 //! ([Server Filesystem § Sync Epoch and Client Re-Announce]).
 //!
 //! Two pieces, so the orchestration is testable without a server:
 //!
-//! - [`unlisted`] is the pure walk: the held assets the feed does not list, in the order held;
+//! - [`behind`] is the pure walk: the held assets the feed does not list, or lists at a record
+//!   the held chain has moved past, in the order held;
 //! - [`batches`] cuts them into requests the server accepts, by count and by size;
 //! - [`SyncConsumer::reannounce`] sends one batch through the generated operation.
 //!
-//! [`reannounce_unlisted`] is the three together. What the server answers is per manifest: a
+//! [`reannounce_behind`] is the three together. What the server answers is per manifest: a
 //! `missing_blobs` answer is the caller's cue to re-upload through the transfer protocol, which
 //! is the push path's to do, never this module's.
 //!
 //! [Server Filesystem § Sync Epoch and Client Re-Announce]: https://docs/design/filesystem/server/#sync-epoch-and-client-re-announce
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use capsule_core::crypto::hash::Hash32;
 use tracing::instrument;
 
 use super::{SyncConsumer, SyncError};
@@ -46,12 +49,17 @@ pub struct HeldManifest {
     pub asset_id: String,
     /// The chain head's provenance record.
     pub manifest: Vec<u8>,
+    /// The hashes of the records before the head: the heads a server that is behind would list.
+    pub earlier: HashSet<Hash32>,
 }
+
+/// What the feed lists for an asset: its chain head, or `None` for an entry serving none.
+pub type Listed<S> = HashMap<String, Option<Hash32>, S>;
 
 /// What the server did with one re-announced manifest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReannounceOutcome {
-    /// The server lacked the row and now holds it, published at `sync_seq`.
+    /// The server lacked the row, or held it behind this head, and now holds it, published at `sync_seq`.
     Restored {
         /// The position the restored row was published at, when the server reported one.
         sync_seq: Option<u64>,
@@ -76,14 +84,23 @@ pub struct ReannounceResult {
     pub outcome: ReannounceOutcome,
 }
 
-/// The held assets `listed` does not name, in the order held: what to re-announce.
+/// What to re-announce, in the order held: the assets `listed` does not name, and those it lists
+/// at a record the held chain has moved past.
+///
+/// A deletion is one of them like any other head. An asset listed at a head the held chain does
+/// not contain is one the server holds something newer or other for, and is not the client's to
+/// push back.
 #[must_use]
-pub fn unlisted<'a, S: std::hash::BuildHasher>(
+pub fn behind<'a, S: std::hash::BuildHasher>(
     held: &'a [HeldManifest],
-    listed: &HashSet<String, S>,
+    listed: &Listed<S>,
 ) -> Vec<&'a HeldManifest> {
     held.iter()
-        .filter(|manifest| !listed.contains(&manifest.asset_id))
+        .filter(|manifest| match listed.get(&manifest.asset_id) {
+            None => true,
+            Some(Some(head)) => manifest.earlier.contains(head),
+            Some(None) => false,
+        })
         .collect()
 }
 
@@ -184,7 +201,7 @@ impl SyncConsumer {
     }
 }
 
-/// Re-announce every held asset `listed` does not name, batch by batch, and return each answer
+/// Re-announce every held asset the server lacks or is [`behind`] on, batch by batch, and return each answer
 /// paired with the asset the client sent it for.
 ///
 /// # Errors
@@ -193,15 +210,15 @@ impl SyncConsumer {
 /// answered and their restores stand; re-running re-announces what is still unlisted, and the
 /// server answers a restored asset `already_indexed`.
 #[instrument(skip(consumer, held, listed), fields(held = held.len(), listed = listed.len()))]
-pub async fn reannounce_unlisted<S: std::hash::BuildHasher>(
+pub async fn reannounce_behind<S: std::hash::BuildHasher>(
     consumer: &SyncConsumer,
     held: &[HeldManifest],
-    listed: &HashSet<String, S>,
+    listed: &Listed<S>,
 ) -> Result<Vec<(String, ReannounceResult)>, SyncError> {
-    let pending = unlisted(held, listed);
+    let pending = behind(held, listed);
     tracing::info!(
-        unlisted = pending.len(),
-        "re-announcing what the feed no longer lists"
+        behind = pending.len(),
+        "re-announcing what the feed does not list or lists behind what is held"
     );
     let mut answers = Vec::with_capacity(pending.len());
     for batch in batches(&pending) {
