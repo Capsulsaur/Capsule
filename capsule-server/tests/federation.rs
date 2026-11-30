@@ -66,6 +66,7 @@ async fn record(fixture: &Fixture, asset: &AssetId, role: BlobRole, address: &Co
                 address: address.clone(),
                 size: 32,
                 manifest_sha256: None,
+                named: None,
                 amk_version: None,
                 finalized_at: Timestamp::UNIX_EPOCH,
             },
@@ -101,6 +102,7 @@ async fn publish_into(fixture: &Fixture, asset: &str, into: &AlbumId) -> u64 {
                 address: metadata,
                 size: 32,
                 manifest_sha256: None,
+                named: None,
                 amk_version: None,
                 finalized_at: Timestamp::UNIX_EPOCH,
             },
@@ -234,11 +236,11 @@ async fn shared() -> (Fixture, Vec<u64>) {
 async fn shared_on(fixture: Fixture) -> (Fixture, Vec<u64>) {
     let owner_bearer = fixture.bearer().await;
     provision(&fixture, &owner_bearer).await;
-    let first = publish_into(&fixture, "shared-1", &album()).await;
+    publish_into(&fixture, "shared-1", &album()).await;
     publish_into(&fixture, "private-1", &second_album()).await;
-    let third = publish_into(&fixture, "shared-2", &album()).await;
+    publish_into(&fixture, "shared-2", &album()).await;
     roster(&fixture, 1, &[(BOB, MemberRole::Reader)]).await;
-    (fixture, vec![first, third])
+    (fixture, vec![1, 2])
 }
 
 /// Ask for a page as `bearer`, signed as the peer signs, and return the raw response.
@@ -303,7 +305,7 @@ async fn a_peer_pulls_the_albums_page_with_a_capability() {
             .map(|entry| entry["sync_seq"].as_u64().expect("a position"))
             .collect::<Vec<_>>(),
         expected,
-        "the owner's sequence, filtered to the album, in order"
+        "the album's own sequence, in order"
     );
     assert!(
         entries

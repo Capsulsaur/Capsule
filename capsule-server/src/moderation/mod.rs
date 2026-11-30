@@ -256,6 +256,38 @@ impl InMemoryModeration {
     }
 }
 
+/// An account's standing, held still for the length of one write.
+///
+/// What [`crate::membership::InMemoryMembership`] decides a roster on. The PostgreSQL adapter
+/// needs no such seam: the standing is a row of the same database, read inside the same
+/// transaction.
+pub trait StandingFacts: std::fmt::Debug + Send + Sync {
+    /// Call `write` exactly once with `user`'s standing, while no [`ModerationStore::apply`] can
+    /// move it.
+    ///
+    /// # Errors
+    ///
+    /// [`StoreError`](crate::store::StoreError) when the standing could not be read; `write` was
+    /// then not called.
+    fn while_held(
+        &self,
+        user: &UserId,
+        write: &mut dyn FnMut(&Standing),
+    ) -> Result<(), crate::store::StoreError>;
+}
+
+impl StandingFacts for InMemoryModeration {
+    fn while_held(
+        &self,
+        user: &UserId,
+        write: &mut dyn FnMut(&Standing),
+    ) -> Result<(), crate::store::StoreError> {
+        let inner = lock(&self.inner);
+        write(inner.standing.get(user).unwrap_or(&Standing::Active));
+        Ok(())
+    }
+}
+
 /// Take the lock, recovering from a poisoned mutex.
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
@@ -356,6 +388,46 @@ impl ModerationContext {
     /// Where standing and the record live.
     pub fn store(&self) -> &dyn ModerationStore {
         self.store.as_ref()
+    }
+}
+
+/// Why [`require_active`] did not admit a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotActive {
+    /// The account is suspended: `403 error.moderation.account_suspended`.
+    Suspended,
+    /// The standing could not be read. Refused, never admitted: an outage read as "not
+    /// suspended" would lift every suspension for as long as it lasted.
+    Unavailable,
+}
+
+/// Admit `user` to `doing` only while their standing is active.
+///
+/// The one gate for what a suspension removes (design/moderation.md, S1): an upload session, a
+/// share link, an upload link, a drop adoption and a federation capability. A roster that adds a
+/// member or raises a role is the sixth, and is decided in the roster's own transaction
+/// ([`crate::membership::MembershipStore::apply_roster_by`]), because whether it grants anything
+/// is a fact of the members held there. Everything else is admitted to a suspended account, deletes above
+/// all, so no other surface asks.
+///
+/// # Errors
+///
+/// [`NotActive`].
+pub async fn require_active(
+    moderation: &ModerationContext,
+    user: &UserId,
+    doing: &'static str,
+) -> Result<(), NotActive> {
+    match moderation.store().standing(user).await {
+        Ok(standing) if standing.may_write() => Ok(()),
+        Ok(_) => {
+            tracing::info!(%user, doing, "refused: the account is suspended");
+            Err(NotActive::Suspended)
+        }
+        Err(error) => {
+            tracing::error!(%error, %user, doing, "the moderation store could not answer");
+            Err(NotActive::Unavailable)
+        }
     }
 }
 

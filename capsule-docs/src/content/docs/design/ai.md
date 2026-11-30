@@ -278,6 +278,10 @@ Evaluation candidates, each with its licence still to verify:
   Today `model_version` is a free string, not yet the monotonic release number.
 - **Blocked:** the face rows and everything that depends on them ([](#dense-tagging), expression search, [](/design/people/)), until admissible weights exist.
 
+## Known Gaps
+
+- **No freshness bound on the registry head.** W4 refuses a registry that is shorter than, or diverges from, the cached one, and P13 of [](/design/cryptography/keys/#project-release-keys) refuses a fork. Neither refuses an old head that is only withheld from growing: a server that keeps serving the registry from before a `yank` delays that yank for every client that reads it nowhere else, undetected. A bound needs a signed head that expires, and P3 of the same section keeps clocks out of validity, so it waits on an owner decision before the registry is built ([#1276](https://github.com/Capsulsaurus/Capsule/issues/1276)).
+
 ## Validation
 
 - **T1. Registry (unit).** Each `(model_id, model_version)` maps to one registry record; unknown tuples are refused at insert.

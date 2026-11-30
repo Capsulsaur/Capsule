@@ -9,6 +9,315 @@ mod postgres_conformance {
     use crate::index::conformance;
     use crate::postgres::testing;
 
+    /// The stores the index decides a write's authority on, over one database.
+    struct Stores {
+        directories: crate::directory::PostgresDeviceDirectory,
+        albums: crate::album::PostgresAlbums,
+        members: crate::membership::PostgresMembership,
+    }
+
+    impl Stores {
+        fn over(database: &testing::TestDatabase) -> Self {
+            let connection = || database.connection().clone();
+            Self {
+                directories: crate::directory::PostgresDeviceDirectory::new(connection()),
+                albums: crate::album::PostgresAlbums::new(connection()),
+                members: crate::membership::PostgresMembership::new(connection()),
+            }
+        }
+
+        fn stand(&self) -> conformance::Stand<'_> {
+            conformance::Stand {
+                directories: &self.directories,
+                albums: &self.albums,
+                members: &self.members,
+            }
+        }
+    }
+
+    /// A change to a write's authority that is committing when the index transaction starts is
+    /// waited for and seen: the write is refused, and leaves neither row nor receipt.
+    ///
+    /// The change is written and left uncommitted under the lock its own writer takes, the write
+    /// is started, and the change commits only once Postgres reports the write waiting on it.
+    #[tokio::test]
+    async fn a_change_of_authority_in_flight_is_waited_for_and_refuses_the_write() {
+        use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait, Value};
+
+        use crate::attestation::{PostgresReceipts, ReceiptLog};
+        use crate::index::authority::AuthorityFault;
+        use crate::index::{AssetIndex, BlobOutcome, Custody, OpAction, OpOutcome};
+        use crate::store::BlobRole;
+
+        let Some(database) = testing::start("the Postgres write-authority races").await else {
+            return;
+        };
+        let index = PostgresAssetIndex::new(database.connection().clone());
+        let receipts = PostgresReceipts::new(database.connection().clone());
+        let signer = conformance::suite_signer();
+        let stores = Stores::over(&database);
+
+        for (case, fault) in [
+            ("race-device", AuthorityFault::DeviceNotAuthorized),
+            ("race-album", AuthorityFault::AlbumNotWritable),
+            ("race-writer", AuthorityFault::AlbumNotWritable),
+        ] {
+            let authority = stores.stand().provision(case).await;
+            let (asset, _) = conformance::publish(&index, case, 1).await;
+            let head = conformance::head_of(&index, &asset).await;
+            let before = conformance::ok(index.read(&asset).await, "read");
+            let revoked = conformance::stand_directory(&authority.uploader, 2, true, true).document;
+            let user = Value::from(authority.uploader.as_str().to_owned());
+            let album = Value::from(authority.album.as_str().to_owned());
+            let (locks, change, waits) = match case {
+                "race-device" => (
+                    Some(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "SELECT pg_advisory_xact_lock(hashtext('device_directories:' || $1))",
+                        [user.clone()],
+                    )),
+                    Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "UPDATE device_directories SET document = $2, directory_version = 2 \
+                         WHERE user_id = $1",
+                        [user, Value::from(revoked)],
+                    ),
+                    "%lock_shared(hashtext('device_directories%",
+                ),
+                "race-album" => (
+                    None,
+                    Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "UPDATE albums SET owner_id = 'somebody-else' WHERE album_id = $1",
+                        [album],
+                    ),
+                    "%FROM albums%FOR SHARE%",
+                ),
+                _ => (
+                    Some(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "SELECT pg_advisory_xact_lock(hashtext($1))",
+                        [album.clone()],
+                    )),
+                    Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "UPDATE album_members SET role = 'reader' \
+                         WHERE album_id = $1 AND user_id = $2",
+                        [album, user],
+                    ),
+                    "%lock_shared(hashtext($1))%",
+                ),
+            };
+
+            let begin_change = || async {
+                let transaction = database.connection().begin().await.expect("begin");
+                if let Some(locks) = &locks {
+                    transaction.execute_raw(locks.clone()).await.expect("lock");
+                }
+                let changed = transaction
+                    .execute_raw(change.clone())
+                    .await
+                    .expect("change");
+                assert_eq!(changed.rows_affected(), 1, "{case}: the change lands");
+                transaction
+            };
+
+            // A blob.
+            let original = conformance::blob(BlobRole::Original, &format!("{case}-o"));
+            let draft = conformance::draft(case, 1, "u1", &original);
+            let transaction = begin_change().await;
+            let (recorded, ()) = tokio::join!(
+                index.record_blob_with_receipt(
+                    &asset,
+                    original,
+                    Custody {
+                        draft: &draft,
+                        signer: &signer,
+                        authority: &authority,
+                    },
+                ),
+                async {
+                    testing::until_waiting(&database, waits).await;
+                    transaction.rollback().await.expect("roll the change back");
+                }
+            );
+            // The change that did not commit does not refuse the write.
+            let recorded = conformance::ok(recorded, "record a blob");
+            assert!(
+                matches!(recorded.outcome, BlobOutcome::Recorded { .. }),
+                "{case}: {:?}",
+                recorded.outcome
+            );
+            let held = conformance::ok(index.read(&asset).await, "read");
+            assert_ne!(held, before);
+
+            let derivative = conformance::blob(BlobRole::Derivative, &format!("{case}-d"));
+            let refused_draft = conformance::draft(case, 1, "u2", &derivative);
+            let transaction = begin_change().await;
+            let (refused, ()) = tokio::join!(
+                index.record_blob_with_receipt(
+                    &asset,
+                    derivative,
+                    Custody {
+                        draft: &refused_draft,
+                        signer: &signer,
+                        authority: &authority,
+                    },
+                ),
+                async {
+                    testing::until_waiting(&database, waits).await;
+                    transaction.commit().await.expect("commit the change");
+                }
+            );
+            let refused = conformance::ok(refused, "record a blob");
+            assert_eq!(refused.outcome, BlobOutcome::Unauthorized(fault), "{case}");
+            assert_eq!(refused.receipt, None);
+            assert_eq!(
+                conformance::ok(
+                    receipts.for_upload(&refused_draft.upload_id).await,
+                    "read the log"
+                ),
+                None
+            );
+
+            // And every later write, an op among them.
+            let hash = capsule_core::crypto::hash::hash_bytes(case.as_bytes());
+            let delete = conformance::op(case, 1, OpAction::Delete, head, hash);
+            assert_eq!(
+                conformance::ok(index.apply_op_under(delete, &authority).await, "apply"),
+                OpOutcome::Unauthorized(fault),
+                "{case}"
+            );
+            assert_eq!(conformance::ok(index.read(&asset).await, "read"), held);
+        }
+    }
+
+    /// Publications and ops racing in two albums of one owner number both sequences without a
+    /// gap or a repeat, and none waits on another that waits on it: whatever order they commit
+    /// in, the owner's numbers are 1..=n and each album's are 1..=its own.
+    #[tokio::test]
+    async fn racing_writes_number_both_sequences_without_a_gap() {
+        use crate::index::{AssetIndex, BlobOutcome, OpAction, OpOutcome, PendingAsset};
+        use crate::store::{AlbumId, AssetId, BlobRole, OwnerId};
+
+        let Some(database) = testing::start("the Postgres two-sequence race").await else {
+            return;
+        };
+        let index = PostgresAssetIndex::new(database.connection().clone());
+        let owner = OwnerId::new("seq-race-owner");
+        let write = async |n: u32| {
+            let case = format!("seq-race-{n}");
+            let row = PendingAsset {
+                owner_id: owner.clone(),
+                album_id: AlbumId::new(if n.is_multiple_of(2) { "even" } else { "odd" }),
+                ..conformance::pending(&case, n)
+            };
+            let (asset, album): (AssetId, AlbumId) = (row.asset_id.clone(), row.album_id.clone());
+            conformance::ok(index.reserve(row).await, "reserve");
+            let manifest = conformance::blob(BlobRole::Provenance, &format!("{case}p"));
+            let metadata = conformance::blob(BlobRole::Metadata, &format!("{case}m"));
+            conformance::ok(index.record_blob(&asset, manifest).await, "record");
+            let published = conformance::ok(index.record_blob(&asset, metadata).await, "record");
+            assert!(matches!(
+                published,
+                BlobOutcome::Recorded {
+                    minted: Some(_),
+                    ..
+                }
+            ));
+            let mut delete = conformance::op(
+                &case,
+                n,
+                OpAction::Delete,
+                conformance::head_of(&index, &asset).await,
+                capsule_core::crypto::hash::hash_bytes(case.as_bytes()),
+            );
+            delete.owner_id = owner.clone();
+            delete.album_id = album;
+            // The epoch the creates carry, so a delete does not retire a sibling's create.
+            delete.amk_version = 0;
+            let applied = conformance::ok(index.apply_op(delete).await, "apply");
+            assert!(matches!(applied, OpOutcome::Applied { .. }));
+        };
+        tokio::join!(
+            write(0),
+            write(1),
+            write(2),
+            write(3),
+            write(4),
+            write(5),
+            write(6),
+            write(7)
+        );
+        // Eight assets, two positions each.
+        assert_eq!(conformance::ok(index.head_seq(&owner).await, "head"), 16);
+        for album in ["even", "odd"] {
+            let album = AlbumId::new(album);
+            let head = conformance::ok(index.album_head_seq(&owner, &album).await, "head");
+            assert_eq!(head, 8, "{album}");
+        }
+        let page = conformance::ok(index.feed_page(&owner, 0, 100).await, "page");
+        let mut seen: Vec<u64> = page.iter().map(|entry| entry.sync_seq).collect();
+        seen.dedup();
+        assert_eq!(seen.len(), 8, "no number was handed out twice");
+    }
+
+    /// A publish that arrives while an index transaction is deciding on the facts it would
+    /// change waits for that transaction: an op is never applied after the directory, the roster
+    /// or the album it was decided on was replaced.
+    #[tokio::test]
+    async fn a_change_of_authority_waits_for_a_write_in_flight() {
+        use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait, Value};
+
+        use crate::directory::{DeviceDirectoryStore, PublishOutcome};
+        use crate::index::{AssetIndex, OpAction, OpOutcome};
+
+        let Some(database) = testing::start("the Postgres write-authority order").await else {
+            return;
+        };
+        let index = PostgresAssetIndex::new(database.connection().clone());
+        let stores = Stores::over(&database);
+        let case = "race-order";
+        let authority = stores.stand().provision(case).await;
+        let (asset, _) = conformance::publish(&index, case, 1).await;
+        let head = conformance::head_of(&index, &asset).await;
+
+        // The asset row is held, so the op stops after deciding its authority.
+        let holder = database.connection().begin().await.expect("begin");
+        holder
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT 1 FROM assets WHERE asset_id = $1 FOR UPDATE",
+                [Value::from(asset.as_str().to_owned())],
+            ))
+            .await
+            .expect("hold the asset row");
+        let hash = capsule_core::crypto::hash::hash_bytes(b"race-order");
+        let delete = conformance::op(case, 1, OpAction::Delete, head, hash);
+        let revoked = conformance::stand_directory(&authority.uploader, 2, true, true);
+        let (applied, published, ()) = tokio::join!(
+            index.apply_op_under(delete, &authority),
+            async {
+                testing::until_waiting(&database, "%FROM assets WHERE asset_id%FOR UPDATE%").await;
+                stores.directories.publish(revoked).await
+            },
+            async {
+                testing::until_waiting(&database, "%xact_lock(hashtext('device_directories%").await;
+                holder.commit().await.expect("release the asset row");
+            }
+        );
+        assert!(matches!(
+            conformance::ok(applied, "apply"),
+            OpOutcome::Applied { .. }
+        ));
+        assert_eq!(
+            conformance::ok(published, "publish"),
+            PublishOutcome::Published {
+                directory_version: 2
+            }
+        );
+    }
+
     #[tokio::test]
     async fn the_postgres_index_conforms() {
         let Some(database) = testing::start("the Postgres asset index").await else {
@@ -18,7 +327,9 @@ mod postgres_conformance {
         conformance::run_all(&index).await;
         // The receipts the index writes land in the table the durable log serves.
         let receipts = crate::attestation::PostgresReceipts::new(database.connection().clone());
-        conformance::run_custody(&index, &receipts, &conformance::suite_signer()).await;
+        let stores = Stores::over(&database);
+        let signer = conformance::suite_signer();
+        conformance::run_custody(&index, &receipts, &signer, stores.stand()).await;
     }
 
     /// Two assets, one blob: purging one and collecting leaves the other's bytes (#672).
@@ -60,6 +371,7 @@ mod postgres_conformance {
         let receipts = PostgresReceipts::new(database.connection().clone());
         let signer = conformance::suite_signer();
         let case = "custody-rollback";
+        let authority = Stores::over(&database).stand().provision(case).await;
 
         // The index tier minus its metadata blob, so the custody write below is the one that
         // would publish the asset and mint a number.
@@ -98,6 +410,7 @@ mod postgres_conformance {
                 Custody {
                     draft: &draft,
                     signer: &signer,
+                    authority: &authority,
                 },
             )
             .await;
@@ -164,7 +477,8 @@ mod postgres_conformance {
         winner
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "INSERT INTO applied_manifests (manifest_hash, sync_seq) VALUES ($1, 999)",
+                "INSERT INTO applied_manifests (manifest_hash, sync_seq, album_seq) \
+                 VALUES ($1, 999, 998)",
                 [Value::from(hash.as_bytes().to_vec())],
             ))
             .await
@@ -206,7 +520,10 @@ mod postgres_conformance {
 
         assert_eq!(
             conformance::ok(outcome, "apply the losing op"),
-            OpOutcome::Replayed { sync_seq: 999 },
+            OpOutcome::Replayed {
+                sync_seq: 999,
+                album_seq: 998,
+            },
             "a hash another transaction recorded first is a replay with that transaction's \
                  number, never a unique violation answered as a 503",
         );

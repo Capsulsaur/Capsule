@@ -107,13 +107,36 @@ fn decode(album: &AlbumId, row: &QueryResult) -> Result<AlbumRecord, StoreError>
     })
 }
 
+/// How [`read_through`] locks the row it reads, for the length of the transaction.
+#[derive(Debug, Clone, Copy)]
+enum RowLock {
+    /// Not at all.
+    None,
+    /// Against writers.
+    Share,
+    /// Against writers and other holders: for a read-compare-write.
+    Update,
+}
+
+/// `album`'s record, held still until `transaction` ends.
+pub(crate) async fn read_held(
+    transaction: &DatabaseTransaction,
+    album: &AlbumId,
+) -> Result<Option<AlbumRecord>, StoreError> {
+    read_through(transaction, album, RowLock::Share).await
+}
+
 /// The album row for `album`, read through `connection`, optionally locked for the transaction.
 async fn read_through<C: ConnectionTrait>(
     connection: &C,
     album: &AlbumId,
-    for_update: bool,
+    lock: RowLock,
 ) -> Result<Option<AlbumRecord>, StoreError> {
-    let lock = if for_update { " FOR UPDATE" } else { "" };
+    let lock = match lock {
+        RowLock::None => "",
+        RowLock::Share => " FOR SHARE",
+        RowLock::Update => " FOR UPDATE",
+    };
     let row = connection
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -210,7 +233,8 @@ impl AlbumStore for PostgresAlbums {
 
             // The id was already bound. Nothing deletes an album, so the row that won the
             // conflict is still there to be read.
-            let Some(existing) = read_through(&self.connection, &record.album_id, false).await?
+            let Some(existing) =
+                read_through(&self.connection, &record.album_id, RowLock::None).await?
             else {
                 return Err(StoreError::Rejected {
                     store: PORT.store,
@@ -230,7 +254,7 @@ impl AlbumStore for PostgresAlbums {
     }
 
     fn read<'a>(&'a self, album: &'a AlbumId) -> StoreFuture<'a, Option<AlbumRecord>> {
-        Box::pin(async move { read_through(&self.connection, album, false).await })
+        Box::pin(async move { read_through(&self.connection, album, RowLock::None).await })
     }
 
     fn begin_upgrade<'a>(
@@ -242,7 +266,7 @@ impl AlbumStore for PostgresAlbums {
     ) -> StoreFuture<'a, UpgradeOutcome> {
         Box::pin(async move {
             let transaction = begin(&self.connection).await?;
-            let Some(mut record) = read_through(&transaction, album, true).await? else {
+            let Some(mut record) = read_through(&transaction, album, RowLock::Update).await? else {
                 return Ok(UpgradeOutcome::NotFound);
             };
             // Not this caller's album is the same answer as no album: the id is client-derived,
@@ -290,7 +314,7 @@ impl AlbumStore for PostgresAlbums {
     ) -> StoreFuture<'a, UpgradeOutcome> {
         Box::pin(async move {
             let transaction = begin(&self.connection).await?;
-            let Some(mut record) = read_through(&transaction, album, true).await? else {
+            let Some(mut record) = read_through(&transaction, album, RowLock::Update).await? else {
                 return Ok(UpgradeOutcome::NotFound);
             };
             if &record.owner_id != owner {

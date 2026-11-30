@@ -18,7 +18,8 @@
 //! 4. **Commit** the stage onto its content address, atomically.
 //! 5. **Ledger the custody**: a [`LedgerEvent::Custody`] entry is appended to the owner's
 //!    ledger and fsynced, after the blob commit and before anything is indexed.
-//! 6. **Record and receipt**, in one transaction: the blob is recorded against its asset — where
+//! 6. **Record and receipt**, in one transaction that first decides step 3's authority again
+//!    under the locks its writers take ([`crate::index::authority`]): the blob is recorded against its asset — where
 //!    the asset's next sequence number is minted when the change is one a client can observe
 //!    — and the custody receipt, the server's signed admission of what it accepted, is signed
 //!    and logged with it.
@@ -130,9 +131,10 @@ use tracing::Instrument as _;
 
 use super::envelope::{GateContext, GateReject, ManifestEnvelope, check_finalize};
 use super::{AlbumWriteAccess, UploadContext};
-use crate::attestation::{AttestationContext, ReceiptDraft, ReceiptLog};
+use crate::attestation::{AttestationContext, ReceiptDraft};
 use crate::blob::{BlobError, ContentAddress, Placement};
-use crate::index::{BlobOutcome, BlobRecord, Custody, Receipted};
+use crate::index::authority::{AuthorityFault, WritePrecondition};
+use crate::index::{BlobOutcome, BlobRecord, Custody, FeedPosition, NamedBlobs, Receipted};
 use crate::ledger::LedgerEvent;
 use crate::store::{
     FinalizeClaim, OwnerId, StoreError, UploadId, UploadSessionRecord, UploadSessionStatus,
@@ -603,12 +605,15 @@ async fn run_claimed(
     }
 
     // 3. Invariant 15, against the album, the directory and the clock as they are now.
-    let envelope = revalidate(context, record).await?;
+    let (envelope, authority) = revalidate(context, record).await?;
 
     // 3a. A provenance blob is the signed manifest: admitted only under its signer's key.
-    if record.blob_role == crate::store::BlobRole::Provenance {
-        verify_signer(context, record, &envelope, digest.kept.as_deref()).await?;
-    }
+    //     What it names is carried to step 6, where the blobs it names are compared with it.
+    let named = if record.blob_role == crate::store::BlobRole::Provenance {
+        Some(verify_signer(context, record, &envelope, digest.kept.as_deref()).await?)
+    } else {
+        None
+    };
 
     // 4. The stage becomes a blob. `AlreadyPresent` is a success that wrote nothing: an
     //    identical ciphertext — or an identical signed manifest — is one object, which is the
@@ -636,13 +641,18 @@ async fn run_claimed(
 
     // 6. Record and receipt: the durable half and the signed half, in one transaction. Nothing
     //    before this point is observable to another device.
-    let (minted, receipt) = match record_against_asset(
+    let (position, receipt) = match record_against_asset(
         context,
-        attestation,
-        &draft,
+        Custody {
+            draft: &draft,
+            signer: attestation.signer(),
+            authority: &authority,
+        },
         record,
+        &envelope,
         &address,
         manifest_sha256,
+        named,
     )
     .await
     {
@@ -671,12 +681,12 @@ async fn run_claimed(
         attestation,
         &record.owner_id,
         &draft,
-        minted,
+        position,
         receipt,
     )
     .await;
 
-    Ok((placement, minted))
+    Ok((placement, position.map(|position| position.owner)))
 }
 
 /// Step 7 for a write the index refused: append a `refused` entry naming the upload.
@@ -766,13 +776,15 @@ pub(super) async fn ledger_indexed(
     attestation: &crate::attestation::AttestationContext,
     owner: &OwnerId,
     draft: &ReceiptDraft,
-    sync_seq: Option<u64>,
+    position: Option<FeedPosition>,
     receipt: Option<CustodyReceipt>,
 ) {
+    let sync_seq = position.map(|position| position.owner);
     let event = LedgerEvent::Indexed {
         upload_id: draft.upload_id.as_str().to_owned(),
         asset_id: draft.asset_id.as_str().to_owned(),
         sync_seq,
+        album_seq: position.map(|position| position.album),
         receipt: receipt.map(Box::new),
     };
     match attestation
@@ -870,34 +882,17 @@ fn log_receipt(record: &UploadSessionRecord, receipt: Option<&CustodyReceipt>) {
 /// minted and the receipt it issued.
 async fn record_against_asset(
     context: &UploadContext,
-    attestation: &crate::attestation::AttestationContext,
-    draft: &ReceiptDraft,
+    custody: Custody<'_>,
     record: &UploadSessionRecord,
+    envelope: &ManifestEnvelope,
     address: &ContentAddress,
     manifest_sha256: Option<Hash32>,
-) -> Result<(Option<u64>, Option<CustodyReceipt>), FinalizeFailure> {
-    let custody = Custody {
-        draft,
-        signer: attestation.signer(),
-    };
+    named: Option<NamedBlobs>,
+) -> Result<(Option<FeedPosition>, Option<CustodyReceipt>), FinalizeFailure> {
     // A replace is applied by the member that can carry the whole change, and the rest
     // of its bundle deliberately touches the index not at all.
-    let envelope: super::envelope::ManifestEnvelope =
-        serde_json::from_str(&record.manifest_envelope).map_err(|error| {
-            tracing::error!(%error, "a stored envelope does not decode");
-            FinalizeFailure::Unavailable("the stored envelope does not decode".to_owned())
-        })?;
     if envelope.action == "replace" {
-        return apply_replace(
-            context,
-            custody,
-            attestation.receipts(),
-            record,
-            address,
-            manifest_sha256,
-            &envelope,
-        )
-        .await;
+        return apply_replace(context, custody, record, address, manifest_sha256, envelope).await;
     }
 
     let Receipted { outcome, receipt } = context
@@ -914,6 +909,7 @@ async fn record_against_asset(
                 // of the manifest it publishes, and it lands with that manifest's chain head.
                 amk_version: (record.blob_role == crate::store::BlobRole::Provenance)
                     .then_some(u64::from(envelope.amk_version)),
+                named,
                 finalized_at: context.clock().now(),
             },
             custody,
@@ -926,10 +922,10 @@ async fn record_against_asset(
     log_receipt(record, receipt.as_ref());
 
     match outcome {
-        BlobOutcome::Recorded { minted, .. } => Ok((minted, receipt)),
+        BlobOutcome::Recorded { row, minted } => Ok((minted.and(row.position()), receipt)),
         // A retried finalization of a blob already held. Not an error: the asset already says
         // what this finalization was going to make it say.
-        BlobOutcome::AlreadyHeld(row) => Ok((row.sync_seq, receipt)),
+        BlobOutcome::AlreadyHeld(row) => Ok((row.position(), receipt)),
         // The asset already holds a *different* address under a role that admits one. The
         // envelope contradicts the asset it names, which is exactly invariant 15's shape, so it
         // is answered as an envelope failure rather than as a new status.
@@ -958,6 +954,15 @@ async fn record_against_asset(
                 GateReject::EnvelopeMismatch("amk_version"),
             ))
         }
+        // The manifest that names this blob, or the blob this manifest names, landed first and
+        // is another one.
+        BlobOutcome::NotNamed(role) => Err(FinalizeFailure::EnvelopeRejected(
+            GateReject::EnvelopeMismatch(match role {
+                crate::store::BlobRole::Metadata => "metadata_blob_hash",
+                _ => "original_blob_hash",
+            }),
+        )),
+        BlobOutcome::Unauthorized(fault) => Err(unauthorized(record, fault)),
         // The row is gone, or was never reserved. The server's own inconsistency: creation
         // reserves before it opens a session.
         BlobOutcome::NotFound => {
@@ -970,6 +975,20 @@ async fn record_against_asset(
             ))
         }
     }
+}
+
+/// Invariant 15's refusal inside the index transaction, under the codes step 3 refuses with.
+fn unauthorized(record: &UploadSessionRecord, fault: AuthorityFault) -> FinalizeFailure {
+    tracing::info!(
+        upload = %record.upload_id,
+        asset = %record.asset_id,
+        ?fault,
+        "a finalization was refused inside its index transaction"
+    );
+    FinalizeFailure::EnvelopeRejected(match fault {
+        AuthorityFault::DeviceNotAuthorized => GateReject::DeviceNotAuthorized,
+        AuthorityFault::AlbumNotWritable => GateReject::AlbumPinMismatch,
+    })
 }
 
 /// Apply one member of a `replace` bundle.
@@ -1004,23 +1023,25 @@ async fn record_against_asset(
 async fn apply_replace(
     context: &UploadContext,
     custody: Custody<'_>,
-    receipts: &dyn ReceiptLog,
     record: &UploadSessionRecord,
     address: &ContentAddress,
     manifest_sha256: Option<Hash32>,
     envelope: &super::envelope::ManifestEnvelope,
-) -> Result<(Option<u64>, Option<CustodyReceipt>), FinalizeFailure> {
+) -> Result<(Option<FeedPosition>, Option<CustodyReceipt>), FinalizeFailure> {
     if record.blob_role != crate::store::BlobRole::Provenance {
         // Bytes committed, index untouched. If the manifest never lands the blob is unreferenced
         // and the collector reclaims it on its ordinary schedule, crediting the quota back
         // — an abandoned replace costs its uploader nothing permanent.
         //
         // The receipt is this finalization's only durable write, so it is atomic on its own:
-        // there is no index row for it to be committed apart from.
-        let receipt = receipts
-            .issue(custody.draft.clone(), custody.signer)
+        // there is no index row for it to be committed apart from. The index writes it all the
+        // same, because the authority is decided in that transaction too.
+        let receipt = context
+            .index()
+            .issue_receipt(custody)
             .await
-            .map_err(custody_unavailable(record, "issue the custody receipt"))?;
+            .map_err(custody_unavailable(record, "issue the custody receipt"))?
+            .map_err(|fault| unauthorized(record, fault))?;
         log_receipt(record, Some(&receipt));
         tracing::debug!(
             asset = %record.asset_id,
@@ -1087,12 +1108,21 @@ async fn apply_replace(
     log_receipt(record, receipt.as_ref());
 
     match outcome {
-        crate::index::OpOutcome::Applied { sync_seq, .. } => {
+        crate::index::OpOutcome::Applied { row, sync_seq } => {
             tracing::info!(asset = %record.asset_id, sync_seq, "a replace superseded an asset");
-            Ok((Some(sync_seq), receipt))
+            Ok((row.position(), receipt))
         }
         // The same manifest finalizing twice — a retried finalization, not a second replace.
-        crate::index::OpOutcome::Replayed { sync_seq } => Ok((Some(sync_seq), receipt)),
+        crate::index::OpOutcome::Replayed {
+            sync_seq,
+            album_seq,
+        } => Ok((
+            Some(FeedPosition {
+                owner: sync_seq,
+                album: album_seq,
+            }),
+            receipt,
+        )),
         crate::index::OpOutcome::StaleChain { head } => {
             tracing::info!(
                 asset = %record.asset_id,
@@ -1114,6 +1144,7 @@ async fn apply_replace(
         crate::index::OpOutcome::RetentionElapsed { .. } => Err(FinalizeFailure::ReplaceRefused {
             reason: "the asset's retention window has closed",
         }),
+        crate::index::OpOutcome::Unauthorized(fault) => Err(unauthorized(record, fault)),
         // The asset is gone, or was never this caller's. Creation reserved the row, so this is
         // a race with a delete rather than a server inconsistency.
         crate::index::OpOutcome::NotFound => Err(FinalizeFailure::ReplaceRefused {
@@ -1243,13 +1274,13 @@ fn keeps_manifest_bytes(record: &UploadSessionRecord) -> bool {
 ///
 /// Every provenance blob, delegated or not: the server cannot tell an upload by the signing
 /// device from one by another device of the account, so it never takes the uploader's word for
-/// who signed.
+/// who signed. Answers with the blobs the manifest names.
 async fn verify_signer(
     context: &UploadContext,
     record: &UploadSessionRecord,
     envelope: &ManifestEnvelope,
     bytes: Option<&[u8]>,
-) -> Result<(), FinalizeFailure> {
+) -> Result<NamedBlobs, FinalizeFailure> {
     let directory = context
         .authority()
         .device_directory(&record.upload_user_id)
@@ -1276,7 +1307,15 @@ async fn verify_signer(
                 signer = %manifest.core.created_by_device,
                 "the provenance blob verifies under its signing device's published key"
             );
-            Ok(())
+            let address = |hash: Hash32| {
+                ContentAddress::parse(&hash.to_hex()).map_err(|error| {
+                    FinalizeFailure::Unavailable(format!("a digest is not an address: {error}"))
+                })
+            };
+            Ok(NamedBlobs {
+                original: Some(address(manifest.core.ciphertext_hash)?),
+                metadata: manifest.core.metadata_blob_hash.map(address).transpose()?,
+            })
         }
         Err(reject) => {
             tracing::warn!(
@@ -1292,11 +1331,11 @@ async fn verify_signer(
 }
 
 /// Step 3: the battery, re-run against durable state as it is at this instant. Returns the
-/// stored envelope it re-ran.
+/// stored envelope it re-ran, and the authority it passed under, for step 6 to decide again.
 async fn revalidate(
     context: &UploadContext,
     record: &UploadSessionRecord,
-) -> Result<ManifestEnvelope, FinalizeFailure> {
+) -> Result<(ManifestEnvelope, WritePrecondition), FinalizeFailure> {
     let envelope: ManifestEnvelope = serde_json::from_str(&record.manifest_envelope)
         .map_err(|error| FinalizeFailure::Unavailable(format!("stored envelope: {error}")))?;
 
@@ -1360,7 +1399,14 @@ async fn revalidate(
         },
     )
     .map_err(FinalizeFailure::EnvelopeRejected)?;
-    Ok(envelope)
+    let authority = WritePrecondition {
+        uploader: record.upload_user_id.clone(),
+        device,
+        album: album.clone(),
+        owner: owner_id,
+        protocol_pin,
+    };
+    Ok((envelope, authority))
 }
 
 /// Step 8, the winning half: the session's quota reservation is settled, then the session is

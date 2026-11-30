@@ -97,11 +97,68 @@ fn instant(port: Port, micros: i64) -> Result<jiff::Timestamp, StoreError> {
         .ok_or_else(|| port.undecodable(format!("{micros}µs is not a representable instant")))
 }
 
+/// `user`'s standing, read through `connection`.
+async fn standing_through<C: ConnectionTrait>(
+    connection: &C,
+    user: &UserId,
+) -> Result<Standing, StoreError> {
+    let Some(row) = connection
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT suspended_since FROM moderation_standing WHERE user_id = $1",
+            [Value::from(user.as_str().to_owned())],
+        ))
+        .await
+        .map_err(PORT.failing("reading an account's standing"))?
+    else {
+        return Ok(Standing::Active);
+    };
+    let since: Option<i64> = row
+        .try_get("", "suspended_since")
+        .map_err(PORT.failing("reading an account's standing"))?;
+    Ok(match since {
+        None => Standing::Active,
+        Some(micros) => Standing::Suspended {
+            since: instant(PORT, micros)?,
+        },
+    })
+}
+
+/// `user`'s standing, held still until `transaction` ends.
+///
+/// Takes the lock [`ModerationStore::apply`] takes, in shared mode: a suspension waits for this
+/// transaction, and two readers never wait for each other. A lock of its own rather than the
+/// row's, because an account nothing was done to has no row.
+pub(crate) async fn standing_held(
+    transaction: &DatabaseTransaction,
+    user: &UserId,
+) -> Result<Standing, StoreError> {
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_advisory_xact_lock_shared(hashtext('moderation_standing:' || $1))",
+            [Value::from(user.as_str().to_owned())],
+        ))
+        .await
+        .map_err(PORT.failing("holding an account's standing"))?;
+    standing_through(transaction, user).await
+}
+
 impl ModerationStore for PostgresModeration {
     fn apply(&self, event: ModerationEvent, standing: Option<Standing>) -> StoreFuture<'_, ()> {
         Box::pin(async move {
             let transaction = begin(&self.connection).await?;
             if let Some(standing) = &standing {
+                // Whatever is being decided on this standing finishes first, and whatever is
+                // decided after this commits sees it.
+                transaction
+                    .execute_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "SELECT pg_advisory_xact_lock(hashtext('moderation_standing:' || $1))",
+                        [Value::from(event.user_id.as_str().to_owned())],
+                    ))
+                    .await
+                    .map_err(PORT.failing("locking an account's standing"))?;
                 let since = match standing {
                     Standing::Active => None,
                     Standing::Suspended { since } => Some(to_micros(*since)),
@@ -149,29 +206,7 @@ impl ModerationStore for PostgresModeration {
     }
 
     fn standing<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Standing> {
-        Box::pin(async move {
-            let Some(row) = self
-                .connection
-                .query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "SELECT suspended_since FROM moderation_standing WHERE user_id = $1",
-                    [Value::from(user.as_str().to_owned())],
-                ))
-                .await
-                .map_err(PORT.failing("reading an account's standing"))?
-            else {
-                return Ok(Standing::Active);
-            };
-            let since: Option<i64> = row
-                .try_get("", "suspended_since")
-                .map_err(PORT.failing("reading an account's standing"))?;
-            Ok(match since {
-                None => Standing::Active,
-                Some(micros) => Standing::Suspended {
-                    since: instant(PORT, micros)?,
-                },
-            })
-        })
+        Box::pin(async move { standing_through(&self.connection, user).await })
     }
 
     fn events_for_user<'a>(&'a self, user: &'a UserId) -> StoreFuture<'a, Vec<ModerationEvent>> {

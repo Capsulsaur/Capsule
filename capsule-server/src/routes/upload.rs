@@ -97,6 +97,8 @@ use crate::auth::AccessToken;
 use crate::blob::{BlobError, ContentAddress};
 use crate::client_addr::ClientAddr;
 use crate::counter::{Budget, CounterContext, CounterKey, Verdict, budgets, unix_seconds};
+use crate::index::authority::{AuthorityFault, WritePrecondition};
+use crate::moderation::{self, NotActive};
 use crate::store::{
     AlbumId, AssetId, BlobRole, Clock, CommittedSet, OwnerId, StoreError, UploadId,
     UploadSessionRecord, UploadSessionStatus, UserId,
@@ -1004,19 +1006,14 @@ pub async fn create_upload(
     // ability to *write*, so refusing here — before a session exists, before a quota is charged
     // — is what keeps a suspended account from leaving half-built state behind that a
     // reinstatement would then have to reconcile.
-    let standing = moderation
-        .store()
-        .standing(&crate::store::UserId::new(uploader.as_str()))
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, %uploader, "the moderation store could not answer");
-            CreateRejection::unavailable(upload.clock())
-        })?;
-    if !standing.may_write() {
-        tracing::info!(%uploader, "an upload was refused: the account is suspended");
-        return Err(CreateRejection::AccountSuspended {
-            code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
-        });
+    match moderation::require_active(&moderation, &uploader, "open an upload session").await {
+        Ok(()) => {}
+        Err(NotActive::Suspended) => {
+            return Err(CreateRejection::AccountSuspended {
+                code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
+            });
+        }
+        Err(NotActive::Unavailable) => return Err(CreateRejection::unavailable(upload.clock())),
     }
 
     // Invariant 6, first half: this surface has no way to check an album it was not given.
@@ -1134,6 +1131,14 @@ pub async fn create_upload(
         album_pin: &protocol_pin,
         device_added_at,
         server_clock: now,
+    };
+    // What the index transaction decides again (invariant 15).
+    let authority = WritePrecondition {
+        uploader: uploader.clone(),
+        device,
+        album: album.clone(),
+        owner: owner.clone(),
+        protocol_pin: protocol_pin.clone(),
     };
     // Two actions ride this surface and no others: a write that moves blob bytes is an
     // upload by definition, and `create` and `replace` are the two that do. The dispatch is on
@@ -1304,6 +1309,7 @@ pub async fn create_upload(
             address: &address,
             crypto_suite_id: request.crypto_suite_id,
             protocol_version: &protocol_pin,
+            authority: &authority,
         };
         match crate::upload::adopt::adopt(&upload, &attestation, adoption).await {
             Ok(
@@ -1324,6 +1330,14 @@ pub async fn create_upload(
                 return Err(CreateRejection::from_gate(GateReject::EnvelopeMismatch(
                     "blob_role",
                 )));
+            }
+            Ok(crate::upload::adopt::Adopted::Unauthorized(
+                AuthorityFault::DeviceNotAuthorized,
+            )) => {
+                return Err(CreateRejection::device_not_authorized());
+            }
+            Ok(crate::upload::adopt::Adopted::Unauthorized(AuthorityFault::AlbumNotWritable)) => {
+                return Err(CreateRejection::album_access_denied());
             }
             Err(failure) => {
                 tracing::warn!(%failure, %asset_id, "a duplicate create could not adopt the blob");

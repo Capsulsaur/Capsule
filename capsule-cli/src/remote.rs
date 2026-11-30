@@ -26,13 +26,16 @@ use capsule_sdk::auth::{AuthClient, AuthError, LoginOutcome, Session, SignInOpti
 use capsule_sdk::client::AuthenticatedClient;
 use capsule_sdk::directory::{DirectoryClient, DirectoryError};
 use capsule_sdk::events::TransferEvents;
-use capsule_sdk::fetch::HttpBlobSource;
+use capsule_sdk::fetch::{HttpBlobSource, RangedFetcher};
 use capsule_sdk::net::ConnectionClass;
 use capsule_sdk::net::path::TransferPlan;
 use capsule_sdk::push::{self, PushError};
 use capsule_sdk::recovery::{MintedSecret, RecoveryClient, RecoveryError};
 use capsule_sdk::staged::{StagedScheduler, TierSessionOutcome, held_from_feed};
-use capsule_sdk::sync::{FeedEntry, SyncConsumer, SyncCursor, SyncError, SyncState};
+use capsule_sdk::sync::{
+    Continuity, FeedEntry, SyncConsumer, SyncCursor, SyncError, SyncPage, SyncState, continuity,
+    descends,
+};
 use capsule_sdk::upload::queue::{LaneWindows, MAX_SESSIONS_WINDOW, ServerKey};
 use capsule_sdk::upload::{UploadClient, UploadError, UploadTransport};
 use capsule_sdk::verify::{
@@ -1084,6 +1087,9 @@ pub struct SyncSummary {
     /// Whether the server had moved the library to a new sync epoch, so the drain started over
     /// from zero (#697): what it no longer lists is for `capsule sync reannounce` to give back.
     pub resynced: bool,
+    /// Assets whose entry in a resync does not descend from what this device holds for them, by
+    /// id: what is held stands, and `capsule sync reannounce` gives it back to the server.
+    pub held: Vec<String>,
 }
 
 /// Drain the sync feed into the local store.
@@ -1127,6 +1133,7 @@ async fn sync_with(
 ) -> Result<SyncSummary, RemoteError> {
     // One endpoint now: the feed is `GET /v1/sync` on the same REST base URL every other call
     // uses, so there is no second connection to dial and no second transport to configure.
+    let chains_session = session.clone();
     let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session)?;
 
     let mut state = syncstore::load_sync_state(db, &remote.protocol_version).await?;
@@ -1139,13 +1146,21 @@ async fn sync_with(
             .high_water_marks()
             .map(|(album, seq)| (album.to_vec(), seq))
             .collect();
-        state = SyncState::restore(&remote.protocol_version, SyncCursor::start(), high_water);
+        let epoch = state.epoch();
+        state = SyncState::restore(&remote.protocol_version, SyncCursor::start(), high_water)
+            .in_epoch(epoch);
     }
 
     let mut summary = SyncSummary {
         dry_run,
         ..Default::default()
     };
+    // A resync a previous run began and did not finish is judged as this run's own would be.
+    let mut resyncing = syncstore::is_resyncing(db).await?;
+    let chains = HttpBlobSource::new(
+        chains_session,
+        format!("{}/v1", remote.sync_endpoint.trim_end_matches('/')),
+    );
     let mut albums = std::collections::HashSet::new();
     let mut resynced = false;
     // The latest server clock reading among the landed entries: the only instant the retention
@@ -1159,17 +1174,19 @@ async fn sync_with(
             Ok(page) => page,
             // The server rebuilt this library's index and moved it to a new sync epoch (#697):
             // the cursor and the anti-rewind floor go, nothing held goes, and the drain starts
-            // over. Once: a second stale answer to an empty cursor is a server fault, not a
-            // reason to loop.
-            Err(error) if error.is_stale_cursor() && !resynced => {
+            // over. Once, and only to an epoch above the one held: a second stale answer, or one
+            // that does not increase, is a server fault and resets nothing.
+            Err(SyncError::StaleCursor { served }) if !resynced => {
+                state.begin_resync(served)?;
                 tracing::info!(
                     dry_run,
+                    served,
                     "the server moved this library to a new sync epoch; resyncing from the start"
                 );
                 if !dry_run {
-                    syncstore::reset_for_resync(db).await?;
+                    syncstore::begin_resync(db, served).await?;
                 }
-                state.reset_for_resync();
+                resyncing = true;
                 resynced = true;
                 continue;
             }
@@ -1181,10 +1198,19 @@ async fn sync_with(
         for entry in &page.entries {
             albums.insert(entry.album_id.clone());
         }
-        if dry_run {
-            summary.applied += page.entries.len();
+        let kept = if resyncing {
+            held_against(db, &chains, &page).await?
         } else {
-            summary.applied += syncstore::persist_page(db, &page).await?;
+            HashSet::new()
+        };
+        summary.held.extend(
+            kept.iter()
+                .map(|asset| String::from_utf8_lossy(asset).into_owned()),
+        );
+        if dry_run {
+            summary.applied += page.entries.len() - kept.len();
+        } else {
+            summary.applied += syncstore::persist_page(db, &page, &kept).await?;
             server_clock = server_clock.max(syncstore::latest_changed_at(&page));
         }
         summary.pages += 1;
@@ -1201,6 +1227,10 @@ async fn sync_with(
         }
     }
 
+    if resyncing && !dry_run {
+        syncstore::finish_resync(db).await?;
+    }
+    summary.held.sort();
     summary.albums = albums.len();
     summary.resynced = resynced;
     tracing::info!(
@@ -1211,6 +1241,40 @@ async fn sync_with(
         "sync drained the feed"
     );
     Ok(summary)
+}
+
+/// The assets of `page`, a page of a resync, whose entry does not stand: it neither is nor
+/// descends from the head this device holds for its asset.
+///
+/// An entry that is the held head is applied, which changes nothing but its position and whether
+/// its original is held. One whose record names the held head applies. Any other is applied only
+/// once its chain, walked back through the server's own records, is found to hold the held head.
+async fn held_against(
+    db: &LocalDb,
+    chains: &HttpBlobSource,
+    page: &SyncPage,
+) -> Result<HashSet<Vec<u8>>, RemoteError> {
+    let heads = syncstore::held_heads(db).await?;
+    let fetcher = RangedFetcher::new(ConnectionClass::Unmetered);
+    let mut kept = HashSet::new();
+    for entry in &page.entries {
+        let held = heads.get(&entry.asset_id);
+        match (continuity(held, entry), held) {
+            (Continuity::New | Continuity::Same | Continuity::Extends, _) | (_, None) => {}
+            (Continuity::Unproven, Some(held)) => {
+                if !descends(&fetcher, chains, held, entry).await {
+                    tracing::warn!(
+                        asset = %String::from_utf8_lossy(&entry.asset_id),
+                        held = %held.hash.to_hex(),
+                        deleted = held.deleted,
+                        "a resynced entry does not descend from what is held; what is held stands"
+                    );
+                    kept.insert(entry.asset_id.clone());
+                }
+            }
+        }
+    }
+    Ok(kept)
 }
 
 // ─── Push ────────────────────────────────────────────────────────────
@@ -1662,8 +1726,9 @@ async fn drain_feed(
 /// `capsule sync reannounce`: give the server back the signed manifests `workspace` holds and
 /// the server's feed no longer lists.
 ///
-/// The feed is drained fresh, as a push reads it, and every live asset it does not list is sent
-/// through the SDK's [`reannounce_unlisted`](capsule_sdk::sync::reannounce::reannounce_unlisted):
+/// The feed is drained fresh, as a push reads it, and every asset it does not list, or lists
+/// behind what the library holds, a deletion included, is sent through the SDK's
+/// [`reannounce_behind`](capsule_sdk::sync::reannounce::reannounce_behind):
 /// manifests only, never bytes. The server restores what it still holds the blobs for and names
 /// what it does not, which `capsule push` uploads again. A dry run drains the feed and sends
 /// nothing.
@@ -1693,34 +1758,35 @@ async fn reannounce_with(
     session: Session,
     dry_run: bool,
 ) -> Result<crate::reannounce::ReannounceSummary, RemoteError> {
-    use capsule_sdk::sync::reannounce::{reannounce_unlisted, unlisted};
+    use capsule_sdk::sync::reannounce::{Listed, behind, reannounce_behind};
+    use capsule_sdk::sync::served_head;
 
     use crate::reannounce::{ReannounceSummary, held_manifests};
 
-    let (held, skipped_deleted) = held_manifests(workspace)?;
-    let listed: HashSet<String> = drain_feed(remote, session.clone(), DEFAULT_SYNC_PAGE_SIZE)
-        .await?
-        .iter()
-        .map(|entry| String::from_utf8_lossy(&entry.asset_id).into_owned())
-        .collect();
+    let held = held_manifests(workspace)?;
+    let listed: Listed<std::hash::RandomState> =
+        drain_feed(remote, session.clone(), DEFAULT_SYNC_PAGE_SIZE)
+            .await?
+            .iter()
+            .map(|entry| {
+                (
+                    String::from_utf8_lossy(&entry.asset_id).into_owned(),
+                    served_head(entry),
+                )
+            })
+            .collect();
     tracing::info!(
         held = held.len(),
-        skipped_deleted,
         listed = listed.len(),
         dry_run,
         "re-announce: the library is compared with the feed"
     );
     let summary = if dry_run {
-        ReannounceSummary::planned(
-            held.len(),
-            skipped_deleted,
-            listed.len(),
-            &unlisted(&held, &listed),
-        )
+        ReannounceSummary::planned(held.len(), listed.len(), &behind(&held, &listed))
     } else {
         let consumer = SyncConsumer::with_session(&remote.sync_endpoint, session)?;
-        let answers = reannounce_unlisted(&consumer, &held, &listed).await?;
-        ReannounceSummary::answered(held.len(), skipped_deleted, listed.len(), answers)
+        let answers = reannounce_behind(&consumer, &held, &listed).await?;
+        ReannounceSummary::answered(held.len(), listed.len(), answers)
     };
     summary.log();
     Ok(summary)

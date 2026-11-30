@@ -168,6 +168,7 @@ pub async fn entries_read_back_as_signed_and_verify_in_order(harness: &dyn Harne
             upload_id: "upload-1".to_owned(),
             asset_id: "asset-1".to_owned(),
             sync_seq: Some(7),
+            album_seq: Some(7),
             receipt: None,
         },
         LedgerEvent::Directory {
@@ -180,6 +181,7 @@ pub async fn entries_read_back_as_signed_and_verify_in_order(harness: &dyn Harne
             action: "purge".to_owned(),
             manifest_hash: Some(Hash32::from_bytes([4; 32])),
             sync_seq: Some(8),
+            album_seq: Some(8),
         },
     ];
     let mut appended = Vec::new();

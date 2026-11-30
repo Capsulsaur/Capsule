@@ -40,6 +40,7 @@ fn indexed(upload: &str, sync_seq: Option<u64>) -> LedgerEvent {
         upload_id: upload.to_owned(),
         asset_id: format!("asset-{upload}"),
         sync_seq,
+        album_seq: sync_seq,
         receipt: None,
     }
 }
@@ -83,7 +84,13 @@ async fn each_custody_entry_is_paired_with_what_resolved_it() {
     assert_eq!(
         resolutions,
         vec![
-            ("a", Resolution::Indexed { sync_seq: Some(3) }),
+            (
+                "a",
+                Resolution::Indexed {
+                    sync_seq: Some(3),
+                    album_seq: Some(3)
+                }
+            ),
             ("b", Resolution::Refused),
             ("c", Resolution::Unresolved),
         ]
@@ -113,11 +120,11 @@ async fn a_retried_custody_entry_is_resolved_by_the_one_resolution_after_both() 
     .await;
     let found = custody(&scan.entries);
     assert_eq!(found.len(), 2);
-    assert!(
-        found
-            .iter()
-            .all(|record| record.resolution == Resolution::Indexed { sync_seq: Some(2) })
-    );
+    assert!(found.iter().all(|record| record.resolution
+        == Resolution::Indexed {
+            sync_seq: Some(2),
+            album_seq: Some(2)
+        }));
 }
 
 fn op(asset: &str, manifest: &[u8], sync_seq: Option<u64>) -> LedgerEvent {
@@ -126,6 +133,7 @@ fn op(asset: &str, manifest: &[u8], sync_seq: Option<u64>) -> LedgerEvent {
         action: "delete".to_owned(),
         manifest_hash: Some(hash_bytes(manifest)),
         sync_seq,
+        album_seq: sync_seq,
     }
 }
 
@@ -162,6 +170,7 @@ fn purge(asset: &str) -> LedgerEvent {
         action: crate::ledger::rebuild::PURGE.to_owned(),
         manifest_hash: None,
         sync_seq: None,
+        album_seq: None,
     }
 }
 
@@ -171,6 +180,7 @@ fn purged(asset: &str, purge_seq: Option<u64>) -> LedgerEvent {
         action: crate::ledger::rebuild::PURGED.to_owned(),
         manifest_hash: None,
         sync_seq: purge_seq,
+        album_seq: None,
     }
 }
 

@@ -43,6 +43,10 @@
 //!   own `expires_at`.
 //! - `000032`: `000030`'s maintenance triggers and functions are dropped; the writers keep the
 //!   pulled total themselves (`capsule_server::quota::pulled_total`). The re-key guards stay.
+//! - `000033`: `assets.named_original` and `assets.named_metadata`, the blobs the accepted
+//!   manifest names.
+//! - `000034` (#1498): `album_sequences`, `assets.album_seq` and `assets.album_first_seq`, the
+//!   position an album page carries.
 //!
 //! # Every instant is a `BIGINT` of microseconds since the Unix epoch
 //!
@@ -177,6 +181,8 @@ migrations![
     m20260902_000030_quota_pulled_holdings,
     m20260902_000031_volatile_state,
     m20260902_000032_quota_pulled_total_in_writers,
+    m20260902_000033_asset_named_blobs,
+    m20260902_000034_album_sequences,
 ];
 
 /// The content checksum of one migration's source: lowercase hex SHA-256.

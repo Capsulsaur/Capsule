@@ -70,6 +70,7 @@ Endpoint shapes are in [](/reference/api/moderation/). Code: `capsule-server::mo
 - **S1.** A suspended account:
   - cannot create upload sessions (`403 error.moderation.account_suspended`, distinct from quota and permission refusals);
   - cannot share albums or create share or upload links (existing share links keep serving until expiry or revocation; see [](/design/share-links/));
+  - cannot publish a roster that adds a member or raises a role, adopt a drop, or mint a federation capability; a roster that only removes members or lowers roles is admitted, because withdrawing access is never refused for standing. The owner's standing and what the roster grants are decided inside the roster's transaction, under the lock a suspension is written under, so no roster that grants access commits after the suspension;
   - **can still delete**, including assets and share links;
   - **can still revoke all sessions**, which is gated by master-key proof ([](/design/authentication/#explicit-revocation)), not standing.
 - **S2.** Data is untouched, and every other write is admitted: deletes, restores and metadata edits.
@@ -102,7 +103,6 @@ Endpoint shapes are in [](/reference/api/moderation/). Code: `capsule-server::mo
 ## Known Gaps
 
 - No production path places a hold or applies a moderation action; the stores exist and only tests call them ([#1455](https://github.com/Capsulsaurus/Capsule/issues/1455)).
-- `POST /v1/albums/{album_id}/ops` refuses a suspended account every lifecycle write, deletes included (`capsule-server/src/routes/ops.rs`), where S2 admits them.
 - The share-link serve path consults no hold.
 - The moderation record is stored unsigned and unchained ([#1456](https://github.com/Capsulsaurus/Capsule/issues/1456)).
 - The per-user block exists only as a client-side MLS removal with no caller, and the server records no block ([#1457](https://github.com/Capsulsaurus/Capsule/issues/1457)).

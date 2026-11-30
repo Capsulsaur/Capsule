@@ -11,7 +11,7 @@ audit: none
   - **G4.1.** The **backup artifact** ([](#backup-artifact)): a portable, encrypted, signed copy of a library's assets that only Capsule restores.
   - **G4.2.** The **master-key escrow** ([](#master-key-escrow)): a small server-side blob a passphrase unwraps into the key hierarchy.
 - **G5.** Neither is the plaintext copy a user takes out of Capsule, which is [](/design/export/), nor the sealed hand-off one device gives another to upload, which is a delegation bundle ([](/design/peering/#delegation)).
-- **G6.** A client MAY drop its only local copy only after the durability endpoint ([](/design/transfer/durability/)) confirms the server durably holds it.
+- **G6.** A client drops its only local copy only as [](/design/transfer/durability/#verify-before-destroy) allows: the durability endpoint's answer is one of that rule's conditions and not the whole of it.
 
 ## Backup Artifact
 
@@ -35,7 +35,7 @@ backup.tar
     ├── provenance/{asset_id}  # full per-asset provenance chains
     ├── receipts/{asset_id}    # custody-receipt log, verbatim (optional)
     ├── attestations/{asset_id} # signed storage-attestation log, verbatim (optional)
-    ├── authority/{album_id}   # admin verifying key + admin-signed epoch ledger (format 2+)
+    ├── authority/{album_id}   # admin verifying key + admin-signed epoch ledger
     └── docs/{album|stack}/{id} # album/stack label record, sealed under its album's AMK (optional)
 ```
 
@@ -56,7 +56,7 @@ backup.tar
 - **C8.** **`authority/` is public, not a capability.** It makes restored assets _verifiable_ and carries no write-tier or admin seed, so an album new to the library restores read-only.
 - **C9.** Restore re-verifies the ledger's admin signature chain, adopts it only for an album with no authority of its own, and never replaces existing authority.
 - **C10.** Format-1 artifacts restore readable but unverifiable.
-- **C11.** The `receipts/`, `attestations/`, `docs/`, `create-meta/` and `library/attestation-keys.cbor` entries are additive within format 2: an older reader verifies and skips them.
+- **C11.** The `receipts/`, `attestations/`, `docs/`, `create-meta/` and `library/attestation-keys.cbor` entries are additive within format 3, the only one read: an older reader verifies and skips them.
 - **C12.** **`receipts/` and `attestations/` carry evidence verbatim**: each asset's custody-receipt log and signed storage-attestation log ([](/design/transfer/durability/#custody-receipts), [](/design/transfer/durability/#signed-storage-attestation)), so a restored library keeps its proof-of-loss evidence. Restore returns them byte for byte and never rewrites them.
 - **C13.** **`docs/` carries label records sealed.** Each exported album's `AlbumDocV1` (its name and labels; [](/design/organization/#labels)) and each labelled stack's `StackDocV1` stay sealed under the album's AMK, whose epoch the ledger escrows.
 - **C14.** Restore merges these label records, so a recovered album keeps its name.
@@ -188,12 +188,13 @@ The user-invoked mechanisms among the recovery paths ([](#recovery-paths)).
 - **T1.** The user names one or more registered users who can recover the account when the user cannot, after a notice period the user can stop.
 - **T2. What is escrowed.** A client draws a random key `K_tc` and seals the recovery seed under it. `K_tc` is split 2-of-2: the **server half** is stored with the sealed seed, and the **contact half** is split `m`-of-`n` by Shamir across the contacts ([](#share-wire-format)), each share sealed to that contact's identity key ([](/design/cryptography/keys/#device-keys)).
 - **T3.** The server alone, or any set of contacts alone, learns nothing.
+- **T3.1. Limit.** The notice period is the server's to enforce: nothing in the shares or the sealed seed holds time. A server that colludes with `m` contacts, or with the holder of `m` cards, can skip the notice and the veto, and holds everything a claim needs. The path protects against either side alone, not against both together; a user who cannot accept that names no contacts and prints no cards.
 - **T4.** The sealed seed is a wrap of the same seed, so the single-root invariant ([](#single-root-invariant)) holds.
 - **T5. Claim.** A contact starts a claim with a signed request. The server records it and starts the **notice period** the owner chose at enrollment: 7, 14 or 30 days.
 - **T6. Veto.** Every owner device raises a local alert on its next sync ([](/design/notifications/#alert-classes)), and any owner device, or the recovery secret, may block the claim with a signed refusal.
 - **T7.** A blocked claim ends; the contact may claim again later.
 - **T8. Release.** After an unblocked notice period, the server releases the server half and the sealed seed to the claiming contact, who combines them with `m` contact shares and recovers the master key on a new device, as path 1 does with a passphrase.
-- **T9. Printed cards.** A user without contacts may print the contact shares as cards; a holder of `m` cards claims the same way, under the same notice period.
+- **T9. Printed cards.** A user without contacts may print the contact shares as cards. Each card also carries a **claim key** of its own, derived from that card's share with a domain separator and enrolled at setup by its public half, so a holder of `m` cards signs the claim of T5 as a contact does, under the same notice period. A card's claim key signs claims and nothing else, and T10 re-issues it with the share.
 - **T10. Revocation.** Removing a contact, or a rotation of the recovery secret ([](#on-repeated-failure-guided-re-wrap)), re-issues `K_tc` and every share; the old server half is deleted, so old shares are inert.
 
 ## Recovery Verification Cadence
@@ -233,13 +234,20 @@ The user-invoked mechanisms among the recovery paths ([](#recovery-paths)).
 
 - **B1.** Restore is **dry-run by default**; writing requires explicit `--commit` (UI: typed-phrase confirm after the report).
 
-| Stage             | Checks                                                                                                                                                                                                        | Writes |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| Preview           | Counts, sizes, readable titles                                                                                                                                                                                | No     |
-| Dry-run (default) | Decrypt, hash match, decode in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)); diff vs live library                                                                                           | No     |
-| Signature chain   | `MANIFEST.cbor` HMAC + exporter signature; every asset manifest ([](/design/cryptography/provenance/#asset-manifest)) against the device directory, every device cert to a user IK. Any break refuses restore | No     |
-| AMK completeness  | Every referenced `amk_version` present in the artifact's own ledger                                                                                                                                           | No     |
-| Commit            | Chain reconciliation below                                                                                                                                                                                    | Yes    |
+The stages run in this order, and a stage reads nothing an earlier one has not passed:
+
+| #   | Stage                | Checks                                                                                                                                                                                                                                                                                                                                                                                           | A failure refuses | Writes |
+| --- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------- | ------ |
+| 1   | Artifact             | `MANIFEST.cbor` HMAC, then the exporter's signature (C6), then every entry's hash against the manifest                                                                                                                                                                                                                                                                                           | The artifact      | No     |
+| 2   | Keys                 | The AMK ledger and the album ledgers open and verify; every `amk_version` an asset references is in the artifact's own ledger                                                                                                                                                                                                                                                                    | The artifact      | No     |
+| 3   | Preview              | Counts, sizes, readable titles                                                                                                                                                                                                                                                                                                                                                                   | —                 | No     |
+| 4   | Each asset (dry run) | The ciphertext's hash, decryption, and decoding in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)); then its provenance: every record of its chain in order through `verify_asset`, against the account's device directory, every device cert to a user IK ([](/design/cryptography/provenance/#asset-manifest)), and the album's held or carried authority; diff vs live library | That asset        | No     |
+| 5   | Commit               | Stage 4 again for the asset about to be written, then the chain reconciliation below                                                                                                                                                                                                                                                                                                             | That asset        | Yes    |
+
+- **B1.1. Per asset.** An asset that stage 4 refuses is not written, is named in the report with the reason, and never stops the assets after it. The artifact's HMAC and signature are no evidence about any one asset (C6.6).
+- **B1.2.** A superseded record's bytes may be gone by design, so it is verified for its signatures and its place in the chain; the head is verified over the bytes the restore writes. A record of an epoch before the head's, whose key is not held, stands once its signatures and place verify. A record pending for any other reason, one of a later manifest schema included, refuses the asset.
+- **B1.3.** Restore needs the account's device directory first: a joining device adopts it before it restores, and against a directory that does not list the signing devices every asset is refused.
+- **B1.4.** A peer's artifact ([](/design/peering/)) is held to B1.1 and B1.2 before anything of it is written.
 
 - **B2.** Commit reconciles each manifest against the live `latest_provenance_hash` and **never silently overwrites newer local state**:
   - **B2.1.** **Identical head**: no-op (idempotent).
@@ -268,6 +276,7 @@ The user-invoked mechanisms among the recovery paths ([](#recovery-paths)).
 ## Known Gaps
 
 - Restore resolves no exporter from the directory: the caller passes the verifying key ([#1443](https://github.com/Capsulsaurus/Capsule/issues/1443)).
+- The dry-run stage decodes nothing: no decoder sandbox is in the restore path, and `import_backup` verifies each asset as it commits it, with no separate dry-run report.
 - Restore reads the whole artifact into memory before verifying it, so it does not yet stream.
 - Escrow writes are gated by an access token alone, with no signature, generation or time lock ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)).
 - There is no `capsule backup` command; only `capsule demo` exports an artifact ([#1445](https://github.com/Capsulsaurus/Capsule/issues/1445)).

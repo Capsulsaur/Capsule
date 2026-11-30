@@ -8,8 +8,10 @@ use sha2::{Digest, Sha256};
 use super::*;
 
 /// SHA-256 (hex) of each shipped step's rendering, parallel to [`STEPS`]. Append only.
-const STEP_FINGERPRINTS: &[&str] =
-    &["305f683eb803a3c66af88948bf388571eedefc87b9ced828d2b4c743dce1a226"];
+const STEP_FINGERPRINTS: &[&str] = &[
+    "305f683eb803a3c66af88948bf388571eedefc87b9ced828d2b4c743dce1a226",
+    "6d8664762888e8677fd8801a3c2d537847e176fb2dfe68b2371ab7d4066ffb00",
+];
 
 fn render(step: &Step) -> String {
     let mut out = format!("{}->{} {}\n", step.from, step.to, step.name);
@@ -139,7 +141,7 @@ fn a_fresh_database_gets_the_current_schema_and_stamp() {
             from: 0,
             to: SCHEMA_VERSION,
             adopted: false,
-            applied: vec![STEP_0_TO_1.name],
+            applied: vec![STEP_0_TO_1.name, STEP_1_TO_2.name],
         }
     );
     assert_eq!(read_user_version(&conn).expect("reads"), SCHEMA_VERSION);
@@ -157,7 +159,7 @@ fn a_fresh_database_gets_the_current_schema_and_stamp() {
 fn a_current_database_is_reopened_without_a_write() {
     let mut conn = memory();
     migrate(&mut conn).expect("migrates");
-    conn.execute("INSERT INTO sync_cursor VALUES (0, x'01')", [])
+    conn.execute("INSERT INTO sync_cursor (id, cursor) VALUES (0, x'01')", [])
         .expect("writes");
     let outcome = migrate(&mut conn).expect("reopens");
     assert!(outcome.applied.is_empty());
@@ -166,6 +168,41 @@ fn a_current_database_is_reopened_without_a_write() {
         .query_row("SELECT COUNT(*) FROM sync_cursor", [], |row| row.get(0))
         .expect("reads");
     assert_eq!(count, 1);
+}
+
+/// A version-1 database keeps its cursor and its rows, with no epoch, no head and no resync
+/// under way: the next page states the epoch, and each asset takes the head it is next served.
+#[test]
+fn a_version_one_sync_store_gains_its_continuity_columns_with_its_data() {
+    let mut conn = memory();
+    for ddl in STEP_0_TO_1.ddl {
+        let (Ddl::Always(sql) | Ddl::IfColumnMissing { sql, .. }) = ddl;
+        conn.execute_batch(sql).expect("builds version 1");
+    }
+    conn.execute_batch(
+        "INSERT INTO sync_cursor VALUES (0, x'0102');
+         INSERT INTO synced_assets VALUES ('YQ==', 'Yg==', 7, 'deleted', 1, 1, 9);
+         PRAGMA user_version = 1;",
+    )
+    .expect("writes version 1 rows");
+    let outcome = migrate(&mut conn).expect("migrates");
+    assert_eq!(outcome.applied, [STEP_1_TO_2.name]);
+    let cursor: (Vec<u8>, Option<i64>, bool) = conn
+        .query_row(
+            "SELECT cursor, epoch, resyncing FROM sync_cursor",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .expect("reads");
+    assert_eq!(cursor, (vec![1, 2], None, false));
+    let asset: (i64, bool, Option<i64>, Option<Vec<u8>>) = conn
+        .query_row(
+            "SELECT sync_seq, tombstoned, retention_until, head FROM synced_assets",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .expect("reads");
+    assert_eq!(asset, (7, true, Some(9), None));
 }
 
 /// The shape the sea-orm migrations left, as their SQLite DDL rendered it, with data in every

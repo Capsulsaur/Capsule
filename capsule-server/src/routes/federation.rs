@@ -136,7 +136,7 @@ use crate::federation::{
     Presentation, Principal, ReadBearer, Refusal, ReportClaim, Scope,
 };
 use crate::membership::{Membership, MembershipContext};
-use crate::moderation::{FederatedReport, ModerationContext};
+use crate::moderation::{self, FederatedReport, ModerationContext, NotActive};
 use crate::store::{AlbumId, UserId};
 
 /// The federation surface: the capability a peer server pulls a shared album with.
@@ -398,6 +398,15 @@ pub enum MintRejection {
         code: crate::problem::Code,
     },
 
+    /// The account is suspended, which refuses a new capability (design/moderation.md).
+    #[error("this account is suspended")]
+    #[problem(status = 403, title = "Account suspended")]
+    AccountSuspended {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
     /// A collaborator could not answer, so nothing was minted.
     #[error("the capability could not be minted")]
     #[problem(status = 500, title = "Internal server error")]
@@ -406,6 +415,17 @@ pub enum MintRejection {
         #[problem(extension)]
         code: crate::problem::Code,
     },
+}
+
+impl From<NotActive> for MintRejection {
+    fn from(refusal: NotActive) -> Self {
+        match refusal {
+            NotActive::Suspended => Self::AccountSuspended {
+                code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
+            },
+            NotActive::Unavailable => Self::unavailable(),
+        }
+    }
 }
 
 impl MintRejection {
@@ -555,12 +575,17 @@ impl From<Refusal> for RefreshRejection {
     operation_id = "issue_capability",
     tag = FederationTag
 )]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one extractor per argument; Kynos resolves each one, and bundling them would hide which the contract declares"
+)]
 pub async fn issue_capability(
     Auth(credential): Auth<AccessToken>,
     Inject(federation): Inject<FederationContext>,
     Inject(albums): Inject<AlbumContext>,
     Inject(membership): Inject<MembershipContext>,
     Inject(counters): Inject<CounterContext>,
+    Inject(moderation): Inject<ModerationContext>,
     Path(path): Path<CapabilitiesPath>,
     Json(request): Json<MintCapabilityRequest>,
 ) -> Result<MintReply, MintRejection> {
@@ -615,6 +640,9 @@ pub async fn issue_capability(
             });
         }
     }
+
+    let caller = UserId::new(credential.user.as_str());
+    moderation::require_active(&moderation, &caller, "mint a capability").await?;
 
     // The album must be the caller's, and "not yours" is "not found" — the same answer the
     // roster and upgrade ceremonies give, so an album id somebody else holds discloses nothing.

@@ -3256,3 +3256,139 @@ async fn an_unreadable_or_slow_record_lets_the_password_sign_in_through() {
         "a record that arrives after the bound is not waited for"
     );
 }
+
+// ── A resync and what is held ─────────────────────────────────────────────────
+
+/// A server in `epoch` serving one asset at `served` of its chain, which answers a cursor from
+/// the epoch before as stale, and serves the chain's records.
+async fn resync_mock(
+    ws: &Workspace,
+    asset: &Uuid,
+    served: usize,
+    epoch: u64,
+) -> (RemoteConfig, Session) {
+    let mut entry = listed(ws, asset, served);
+    let records = ws.asset(asset).expect("held").chain.records().to_vec();
+    if records[served].manifest.core.action == capsule_core::crypto::provenance::Action::Delete {
+        entry["change"] = "deleted".into();
+    }
+    entry["sync_seq"] = 1.into();
+    let answer = move |request: &WireRequest| {
+        let json = |status, content_type: &str, body: serde_json::Value| WireAnswer {
+            status,
+            headers: vec![("content-type", content_type.to_owned())],
+            body: body.to_string(),
+            delay: std::time::Duration::ZERO,
+        };
+        if request.line.contains("cursor=after-the-listing") {
+            let problem = serde_json::json!({
+                "type": "about:blank", "title": "Stale sync cursor", "status": 409,
+                "detail": "the sync cursor predates a rebuild of this library",
+                "code": "error.sync.cursor_stale", "sync_epoch": epoch,
+            });
+            return json(409, "application/problem+json", problem);
+        }
+        if request.line.starts_with("GET /v1/sync") {
+            let first = !request.line.contains("cursor=");
+            let page = serde_json::json!({
+                "entries": if first { vec![entry.clone()] } else { Vec::new() },
+                "next_cursor": "resynced",
+                "has_more": false,
+                "sync_epoch": epoch,
+            });
+            return json(200, "application/json", page);
+        }
+        json(
+            404,
+            "application/problem+json",
+            serde_json::json!({
+                "type": "about:blank", "title": "Not found", "status": 404,
+                "code": "error.blob.not_found",
+            }),
+        )
+    };
+    remote_at(&serve_wire_mock(answer).await)
+}
+
+/// Land `asset` at its library head, as a sync before the server moved epoch did.
+async fn land_head(db: &crate::db::LocalDb, ws: &Workspace, asset: &Uuid) {
+    let last = ws.asset(asset).expect("held").chain.records().len() - 1;
+    let mut entry = listed(ws, asset, last);
+    let head = &ws.asset(asset).expect("held").chain.records()[last];
+    if head.manifest.core.action == capsule_core::crypto::provenance::Action::Delete {
+        entry["change"] = "deleted".into();
+    }
+    let (remote, session) = remote_at(
+        &serve_mock(move |line| {
+            feed_answer(line, std::slice::from_ref(&entry)).unwrap_or((
+                404,
+                "application/json",
+                "{}".to_owned(),
+            ))
+        })
+        .await,
+    );
+    sync_with(&remote, db, session, 10, false, false)
+        .await
+        .expect("the first sync");
+}
+
+/// The server moves epoch and serves the state from before a delete this device holds: the
+/// delete stands, the asset is reported, and the resync is over.
+#[tokio::test]
+async fn a_resync_does_not_take_back_a_held_delete() {
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    ws.soft_delete(&asset, 30).expect("deleted");
+    let db = crate::db::test_support::open(&scratch.0.join("sync.sqlite")).await;
+    land_head(&db, &ws, &asset).await;
+    let (remote, session) = resync_mock(&ws, &asset, 0, 1).await;
+
+    let summary = sync_with(&remote, &db, session, 10, false, false)
+        .await
+        .expect("the resync");
+    assert!(summary.resynced);
+    assert_eq!(summary.held, [asset.to_string()]);
+    assert_eq!(summary.applied, 0);
+    let rows = syncstore::list_assets(&db, true).await.expect("rows");
+    assert!(rows.iter().all(|row| row.tombstoned), "{rows:?}");
+    assert!(!syncstore::is_resyncing(&db).await.expect("reads"));
+
+    // What the library holds is what the server is owed, the delete included.
+    let held = crate::reannounce::held_manifests(&ws).expect("reads");
+    let create = ws.asset(&asset).expect("held").chain.records()[0].record_hash();
+    let listed = std::collections::HashMap::from([(asset.to_string(), Some(create))]);
+    assert_eq!(
+        capsule_sdk::sync::reannounce::behind(&held, &listed).len(),
+        1
+    );
+}
+
+/// The same resync applies what is the held head, and refuses an epoch that does not increase.
+#[tokio::test]
+async fn a_resync_applies_the_held_head_and_only_to_a_higher_epoch() {
+    let scratch = Scratch::new();
+    let (mut ws, asset) = trash_library(&scratch);
+    ws.soft_delete(&asset, 30).expect("deleted");
+    let db = crate::db::test_support::open(&scratch.0.join("sync.sqlite")).await;
+    land_head(&db, &ws, &asset).await;
+
+    let (remote, session) = resync_mock(&ws, &asset, 1, 0).await;
+    let refused = sync_with(&remote, &db, session, 10, false, false).await;
+    assert!(
+        matches!(
+            refused,
+            Err(RemoteError::Sync(SyncError::EpochNotAdvanced { .. }))
+        ),
+        "{refused:?}"
+    );
+    assert!(!syncstore::is_resyncing(&db).await.expect("reads"));
+
+    let (remote, session) = resync_mock(&ws, &asset, 1, 1).await;
+    let summary = sync_with(&remote, &db, session, 10, false, false)
+        .await
+        .expect("the resync");
+    assert!(summary.resynced);
+    assert!(summary.held.is_empty());
+    assert_eq!(summary.applied, 1);
+}

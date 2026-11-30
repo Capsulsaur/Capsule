@@ -7,25 +7,41 @@ fn held(id: &str, size: usize) -> HeldManifest {
     HeldManifest {
         asset_id: id.to_owned(),
         manifest: vec![0; size],
+        earlier: HashSet::new(),
     }
 }
 
 #[test]
-fn only_what_the_feed_does_not_list_is_reannounced_in_the_order_held() {
+fn what_the_feed_does_not_list_is_reannounced_in_the_order_held() {
     let held = [held("a", 1), held("b", 1), held("c", 1)];
-    let listed: HashSet<String> = HashSet::from(["b".to_owned()]);
-    let ids: Vec<&str> = unlisted(&held, &listed)
+    let listed = HashMap::from([("b".to_owned(), Some(Hash32([1; 32])))]);
+    let ids: Vec<&str> = behind(&held, &listed)
         .iter()
         .map(|manifest| manifest.asset_id.as_str())
         .collect();
     assert_eq!(ids, ["a", "c"]);
 }
 
+/// An asset listed at a record the held chain has moved past is re-announced; one listed at its
+/// held head, at a head the held chain does not contain, or with no record is not.
 #[test]
-fn nothing_is_reannounced_when_the_feed_lists_everything() {
-    let held = [held("a", 1)];
-    let listed: HashSet<String> = HashSet::from(["a".to_owned()]);
-    assert!(unlisted(&held, &listed).is_empty());
+fn what_the_feed_lists_behind_the_held_chain_is_reannounced() {
+    let (old, head, other) = (Hash32([1; 32]), Hash32([2; 32]), Hash32([3; 32]));
+    let held = ["behind", "level", "ahead", "bare"].map(|id| HeldManifest {
+        earlier: HashSet::from([old]),
+        ..held(id, 1)
+    });
+    let listed = HashMap::from([
+        ("behind".to_owned(), Some(old)),
+        ("level".to_owned(), Some(head)),
+        ("ahead".to_owned(), Some(other)),
+        ("bare".to_owned(), None),
+    ]);
+    let ids: Vec<&str> = behind(&held, &listed)
+        .iter()
+        .map(|manifest| manifest.asset_id.as_str())
+        .collect();
+    assert_eq!(ids, ["behind"]);
     assert!(batches(&[]).is_empty());
 }
 

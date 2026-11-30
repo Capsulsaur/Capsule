@@ -46,11 +46,10 @@
 //!
 //! 1. the **bearer token** — the caller is an authenticated account, and everything below is
 //!    about that account rather than about a field in the body;
-//! 2. **standing** — a suspended account may not write, whoever the manifest names;
-//! 3. **write capability** — [`WriteAuthority::album_write_access`](crate::upload::WriteAuthority::album_write_access) answers
+//! 2. **write capability** — [`WriteAuthority::album_write_access`](crate::upload::WriteAuthority::album_write_access) answers
 //!    owner-or-writer-member for *this caller* on *this album*, and a reader, a former member and
 //!    a stranger get one indistinguishable `403`;
-//! 4. **invariant 7, both halves** — `created_by_user` must be the caller, and
+//! 3. **invariant 7, both halves** — `created_by_user` must be the caller, and
 //!    `created_by_device` must be a device in that caller's **own** published directory with an
 //!    `added_at` preceding the manifest. The account half stops a member attributing a write to
 //!    another account; the device half is the one an attacker cannot satisfy by editing a field,
@@ -105,7 +104,6 @@
 //! | `200` | kept, and now **static**. The retired handler picked its status at run time with `StatusCode::from_u16(result.status)`, which is why salvo-oapi could describe no responses at all and spargen refused the operation outright — and the value was unconditionally `200` every time |
 //! | `400` (envelope, action, amk) | kept, each with its own `error.*` code |
 //! | `403 error.upload.album_access_denied` | kept, and it now also answers an asset that is not the caller's — one value, because the asset id is client-chosen |
-//! | `403 error.moderation.account_suspended` | **added.** A suspension removes the ability to write and a lifecycle op is a write; `POST /v1/upload` refused one from the start and this surface did not, which stopped being merely inconsistent once lifecycle writes were open to every writer member and not only the owner |
 //! | `409 error.upload.stale_revival` | kept — invariant 17, the status this surface exists to be able to give |
 //! | `401` | kept, and now the framework's |
 //! | `500` | kept |
@@ -120,7 +118,8 @@ use serde::{Deserialize, Serialize};
 use crate::attestation::AttestationContext;
 use crate::auth::AccessToken;
 use crate::blob::ContentAddress;
-use crate::index::{LifecycleOp, OpAction, OpBlob, OpOutcome};
+use crate::index::authority::{AuthorityFault, WritePrecondition};
+use crate::index::{FeedPosition, LifecycleOp, OpAction, OpBlob, OpOutcome};
 use crate::ledger::LedgerEvent;
 use crate::store::{AlbumId, AssetId, OwnerId};
 use crate::upload::envelope::{GateContext, GateReject, ManifestEnvelope, check_op};
@@ -167,7 +166,9 @@ pub struct OpRequest {
 pub struct OpResponse {
     /// The asset the op chained onto.
     pub asset_id: String,
-    /// The feed position it occupies. On a replay, the position the *first* application took.
+    /// The feed position it occupies, in the numbers the caller's feed of the album carries: the
+    /// owner's own sequence for the owner, the album's for a member. On a replay, the position
+    /// the *first* application took.
     pub sync_seq: u64,
     /// The action that was applied.
     pub action: String,
@@ -251,20 +252,6 @@ pub enum OpRejection {
         code: crate::problem::Code,
     },
 
-    /// The account is suspended.
-    ///
-    /// The same status, code and reasoning as `POST /v1/upload`'s: a suspension removes the
-    /// ability to *write*, and a lifecycle op is a write. Distinct from the quota `403` and from
-    /// the permission one because the three send a client to three different screens, which is
-    /// what design/moderation.md asks a structured code for.
-    #[error("this account is suspended and cannot write")]
-    #[problem(status = 403, title = "Account suspended")]
-    AccountSuspended {
-        /// The stable catalog code.
-        #[problem(extension)]
-        code: crate::problem::Code,
-    },
-
     /// The account is past its grace window, and this write would grow stored metadata.
     ///
     /// Never returned for a `delete` or a `trash-restore`: a user must be able to delete their
@@ -311,6 +298,9 @@ pub enum OpRejection {
 /// `403 error.quota.grace_locked`, and while the operator has suspended the account's quota
 /// `403 error.quota.suspended`. A `delete` or `trash-restore` is never refused by quota.
 ///
+/// A suspended account is refused none of these: a moderation suspension removes uploading and
+/// sharing, and leaves its holder every edit and delete of what they already have.
+///
 /// A `trash-restore` the server accepts at or after the tombstone's signed `retention_until`
 /// is `409 error.upload.retention_elapsed`: the trash recovers an asset only within its window.
 #[kynos::post(
@@ -323,7 +313,6 @@ pub async fn apply_op(
     Inject(upload): Inject<UploadContext>,
     Inject(attestation): Inject<AttestationContext>,
     Inject(quota): Inject<crate::quota::QuotaContext>,
-    Inject(moderation): Inject<crate::moderation::ModerationContext>,
     Path(path): Path<AlbumPath>,
     Json(request): Json<OpRequest>,
 ) -> Result<Json<OpResponse>, OpRejection> {
@@ -355,25 +344,6 @@ pub async fn apply_op(
             error_codes::UPLOAD_ENVELOPE_MISMATCH,
             "created_by_user is not the authenticated caller",
         ));
-    }
-
-    // Account standing, on the seam `POST /v1/upload` uses and for the same reason: a
-    // suspension removes the ability to write, and a lifecycle op is a write — the only one that
-    // never moves blob bytes, which is exactly why it was easy to miss. Checked before the
-    // authority, before the quota and before anything is stored.
-    let standing = moderation
-        .store()
-        .standing(&crate::store::UserId::new(caller.as_str()))
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, %caller, "the moderation store could not answer");
-            OpRejection::unavailable()
-        })?;
-    if !standing.may_write() {
-        tracing::info!(%caller, "a lifecycle write was refused: the account is suspended");
-        return Err(OpRejection::AccountSuspended {
-            code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
-        });
     }
 
     // Invariant 6, the half only the authority can answer — and the namespace the op is filed
@@ -534,32 +504,41 @@ pub async fn apply_op(
             OpRejection::unavailable()
         })?;
 
+    // Invariant 15: what this handler read is decided again in the transaction that writes.
+    let authority = WritePrecondition {
+        uploader: caller.clone(),
+        device,
+        album: album.clone(),
+        owner: owner.clone(),
+        protocol_pin,
+    };
+    let op = LifecycleOp {
+        asset_id: asset_id.clone(),
+        owner_id: owner.clone(),
+        album_id: album,
+        action: op_action,
+        manifest_hash,
+        prior_provenance_hash,
+        amk_version: u64::from(request.manifest_envelope.amk_version),
+        // The sizes of the bytes this request carried and the store now holds: the feed
+        // serves them for a client to budget a fetch by (#1128).
+        provenance: OpBlob {
+            address: provenance,
+            size: manifest.len() as u64,
+        },
+        original: None,
+        metadata: metadata_address
+            .zip(metadata.as_ref())
+            .map(|(address, bytes)| OpBlob {
+                address,
+                size: bytes.len() as u64,
+            }),
+        retention_until,
+        at: now,
+    };
     let outcome = upload
         .index()
-        .apply_op(LifecycleOp {
-            asset_id: asset_id.clone(),
-            owner_id: owner.clone(),
-            album_id: album,
-            action: op_action,
-            manifest_hash,
-            prior_provenance_hash,
-            amk_version: u64::from(request.manifest_envelope.amk_version),
-            // The sizes of the bytes this request carried and the store now holds: the feed
-            // serves them for a client to budget a fetch by (#1128).
-            provenance: OpBlob {
-                address: provenance,
-                size: manifest.len() as u64,
-            },
-            original: None,
-            metadata: metadata_address
-                .zip(metadata.as_ref())
-                .map(|(address, bytes)| OpBlob {
-                    address,
-                    size: bytes.len() as u64,
-                }),
-            retention_until,
-            at: now,
-        })
+        .apply_op_under(op, &authority)
         .await
         .map_err(|error| {
             tracing::error!(%error, "the asset index could not apply a lifecycle write");
@@ -569,14 +548,25 @@ pub async fn apply_op(
     // What the write committed, for the rebuild that has to reproduce its sequence number. A
     // replay records it too: the client is retrying because an answer was lost, which is exactly
     // when this entry may have been lost with it.
-    if let OpOutcome::Applied { sync_seq, .. } | OpOutcome::Replayed { sync_seq } = &outcome {
+    let position = match &outcome {
+        OpOutcome::Applied { row, .. } => row.position(),
+        OpOutcome::Replayed {
+            sync_seq,
+            album_seq,
+        } => Some(FeedPosition {
+            owner: *sync_seq,
+            album: *album_seq,
+        }),
+        _ => None,
+    };
+    if let Some(position) = position {
         ledger_committed(
             &attestation,
             &owner,
             &asset_id,
             op_action,
             manifest_hash,
-            *sync_seq,
+            position,
             now,
         )
         .await;
@@ -585,17 +575,13 @@ pub async fn apply_op(
     let asset_id = request.manifest_envelope.file_id.clone();
     let action_wire = op_action.as_str().to_owned();
     match outcome {
-        OpOutcome::Applied { sync_seq, .. } => Ok(Json(OpResponse {
+        OpOutcome::Applied { .. } | OpOutcome::Replayed { .. } => Ok(Json(OpResponse {
             asset_id,
-            sync_seq,
+            sync_seq: position
+                .ok_or_else(OpRejection::unavailable)?
+                .told_to(caller.as_str() == owner.as_str()),
             action: action_wire,
-            replayed: false,
-        })),
-        OpOutcome::Replayed { sync_seq } => Ok(Json(OpResponse {
-            asset_id,
-            sync_seq,
-            action: action_wire,
-            replayed: true,
+            replayed: matches!(outcome, OpOutcome::Replayed { .. }),
         })),
         OpOutcome::StaleChain { head } => Err(OpRejection::StaleRevival {
             chain_head: head.map(|hash| hash.to_hex()),
@@ -611,6 +597,17 @@ pub async fn apply_op(
                 retention_until: retention_until.to_string(),
                 code: error_codes::UPLOAD_RETENTION_ELAPSED.into(),
             })
+        }
+        OpOutcome::Unauthorized(AuthorityFault::DeviceNotAuthorized) => {
+            tracing::info!(%caller, "a lifecycle write was refused: its device is no longer in the directory");
+            Err(OpRejection::invalid(
+                error_codes::UPLOAD_DEVICE_NOT_AUTHORIZED,
+                "the manifest names a device this account has not published",
+            ))
+        }
+        OpOutcome::Unauthorized(AuthorityFault::AlbumNotWritable) => {
+            tracing::info!(%caller, "a lifecycle write was refused: write capability was withdrawn");
+            Err(OpRejection::album_access_denied())
         }
         OpOutcome::NotFound => {
             tracing::info!(%owner, asset = %asset_id, "a lifecycle write was refused: not this album's asset");
@@ -642,13 +639,14 @@ fn lifecycle_event(
     asset_id: &AssetId,
     action: OpAction,
     manifest_hash: Hash32,
-    sync_seq: Option<u64>,
+    position: Option<FeedPosition>,
 ) -> LedgerEvent {
     LedgerEvent::Lifecycle {
         asset_id: asset_id.as_str().to_owned(),
         action: action.as_str().to_owned(),
         manifest_hash: Some(manifest_hash),
-        sync_seq,
+        sync_seq: position.map(|position| position.owner),
+        album_seq: position.map(|position| position.album),
     }
 }
 
@@ -664,13 +662,13 @@ async fn ledger_committed(
     asset_id: &AssetId,
     action: OpAction,
     manifest_hash: Hash32,
-    sync_seq: u64,
+    position: FeedPosition,
     now: jiff::Timestamp,
 ) {
-    let event = lifecycle_event(asset_id, action, manifest_hash, Some(sync_seq));
+    let event = lifecycle_event(asset_id, action, manifest_hash, Some(position));
     if let Err(error) = attestation.append_to_ledger(owner, event, now).await {
         tracing::error!(
-            %error, %owner, asset = %asset_id, sync_seq,
+            %error, %owner, asset = %asset_id, sync_seq = position.owner,
             "the owner ledger could not record a lifecycle write that committed; \
              a rebuild will not be able to prove this owner's sequence"
         );

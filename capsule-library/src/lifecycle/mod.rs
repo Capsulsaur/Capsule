@@ -77,7 +77,7 @@ use uuid::Uuid;
 use zeroize::Zeroize;
 
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
-pub use self::backup::PeerExport;
+pub use self::backup::{BackupImport, PeerExport, RefusedAsset};
 use self::drops::{InboxEntry, IssuedLink};
 pub use self::enrollment::{
     ENROLLMENT_NONCE_LEN, ENROLLMENT_PAYLOAD_VERSION, EnrolleeKeys, EnrollmentPayload,
@@ -115,6 +115,15 @@ pub enum LifecycleError {
     /// a purged asset is never resurrected. Nothing was written.
     #[error("asset {0} was purged; its tombstone refuses any copy")]
     Purged(Uuid),
+    /// A restored asset's provenance chain does not verify against the account's directory and
+    /// the album's authority. Nothing of it was written.
+    #[error("asset {asset_id}'s provenance does not verify: {why}")]
+    RestoredChain {
+        /// The asset.
+        asset_id: Uuid,
+        /// English detail: the record and why it was refused.
+        why: String,
+    },
     /// A `trash-restore` at or after the signed `retention_until` of the asset's `delete`
     /// record. Nothing was written; the asset stays in the trash until it is purged.
     #[error("asset {asset_id}'s retention window closed at {retention_until}")]

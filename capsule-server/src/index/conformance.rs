@@ -27,19 +27,25 @@
 //! [`run_all`] does.
 
 use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::keys::{DeviceEntry, DirectoryCore, HybridSigningKey};
 use capsule_core::crypto::receipts::CustodyReceipt;
 use jiff::Timestamp;
+use uuid::Uuid;
 
+use super::authority::{AuthorityFault, WritePrecondition};
 use super::{
-    AssetIndex, AssetRow, AssetState, BlobOutcome, BlobRecord, ChangeKind, Custody, HoldOutcome,
-    LifecycleOp, OpAction, OpBlob, OpOutcome, PendingAsset, PurgeOutcome, Receipted, Reservation,
-    RestoreOutcome, ServingHold, SizeRepair,
+    AssetIndex, AssetRow, AssetState, BlobOutcome, BlobRecord, ChangeKind, Custody, FeedPosition,
+    HoldOutcome, LifecycleOp, NamedBlobs, OpAction, OpBlob, OpOutcome, PendingAsset, PurgeOutcome,
+    Receipted, Reservation, RestoreOutcome, ServingHold, SizeRepair,
 };
+use crate::album::{AlbumRecord, AlbumStore};
 use crate::attestation::{ReceiptDraft, ReceiptLog, ReceiptSigner};
 use crate::blob::ContentAddress;
 use crate::blob::address::CONTENT_ADDRESS_LEN;
+use crate::directory::{DeviceDirectoryStore, PublishedDirectory};
 use crate::ledger::LedgerHead;
-use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, UploadId};
+use crate::membership::{MemberRole, MembershipStore, RosterRecord};
+use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, UploadId, UserId};
 
 /// Unwrap an index result, failing with the operation that was expected to work.
 #[track_caller]
@@ -105,6 +111,7 @@ pub(crate) fn blob(role: BlobRole, seed: &str) -> BlobRecord {
     BlobRecord {
         manifest_sha256: (role == BlobRole::Provenance)
             .then(|| Hash32::from_hex(address.as_str()).expect("an address is a digest")),
+        named: None,
         amk_version: (role == BlobRole::Provenance).then_some(0),
         role,
         address,
@@ -756,6 +763,7 @@ pub async fn the_duplicate_lookup_is_scoped_to_owner_and_album(index: &dyn Asset
             address: held.clone(),
             size: 1024,
             manifest_sha256: None,
+            named: None,
             amk_version: None,
             finalized_at: Timestamp::UNIX_EPOCH,
         },
@@ -850,6 +858,7 @@ pub async fn a_live_holder_outranks_a_deleted_one(index: &dyn AssetIndex) {
         address: shared.clone(),
         size: 1024,
         manifest_sha256: None,
+        named: None,
         amk_version: None,
         finalized_at: Timestamp::UNIX_EPOCH,
     };
@@ -886,6 +895,7 @@ pub async fn a_shared_address_lists_every_holder_across_owners(index: &dyn Asset
         address: shared.clone(),
         size: 1024,
         manifest_sha256: None,
+        named: None,
         amk_version: None,
         finalized_at: Timestamp::UNIX_EPOCH,
     };
@@ -1093,7 +1103,10 @@ pub async fn re_applying_a_manifest_is_a_replay(index: &dyn AssetIndex) {
                 .await,
             "replay",
         ),
-        OpOutcome::Replayed { sync_seq },
+        OpOutcome::Replayed {
+            sync_seq,
+            album_seq: sync_seq,
+        },
         "a lost acknowledgement must not cost a second sequence number, and must not be \
          answered as a stale chain — the client's only fault was not hearing the first answer",
     );
@@ -1149,7 +1162,7 @@ pub async fn racing_identical_submissions_apply_once_and_replay_once(index: &dyn
     let replayed: Vec<u64> = outcomes
         .iter()
         .filter_map(|outcome| match outcome {
-            OpOutcome::Replayed { sync_seq } => Some(*sync_seq),
+            OpOutcome::Replayed { sync_seq, .. } => Some(*sync_seq),
             _ => None,
         })
         .collect();
@@ -1709,6 +1722,7 @@ pub async fn a_size_repair_fills_only_a_zero_size(index: &dyn AssetIndex) {
         AssetRow {
             blobs: before.blobs.clone(),
             sync_seq: before.sync_seq,
+            album_seq: before.album_seq,
             ..after.clone()
         },
         before,
@@ -2086,6 +2100,7 @@ pub async fn references_are_counted_from_the_rows_that_name_them(index: &dyn Ass
                 address: shared.clone(),
                 size: 16,
                 manifest_sha256: None,
+                named: None,
                 amk_version: None,
                 finalized_at: Timestamp::UNIX_EPOCH,
             },
@@ -2455,7 +2470,10 @@ pub async fn a_restore_after_the_retention_window_is_refused(index: &dyn AssetIn
     restore.at = after_floor;
     assert_eq!(
         ok(index.apply_op(restore).await, "retry after the floor"),
-        OpOutcome::Replayed { sync_seq },
+        OpOutcome::Replayed {
+            sync_seq,
+            album_seq: sync_seq,
+        },
     );
 
     // A tombstone with no floor has no window to close.
@@ -2691,13 +2709,11 @@ pub async fn the_row_walk_orders_by_the_identifiers_own_bytes(index: &dyn AssetI
     );
 }
 
-/// An album page is the owner's sequence filtered to one album, with its own head.
+/// An album page carries the album's own sequence, which nothing outside the album consumes.
 ///
-/// Positions are the owner's numbers, so a member's per-album anti-rewind mark is the same value
-/// the owner's feed carries; gaps are the other albums' entries. The head is the album's last
-/// entry, not the owner's allocator: a member who has seen it is caught up whatever the owner
-/// minted elsewhere since.
-pub async fn an_album_page_is_the_owners_sequence_filtered_to_one_album(index: &dyn AssetIndex) {
+/// The page, its resumption and its head say nothing about what the owner published elsewhere:
+/// the numbers are 1, 2, … whatever lands in other albums between and after them.
+pub async fn an_album_page_carries_the_albums_own_sequence(index: &dyn AssetIndex) {
     let owner = OwnerId::new("albumpage-owner");
     let shared = AlbumId::new("albumpage-shared");
     let private = AlbumId::new("albumpage-private");
@@ -2726,8 +2742,13 @@ pub async fn an_album_page_is_the_owners_sequence_filtered_to_one_album(index: &
         )
         .await
         .expect("landing the index tier publishes");
+        assert_eq!(
+            seq,
+            u64::from(n),
+            "the owner's own sequence counts every album"
+        );
         if album == &shared {
-            in_shared.push(seq);
+            in_shared.push(u64::try_from(in_shared.len() + 1).expect("a small count"));
         }
     }
 
@@ -2738,7 +2759,7 @@ pub async fn an_album_page_is_the_owners_sequence_filtered_to_one_album(index: &
     assert_eq!(
         page.iter().map(|entry| entry.sync_seq).collect::<Vec<_>>(),
         in_shared,
-        "the album page is the owner's sequence, filtered, in order"
+        "nothing the owner published elsewhere consumed one of the album's numbers"
     );
     assert!(page.iter().all(|entry| entry.album_id == shared));
     assert_eq!(
@@ -2747,16 +2768,8 @@ pub async fn an_album_page_is_the_owners_sequence_filtered_to_one_album(index: &
             "read an album head"
         ),
         in_shared[1],
-        "the head is the album's last entry, not the owner's allocator"
+        "the head is the album's last entry, whatever the owner minted elsewhere since"
     );
-    assert!(
-        ok(
-            index.album_head_seq(&owner, &shared).await,
-            "read an album head"
-        ) < ok(index.head_seq(&owner).await, "read the owner's head"),
-        "the owner minted more in another album since"
-    );
-
     // Resuming past the first shared entry yields exactly the second.
     let resumed = ok(
         index
@@ -2817,6 +2830,41 @@ pub async fn an_album_page_is_the_owners_sequence_filtered_to_one_album(index: &
         in_shared[1]
     );
 
+    // Every later change takes the album's next number too, and the change kind is judged in
+    // the album's numbers: a reader past the first publication sees an update.
+    let first = AssetId::new("albumpage-asset-1");
+    let update = LifecycleOp {
+        asset_id: first.clone(),
+        owner_id: owner.clone(),
+        album_id: shared.clone(),
+        ..op(
+            "albumpage",
+            1,
+            OpAction::Delete,
+            head_of(index, &first).await,
+            capsule_core::crypto::hash::hash_bytes(b"albumpage-delete"),
+        )
+    };
+    ok(index.apply_op(update).await, "apply");
+    let after = ok(
+        index.album_feed_page(&owner, &shared, 2, 10).await,
+        "resume an album page",
+    );
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].sync_seq, 3);
+    assert_eq!(after[0].asset_id, first);
+    let row = ok(index.read(&first).await, "read").expect("the row exists");
+    assert_eq!(row.position(), Some(FeedPosition { owner: 5, album: 3 }));
+    assert_eq!((row.first_seq, row.album_first_seq), (Some(1), Some(1)));
+    let late = AssetId::new("albumpage-asset-3");
+    record(index, &late, blob(BlobRole::Original, "albumpage-o3")).await;
+    let seen = ok(
+        index.album_feed_page(&owner, &shared, 3, 10).await,
+        "resume an album page",
+    );
+    assert_eq!(seen[0].sync_seq, 4);
+    assert_eq!(seen[0].change, ChangeKind::Updated);
+
     // An album nothing was filed into: empty, head zero — not an error.
     let unknown = AlbumId::new("albumpage-unknown");
     assert!(
@@ -2833,6 +2881,97 @@ pub async fn an_album_page_is_the_owners_sequence_filtered_to_one_album(index: &
         ),
         0
     );
+}
+
+// ---------------------------------------------------------------------------------------
+// The blobs a manifest names
+// ---------------------------------------------------------------------------------------
+
+/// A create's manifest for `case`, naming the original and metadata blobs `seed`ed as given.
+fn naming(case: &str, original: &str, metadata: &str) -> BlobRecord {
+    BlobRecord {
+        named: Some(NamedBlobs {
+            original: Some(address(original)),
+            metadata: Some(address(metadata)),
+        }),
+        ..blob(BlobRole::Provenance, &format!("{case}-p"))
+    }
+}
+
+/// Whichever of a manifest and a blob it names lands second is compared with the first, in both
+/// roles and in either order; the refusal writes nothing, and the named blob is still admitted.
+pub async fn a_blob_its_manifest_does_not_name_is_refused_in_either_order(index: &dyn AssetIndex) {
+    for (n, role) in [BlobRole::Original, BlobRole::Metadata]
+        .into_iter()
+        .enumerate()
+    {
+        for manifest_first in [true, false] {
+            let case = format!("named-{n}-{manifest_first}");
+            let row = pending(&case, 1);
+            let asset = row.asset_id.clone();
+            ok(index.reserve(row).await, "reserve");
+            let (right, wrong) = (format!("{case}-right"), format!("{case}-wrong"));
+            let manifest = match role {
+                BlobRole::Original => naming(&case, &right, &format!("{case}-m")),
+                _ => naming(&case, &format!("{case}-o"), &right),
+            };
+            let (first, second) = if manifest_first {
+                (manifest.clone(), blob(role, &wrong))
+            } else {
+                (blob(role, &wrong), manifest.clone())
+            };
+            record(index, &asset, first).await;
+            let before = ok(index.read(&asset).await, "read");
+            assert_eq!(
+                ok(index.record_blob(&asset, second).await, "record"),
+                BlobOutcome::NotNamed(role),
+                "{case}"
+            );
+            assert_eq!(ok(index.read(&asset).await, "read"), before, "{case}");
+            if manifest_first {
+                record(index, &asset, blob(role, &right)).await;
+            }
+        }
+    }
+}
+
+/// An op that re-points a named role moves the name with it: the replaced blob's own address is
+/// what a later blob is compared with.
+pub async fn a_lifecycle_write_moves_the_names_it_repoints(index: &dyn AssetIndex) {
+    let case = "named-op";
+    let row = pending(case, 1);
+    let asset = row.asset_id.clone();
+    ok(index.reserve(row).await, "reserve");
+    record(index, &asset, naming(case, "named-op-o", "named-op-m")).await;
+    record(index, &asset, blob(BlobRole::Metadata, "named-op-m")).await;
+    let mut update = op(
+        case,
+        1,
+        OpAction::MetadataUpdate,
+        head_of(index, &asset).await,
+        capsule_core::crypto::hash::hash_bytes(b"named-op-update"),
+    );
+    update.metadata = Some(sized("named-op-m2"));
+    ok(index.apply_op(update).await, "apply");
+    let held = ok(index.read(&asset).await, "read").expect("the row exists");
+    assert_eq!(
+        held.named,
+        Some(NamedBlobs {
+            original: Some(address("named-op-o")),
+            metadata: Some(address("named-op-m2")),
+        })
+    );
+    // The original is still awaited, and still the one the create named.
+    assert_eq!(
+        ok(
+            index
+                .record_blob(&asset, blob(BlobRole::Original, "named-op-other"))
+                .await,
+            "record"
+        ),
+        BlobOutcome::NotNamed(BlobRole::Original)
+    );
+    record(index, &asset, blob(BlobRole::Original, "named-op-o")).await;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -2864,12 +3003,345 @@ async fn logged(receipts: &dyn ReceiptLog, upload: &UploadId) -> Option<CustodyR
     }
 }
 
+/// The stores a write's authority is decided on: each adapter's own three, over the data its
+/// index reads.
+#[derive(Clone, Copy)]
+pub struct Stand<'a> {
+    /// Device directories.
+    pub directories: &'a dyn DeviceDirectoryStore,
+    /// Albums.
+    pub albums: &'a dyn AlbumStore,
+    /// Rosters.
+    pub members: &'a dyn MembershipStore,
+}
+
+/// How a [`Stand`]'s case stops authorizing a write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lapse {
+    /// The device is revoked in a newer directory.
+    DeviceRevoked,
+    /// A newer directory does not list the device at all.
+    DeviceUnlisted,
+    /// The writer is removed by a newer roster.
+    WriterRemoved,
+    /// The writer is made a reader by a newer roster.
+    WriterDemoted,
+}
+
+impl Lapse {
+    /// Every way, for a case that holds for all of them.
+    pub const ALL: [Self; 4] = [
+        Self::DeviceRevoked,
+        Self::DeviceUnlisted,
+        Self::WriterRemoved,
+        Self::WriterDemoted,
+    ];
+
+    /// What the index answers once it happened.
+    pub fn fault(self) -> AuthorityFault {
+        match self {
+            Self::DeviceRevoked | Self::DeviceUnlisted => AuthorityFault::DeviceNotAuthorized,
+            Self::WriterRemoved | Self::WriterDemoted => AuthorityFault::AlbumNotWritable,
+        }
+    }
+}
+
+/// The device every [`Stand`] case writes with.
+const STAND_DEVICE: Uuid = Uuid::from_u128(0x0193_7b7c_0000_7000_8000_0000_0000_00d1);
+
+/// `user`'s directory at `version`. The store never reads a signature, so the key is a constant.
+pub(crate) fn stand_directory(
+    user: &UserId,
+    version: u64,
+    listed: bool,
+    revoked: bool,
+) -> PublishedDirectory {
+    let key = HybridSigningKey::from_seed64(&[7; 64]);
+    let core = DirectoryCore {
+        user_id: Uuid::nil(),
+        directory_version: version,
+        updated_at: "1970-01-01T00:00:00Z".to_owned(),
+        devices: listed
+            .then(|| DeviceEntry {
+                device_id: STAND_DEVICE,
+                dsk_public: key.verifying_key(),
+                dek_public: None,
+                added_at: "1970-01-01T00:00:00Z".to_owned(),
+                revoked_at: revoked.then(|| "1970-01-02T00:00:00Z".to_owned()),
+                unknown: std::collections::BTreeMap::new(),
+            })
+            .into_iter()
+            .collect(),
+        unknown: std::collections::BTreeMap::new(),
+    };
+    PublishedDirectory {
+        user_id: user.clone(),
+        directory_version: version,
+        document: capsule_core::cbor::to_canonical_vec(&core.sign(&key))
+            .expect("a directory serializes"),
+        identity_key: vec![7; 32],
+        published_at: Timestamp::UNIX_EPOCH,
+    }
+}
+
+/// `album`'s roster at `version`.
+pub(crate) fn stand_roster(album: &AlbumId, version: u64) -> RosterRecord {
+    RosterRecord {
+        album_id: album.clone(),
+        roster_version: version,
+        amk_epoch: version,
+        attested_by_device: STAND_DEVICE,
+        received_at: Timestamp::UNIX_EPOCH,
+        document: format!("{album}/v{version}").into_bytes(),
+    }
+}
+
+impl Stand<'_> {
+    /// Provision `case`'s album, and a writer member of it with one published device.
+    pub async fn provision(self, case: &str) -> WritePrecondition {
+        let row = pending(case, 1);
+        let writer = UserId::new(format!("{case}-writer"));
+        ok(
+            self.albums
+                .provision(AlbumRecord {
+                    album_id: row.album_id.clone(),
+                    owner_id: row.owner_id.clone(),
+                    protocol_version: row.protocol_version.clone(),
+                    created_at: Timestamp::UNIX_EPOCH,
+                    upgrade: None,
+                })
+                .await,
+            "provision an album",
+        );
+        ok(
+            self.directories
+                .publish(stand_directory(&writer, 1, true, false))
+                .await,
+            "publish a directory",
+        );
+        ok(
+            self.members
+                .apply_roster(
+                    stand_roster(&row.album_id, 1),
+                    vec![(writer.clone(), MemberRole::Writer)],
+                )
+                .await,
+            "apply a roster",
+        );
+        WritePrecondition {
+            uploader: writer,
+            device: STAND_DEVICE,
+            album: row.album_id,
+            owner: row.owner_id,
+            protocol_pin: row.protocol_version,
+        }
+    }
+
+    /// Take `authority` away, the way `lapse` names.
+    pub async fn lapse(self, authority: &WritePrecondition, lapse: Lapse) {
+        match lapse {
+            Lapse::DeviceRevoked | Lapse::DeviceUnlisted => {
+                let revoked = lapse == Lapse::DeviceRevoked;
+                let next = stand_directory(&authority.uploader, 2, revoked, revoked);
+                ok(self.directories.publish(next).await, "publish a directory");
+            }
+            Lapse::WriterRemoved | Lapse::WriterDemoted => {
+                let left = (lapse == Lapse::WriterDemoted)
+                    .then(|| (authority.uploader.clone(), MemberRole::Reader))
+                    .into_iter()
+                    .collect();
+                ok(
+                    self.members
+                        .apply_roster(stand_roster(&authority.album, 2), left)
+                        .await,
+                    "apply a roster",
+                );
+            }
+        }
+    }
+}
+
+/// Every write a request reaches is refused once its device or write membership lapsed, or the
+/// album is not the one the request read: no row, no number and no receipt (invariant 15).
+pub async fn a_write_whose_authority_lapsed_is_refused(
+    index: &dyn AssetIndex,
+    receipts: &dyn ReceiptLog,
+    signer: &dyn ReceiptSigner,
+    stand: Stand<'_>,
+) {
+    for (n, lapse) in Lapse::ALL.into_iter().enumerate() {
+        let case = format!("lapse-{n}");
+        let authority = stand.provision(&case).await;
+        stand.lapse(&authority, lapse).await;
+        refuses_every_write(index, receipts, signer, &case, &authority, lapse.fault()).await;
+    }
+    let held = stand.provision("lapse-album").await;
+    let changed = [
+        WritePrecondition {
+            album: AlbumId::new("lapse-nowhere"),
+            ..held.clone()
+        },
+        WritePrecondition {
+            owner: OwnerId::new("lapse-someone-else"),
+            ..held.clone()
+        },
+        WritePrecondition {
+            protocol_pin: "2025-01-01".to_owned(),
+            ..held
+        },
+    ];
+    for (n, authority) in changed.iter().enumerate() {
+        let case = format!("lapse-album-{n}");
+        let fault = AuthorityFault::AlbumNotWritable;
+        refuses_every_write(index, receipts, signer, &case, authority, fault).await;
+    }
+}
+
+/// Each authorized write of the port, against `case`'s assets, answers `fault` and writes nothing.
+async fn refuses_every_write(
+    index: &dyn AssetIndex,
+    receipts: &dyn ReceiptLog,
+    signer: &dyn ReceiptSigner,
+    case: &str,
+    authority: &WritePrecondition,
+    fault: AuthorityFault,
+) {
+    let (asset, seq) = publish(index, case, 1).await;
+    let head = head_of(index, &asset).await;
+    let before = ok(index.read(&asset).await, "read");
+
+    let original = blob(BlobRole::Original, &format!("{case}-o"));
+    let record_draft = draft(case, 1, "record", &original);
+    let custody = |draft| Custody {
+        draft,
+        signer,
+        authority,
+    };
+    let recorded = ok(
+        index
+            .record_blob_with_receipt(&asset, original.clone(), custody(&record_draft))
+            .await,
+        "record a blob",
+    );
+    assert_eq!(recorded.outcome, BlobOutcome::Unauthorized(fault), "{case}");
+    assert_eq!(recorded.receipt, None);
+
+    let hash = capsule_core::crypto::hash::hash_bytes(case.as_bytes());
+    let replace = op(case, 1, OpAction::Replace, head, hash);
+    let replace_draft = draft(case, 1, "replace", &original);
+    let replaced = ok(
+        index
+            .apply_op_with_receipt(replace, custody(&replace_draft))
+            .await,
+        "apply a replace",
+    );
+    assert_eq!(replaced.outcome, OpOutcome::Unauthorized(fault), "{case}");
+    assert_eq!(replaced.receipt, None);
+
+    let delete = op(case, 1, OpAction::Delete, head, hash);
+    assert_eq!(
+        ok(
+            index.apply_op_under(delete, authority).await,
+            "apply a delete"
+        ),
+        OpOutcome::Unauthorized(fault),
+        "{case}"
+    );
+
+    let member_draft = draft(case, 1, "member", &original);
+    assert_eq!(
+        ok(
+            index.issue_receipt(custody(&member_draft)).await,
+            "issue a receipt"
+        ),
+        Err(fault),
+        "{case}"
+    );
+
+    let lost = rebuilt(case, 2, seq + 1);
+    let lost_id = lost.asset_id.clone();
+    assert_eq!(
+        ok(index.restore_under(lost, authority).await, "restore a row"),
+        RestoreOutcome::Unauthorized(fault),
+        "{case}"
+    );
+    assert_eq!(ok(index.read(&lost_id).await, "read"), None);
+
+    assert_eq!(ok(index.read(&asset).await, "read"), before, "{case}");
+    assert_eq!(
+        ok(
+            index.head_seq(&OwnerId::new(format!("{case}-owner"))).await,
+            "read"
+        ),
+        seq
+    );
+    for refused in [&record_draft, &replace_draft, &member_draft] {
+        assert_eq!(logged(receipts, &refused.upload_id).await, None, "{case}");
+    }
+}
+
+/// A write that committed is answered as held, and an op as replayed, whatever has lapsed since:
+/// nothing is being written.
+pub async fn a_committed_write_is_held_after_its_authority_lapses(
+    index: &dyn AssetIndex,
+    receipts: &dyn ReceiptLog,
+    signer: &dyn ReceiptSigner,
+    stand: Stand<'_>,
+) {
+    let case = "lapse-after";
+    let authority = &stand.provision(case).await;
+    let (asset, _) = publish(index, case, 1).await;
+    let head = head_of(index, &asset).await;
+    let original = blob(BlobRole::Original, "lapse-after-o");
+    let draft = draft(case, 1, "u1", &original);
+    let custody = Custody {
+        draft: &draft,
+        signer,
+        authority,
+    };
+    let first = ok(
+        index
+            .record_blob_with_receipt(&asset, original.clone(), custody)
+            .await,
+        "record a blob",
+    );
+    assert!(matches!(first.outcome, BlobOutcome::Recorded { .. }));
+    let delete = op(case, 1, OpAction::Delete, head, manifest(251));
+    let applied = ok(
+        index.apply_op_under(delete.clone(), authority).await,
+        "apply a delete",
+    );
+    assert!(matches!(applied, OpOutcome::Applied { .. }));
+
+    stand.lapse(authority, Lapse::DeviceRevoked).await;
+    let again = ok(
+        index
+            .record_blob_with_receipt(&asset, original, custody)
+            .await,
+        "retry the record",
+    );
+    assert!(matches!(again.outcome, BlobOutcome::AlreadyHeld(_)));
+    assert_eq!(again.receipt, first.receipt);
+    assert_eq!(
+        logged(receipts, &draft.upload_id).await,
+        first.receipt,
+        "the retry gets the receipt it has"
+    );
+    let replayed = ok(
+        index.apply_op_under(delete, authority).await,
+        "retry the delete",
+    );
+    assert!(matches!(replayed, OpOutcome::Replayed { .. }));
+}
+
 /// A recorded blob and its receipt are one commit, and the receipt attests to what was recorded.
 pub async fn recording_with_a_receipt_commits_both(
     index: &dyn AssetIndex,
     receipts: &dyn ReceiptLog,
     signer: &dyn ReceiptSigner,
+    stand: Stand<'_>,
 ) {
+    let authority = &stand.provision("custody").await;
     let row = pending("custody", 1);
     let asset = row.asset_id.clone();
     ok(index.reserve(row).await, "reserve");
@@ -2884,6 +3356,7 @@ pub async fn recording_with_a_receipt_commits_both(
                 Custody {
                     draft: &draft,
                     signer,
+                    authority,
                 },
             )
             .await,
@@ -2918,7 +3391,9 @@ pub async fn a_retried_custody_write_returns_the_same_receipt(
     index: &dyn AssetIndex,
     receipts: &dyn ReceiptLog,
     signer: &dyn ReceiptSigner,
+    stand: Stand<'_>,
 ) {
+    let authority = &stand.provision("custody-retry").await;
     let row = pending("custody-retry", 1);
     let asset = row.asset_id.clone();
     ok(index.reserve(row).await, "reserve");
@@ -2927,6 +3402,7 @@ pub async fn a_retried_custody_write_returns_the_same_receipt(
     let custody = Custody {
         draft: &draft,
         signer,
+        authority,
     };
 
     let first = ok(
@@ -2967,7 +3443,9 @@ pub async fn a_refused_custody_write_writes_no_receipt(
     index: &dyn AssetIndex,
     receipts: &dyn ReceiptLog,
     signer: &dyn ReceiptSigner,
+    stand: Stand<'_>,
 ) {
+    let authority = &stand.provision("custody-refused").await;
     let row = pending("custody-refused", 1);
     let asset = row.asset_id.clone();
     ok(index.reserve(row).await, "reserve");
@@ -2989,6 +3467,7 @@ pub async fn a_refused_custody_write_writes_no_receipt(
                 Custody {
                     draft: &draft_conflict,
                     signer,
+                    authority,
                 },
             )
             .await,
@@ -3009,6 +3488,7 @@ pub async fn a_refused_custody_write_writes_no_receipt(
                 Custody {
                     draft: &draft_stray,
                     signer,
+                    authority,
                 },
             )
             .await,
@@ -3025,7 +3505,9 @@ pub async fn applying_with_a_receipt_commits_both(
     index: &dyn AssetIndex,
     receipts: &dyn ReceiptLog,
     signer: &dyn ReceiptSigner,
+    stand: Stand<'_>,
 ) {
+    let authority = &stand.provision("custody-op").await;
     let (asset, _) = publish(index, "custody-op", 1).await;
     let created = head_of(index, &asset).await;
     let provenance = blob(BlobRole::Provenance, "custody-op-p2");
@@ -3033,6 +3515,7 @@ pub async fn applying_with_a_receipt_commits_both(
     let custody = Custody {
         draft: &draft,
         signer,
+        authority,
     };
     let replace = op("custody-op", 1, OpAction::Replace, created, manifest(201));
 
@@ -3069,6 +3552,7 @@ pub async fn applying_with_a_receipt_commits_both(
                 Custody {
                     draft: &stale_draft,
                     signer,
+                    authority,
                 },
             )
             .await,
@@ -3088,11 +3572,14 @@ pub async fn run_custody(
     index: &dyn AssetIndex,
     receipts: &dyn ReceiptLog,
     signer: &dyn ReceiptSigner,
+    stand: Stand<'_>,
 ) {
-    recording_with_a_receipt_commits_both(index, receipts, signer).await;
-    a_retried_custody_write_returns_the_same_receipt(index, receipts, signer).await;
-    a_refused_custody_write_writes_no_receipt(index, receipts, signer).await;
-    applying_with_a_receipt_commits_both(index, receipts, signer).await;
+    recording_with_a_receipt_commits_both(index, receipts, signer, stand).await;
+    a_retried_custody_write_returns_the_same_receipt(index, receipts, signer, stand).await;
+    a_refused_custody_write_writes_no_receipt(index, receipts, signer, stand).await;
+    applying_with_a_receipt_commits_both(index, receipts, signer, stand).await;
+    a_write_whose_authority_lapsed_is_refused(index, receipts, signer, stand).await;
+    a_committed_write_is_held_after_its_authority_lapses(index, receipts, signer, stand).await;
 }
 
 /// A signer for the custody cases.
@@ -3215,7 +3702,10 @@ fn rebuilt(case: &str, n: u32, sync_seq: u64) -> AssetRow {
         blobs,
         first_seq: Some(sync_seq),
         sync_seq: Some(sync_seq),
+        album_first_seq: Some(sync_seq),
+        album_seq: Some(sync_seq),
         chain_head: provenance.manifest_sha256,
+        named: None,
         amk_version: 0,
         superseded: Vec::new(),
         hold: None,
@@ -3251,6 +3741,41 @@ pub async fn a_restored_row_keeps_its_number_and_the_allocator_moves_past_it(
     // The next publication cannot re-issue a restored number.
     let (_, minted) = publish(index, "restore", 2).await;
     assert_eq!(minted, 8);
+    let next = ok(
+        index.album_feed_page(&owner, &row.album_id, 7, 10).await,
+        "read the album page",
+    );
+    assert_eq!(
+        next.iter().map(|entry| entry.sync_seq).collect::<Vec<_>>(),
+        vec![8],
+        "the album's allocator moves past a restored number too"
+    );
+}
+
+/// A row whose owner number is proven and whose album number is not keeps the one and is given
+/// the other, and the two allocators move independently.
+pub async fn a_restored_rows_two_numbers_are_restored_apart(index: &dyn AssetIndex) {
+    let mut row = rebuilt("restore-apart", 1, 40);
+    row.album_seq = None;
+    row.album_first_seq = None;
+    ok(index.restore(row.clone()).await, "restore");
+    let restored = ok(index.read(&row.asset_id).await, "read").expect("the row exists");
+    assert_eq!(
+        restored.position(),
+        Some(FeedPosition {
+            owner: 40,
+            album: 1
+        })
+    );
+    let (next, _) = publish(index, "restore-apart", 2).await;
+    let next = ok(index.read(&next).await, "read").expect("the row exists");
+    assert_eq!(
+        next.position(),
+        Some(FeedPosition {
+            owner: 41,
+            album: 2
+        })
+    );
 }
 
 /// A restored row with no number is numbered by the owner's allocator, as a publication is.
@@ -3259,6 +3784,8 @@ pub async fn a_restored_row_without_a_number_takes_the_allocators_next(index: &d
     let mut row = rebuilt("restore-mint", 2, 0);
     row.sync_seq = None;
     row.first_seq = None;
+    row.album_seq = None;
+    row.album_first_seq = None;
     assert_eq!(
         ok(
             index.restore(row.clone()).await,
@@ -3269,6 +3796,8 @@ pub async fn a_restored_row_without_a_number_takes_the_allocators_next(index: &d
     let restored = ok(index.read(&row.asset_id).await, "read").expect("the row exists");
     assert_eq!(restored.sync_seq, Some(published + 1));
     assert_eq!(restored.first_seq, Some(published + 1));
+    assert_eq!(restored.album_seq, Some(published + 1));
+    assert_eq!(restored.album_first_seq, Some(published + 1));
     // And the allocator has moved past it.
     let (_, next) = publish(index, "restore-mint", 3).await;
     assert_eq!(next, published + 2);
@@ -3296,6 +3825,8 @@ pub async fn restoring_over_an_existing_row_overwrites_nothing(index: &dyn Asset
 }
 
 pub async fn run_all(index: &dyn AssetIndex) {
+    a_blob_its_manifest_does_not_name_is_refused_in_either_order(index).await;
+    a_lifecycle_write_moves_the_names_it_repoints(index).await;
     reserving_twice_joins_the_same_row(index).await;
     a_disagreeing_reservation_is_refused_without_disclosure(index).await;
     publication_needs_both_index_tier_blobs(index).await;
@@ -3308,7 +3839,7 @@ pub async fn run_all(index: &dyn AssetIndex) {
     the_change_kind_is_relative_to_the_reader(index).await;
     paging_is_ordered_bounded_and_resumable(index).await;
     every_minted_number_is_reachable(index).await;
-    an_album_page_is_the_owners_sequence_filtered_to_one_album(index).await;
+    an_album_page_carries_the_albums_own_sequence(index).await;
     an_albums_numbers_are_monotonic_with_gaps(index).await;
     a_tombstone_reaches_every_reader(index).await;
     tombstoning_a_pending_row_publishes_nothing(index).await;
@@ -3346,6 +3877,7 @@ pub async fn run_all(index: &dyn AssetIndex) {
     a_ledger_head_only_rises_until_it_is_reset(index).await;
     a_restored_row_keeps_its_number_and_the_allocator_moves_past_it(index).await;
     a_restored_row_without_a_number_takes_the_allocators_next(index).await;
+    a_restored_rows_two_numbers_are_restored_apart(index).await;
     restoring_over_an_existing_row_overwrites_nothing(index).await;
 }
 

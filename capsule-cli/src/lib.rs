@@ -1976,7 +1976,7 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
         // One document on stdout, or a non-zero exit with nothing on it.
         let sync = outcome.map_err(|error| sync_run_error(&error))?;
         let reannounce = match library {
-            Some(library) if sync.resynced => {
+            Some(library) if sync.resynced || !sync.held.is_empty() => {
                 let ws = open_workspace(library, passphrase_stdin)?;
                 Some(
                     remote::reannounce(&remote, &store, &ws, dry_run)
@@ -2008,13 +2008,29 @@ async fn sync(run: SyncRun<'_>) -> Result<()> {
                     .green()
                 );
             }
-            if !summary.resynced {
+            if !summary.resynced && summary.held.is_empty() {
                 return Ok(());
             }
-            println!(
-                "{}",
-                "The server rebuilt this library's index; resynced from the start.".yellow()
-            );
+            if summary.resynced {
+                println!(
+                    "{}",
+                    "The server rebuilt this library's index; resynced from the start.".yellow()
+                );
+            }
+            if !summary.held.is_empty() {
+                println!(
+                    "{}",
+                    format!(
+                        "The server's copy of {} asset(s) is behind what this device holds; \
+                         what this device holds was kept.",
+                        summary.held.len()
+                    )
+                    .yellow()
+                );
+                for asset in &summary.held {
+                    println!("  {asset}");
+                }
+            }
             if let Some(library) = library {
                 let ws = open_workspace(library, passphrase_stdin)?;
                 return reannounce_workspace(&ws, dry_run, false).await;

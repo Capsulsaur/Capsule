@@ -57,7 +57,7 @@ use sea_orm::DatabaseConnection;
 use crate::activity::{ActivityContext, ActivityStore, InMemoryActivity, PostgresActivity};
 use crate::album::authority::ProvisionedAuthority;
 use crate::album::postgres::PostgresAlbums;
-use crate::album::{AlbumContext, AlbumStore, InMemoryAlbums};
+use crate::album::{AlbumContext, AlbumStore};
 use crate::app::{App, Modules};
 use crate::attestation::postgres::PostgresReceipts;
 use crate::attestation::{AttestationContext, InMemoryReceipts, LocalAttestationKey, ReceiptLog};
@@ -77,7 +77,7 @@ use crate::counter::postgres::PostgresCounters;
 use crate::counter::split::SplitCounters;
 use crate::counter::{CounterContext, CounterStore, InMemoryCounters};
 use crate::directory::postgres::PostgresDeviceDirectory;
-use crate::directory::{DeviceDirectoryContext, DeviceDirectoryStore, InMemoryDeviceDirectory};
+use crate::directory::{DeviceDirectoryContext, DeviceDirectoryStore};
 use crate::discovery::revocation::RevocationList;
 use crate::discovery::{DiscoveryContext, ProtocolWindow, ServerInfo};
 use crate::drop::postgres::PostgresDrops;
@@ -108,16 +108,15 @@ use crate::gc::memory::InMemoryCollection;
 use crate::gc::postgres::PostgresCollection;
 use crate::gc::{CollectionContext, CollectionStore, HeldBlobs};
 use crate::index::AssetIndex;
+use crate::index::authority::InMemoryFacts;
 use crate::index::memory::InMemoryAssetIndex;
 use crate::index::postgres::PostgresAssetIndex;
 use crate::ledger::rebuild::RebuildContext;
 use crate::ledger::replay::LedgerKeys;
 use crate::ledger::{AnchoredLedger, FilesystemLedger};
-use crate::membership::{
-    InMemoryMembership, MembershipContext, MembershipStore, PostgresMembership,
-};
+use crate::membership::{MembershipContext, MembershipStore, PostgresMembership};
 use crate::moderation::postgres::PostgresModeration;
-use crate::moderation::{InMemoryModeration, ModerationContext, ModerationStore};
+use crate::moderation::{ModerationContext, ModerationStore};
 use crate::quota::{InMemoryQuota, PostgresQuota, QuotaContext, QuotaLimits, QuotaStore};
 use crate::scrub::ScrubContext;
 use crate::serve::ServeContext;
@@ -427,8 +426,9 @@ async fn assemble_on(config: &Config, clock: Arc<dyn Clock>) -> Result<Assembled
         Backends::Memory => {
             warn_in_memory();
             let receipts = Arc::new(InMemoryReceipts::new());
-            let stores = base.in_memory(receipts.clone());
-            let ports = memory_ports(config, &stores.clock, receipts)?;
+            let facts = InMemoryFacts::default();
+            let stores = base.in_memory(receipts.clone(), facts.clone());
+            let ports = memory_ports(config, &stores.clock, receipts, facts)?;
             compose(config, stores, ports, "the in-memory adapters")
         }
         Backends::Durable => {
@@ -500,7 +500,7 @@ pub async fn assemble_maintenance(config: &Config) -> Result<Maintenance, BootEr
             warn_in_memory();
             // A log of its own: the maintenance workers neither finalize nor serve receipts.
             (
-                base.in_memory(Arc::new(InMemoryReceipts::new())),
+                base.in_memory(Arc::new(InMemoryReceipts::new()), InMemoryFacts::default()),
                 "the in-memory adapters",
             )
         }
@@ -777,14 +777,17 @@ impl Base {
     /// The shared stores on the deterministic in-crate adapters.
     ///
     /// The index appends finalization's custody receipts to `receipts` under its own lock
-    /// (#693), so the attestation context must be built over the same log.
-    fn in_memory(self, receipts: Arc<InMemoryReceipts>) -> Stores {
+    /// (#693), so the attestation context must be built over the same log; and it decides a
+    /// write's authority on `facts`, so the routes must be built over the same stores.
+    fn in_memory(self, receipts: Arc<InMemoryReceipts>, facts: InMemoryFacts) -> Stores {
         let subscriptions = Arc::new(InMemorySubscriptions::new());
         let pulled = Arc::new(
             InMemoryPulledAlbums::new().with_budget(subscriptions.clone(), self.pulled_budget),
         );
         Stores {
-            index: Arc::new(InMemoryAssetIndex::with_receipts(receipts)),
+            index: Arc::new(
+                InMemoryAssetIndex::with_receipts(receipts).with_authority(Arc::new(facts.clone())),
+            ),
             uploads: Arc::new(InMemoryUploadSessions::with_default_ttl(self.clock.clone())),
             marks: Arc::new(InMemoryCollection::new()),
             // Over the same pulled albums the pull worker writes, so `quota_used` counts what a
@@ -798,7 +801,7 @@ impl Base {
             reads: pulled,
             subscriptions,
             rejected: Arc::new(InMemoryRejectedHashes::new(self.rejected_bounds)),
-            moderation: Arc::new(InMemoryModeration::new()),
+            moderation: facts.moderation.clone(),
             activity: Arc::new(InMemoryActivity::new()),
             expiry: None,
             root: self.root,
@@ -987,11 +990,13 @@ fn credentials() -> Result<Credentials, BootError> {
 /// The development profile's ports: every deterministic in-crate adapter.
 ///
 /// `receipts` is the log the in-memory index appends to, so the receipt route reads what
-/// finalization wrote.
+/// finalization wrote; `facts` are the stores it decides a write's authority on, so what the
+/// routes write is what it reads.
 fn memory_ports(
     config: &Config,
     clock: &Arc<dyn Clock>,
     receipts: Arc<InMemoryReceipts>,
+    facts: InMemoryFacts,
 ) -> Result<Ports, BootError> {
     Ok(Ports {
         accounts: AccountPorts::of(Arc::new(InMemoryAccounts::new(
@@ -1007,9 +1012,9 @@ fn memory_ports(
         challenges: Arc::new(InMemoryChallenges::with_default_ttl(clock.clone())),
         cohorts: Arc::new(InMemoryCohorts::new()),
         totp: Arc::new(InMemoryTotp::new()),
-        albums: Arc::new(InMemoryAlbums::new()),
-        members: Arc::new(InMemoryMembership::new()),
-        directories: Arc::new(InMemoryDeviceDirectory::new()),
+        albums: facts.albums,
+        members: facts.members,
+        directories: facts.directories,
         receipts,
         escrow: Arc::new(InMemoryEscrow::new()),
         enrollments: Arc::new(InMemoryEnrollments::with_default_ttl(clock.clone())),

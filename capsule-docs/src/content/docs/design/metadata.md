@@ -251,19 +251,22 @@ Sealing order:
 
 - **X1.** When an asset crosses a trust boundary (a share link for a non-member, a plaintext export or an external backup handed off, or a federated peer outside the owner's home server; see [](/design/share-links/), [](/design/export/) and [](/design/federation/)), these fields are stripped unless the user opts in **per export**:
 
-| Field                                                                                                                       | Default on export                                                | Opt-in retains |
-| --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------- |
-| Camera serial number (the `serial` of `camera_id`; the model stays)                                                         | Emptied                                                          | Full value     |
-| Device identifier (`device_id`, every register stamp's device, every OR-set `add_id` device)                                | Nil UUID; OR-set elements re-issued under it, tombstones dropped | Full value     |
-| Session ID                                                                                                                  | Nil UUID                                                         | Full value     |
-| Edit history (the `superseded` log of every LWW register: prior captions, capture times, flags, locations, region versions) | Emptied; only each register's current value leaves               | Retained       |
-| GPS coordinates (`gps` and every `gps_user` value, superseded ones included when the history is retained)                   | Snapped to a 1,000 m grid (X10)                                  | Full precision |
-| Personal contact tags (faces matched to a known person)                                                                     | Stripped with `regions`, the only field that names a face        | Retained       |
-| Image regions and their labels (`regions`)                                                                                  | Stripped                                                         | Retained       |
-| Original file name (`original_filename`)                                                                                    | Stripped when sharing, the share preset included; else kept (N5) | Retained       |
-| Sensitive-content flag (`sensitivity_ai`)                                                                                   | Stripped; the recipient's client may flag it again               | Retained       |
+| Field                                                                                                                       | Default on export                                                                                     | Opt-in retains                                     |
+| --------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| Camera serial number (the `serial` of `camera_id`; the model stays)                                                         | Emptied                                                                                               | Full value                                         |
+| Device identifier (`device_id`, every register stamp's device, every OR-set `add_id` device)                                | Nil UUID; OR-set elements re-issued under it, tombstones dropped                                      | Full value                                         |
+| Session ID                                                                                                                  | Nil UUID                                                                                              | Full value                                         |
+| Edit history (the `superseded` log of every LWW register: prior captions, capture times, flags, locations, region versions) | Emptied; only each register's current value leaves                                                    | Retained                                           |
+| GPS coordinates (`gps` and every `gps_user` value, superseded ones included when the history is retained)                   | Snapped to a 1,000 m grid (X10)                                                                       | Full precision                                     |
+| Personal contact tags (faces matched to a known person)                                                                     | Stripped with `regions`, the only field that names a face                                             | Retained                                           |
+| Image regions and their labels (`regions`)                                                                                  | Stripped                                                                                              | Retained                                           |
+| Original file name (`original_filename`)                                                                                    | Stripped when sharing, the share preset included; else kept (N5)                                      | Retained                                           |
+| Edit recipe (`edits`)                                                                                                       | Dropped; where an edited rendering leaves, it leaves in its place                                     | Retained, with the unedited original it applies to |
+| Placeholder (`lqip`)                                                                                                        | Kept while no crop is set; under one, recomputed over the edited frame, or dropped where it cannot be | Retained as stored                                 |
+| Sensitive-content flag (`sensitivity_ai`)                                                                                   | Stripped; the recipient's client may flag it again                                                    | Retained                                           |
 
 - **X2.** `capture_settings`, `video`, `media_subtype` and the camera model identify no one and leave unchanged.
+- **X2.1. Under a crop, what was cropped out stays home.** When an asset's `edits` sets a crop, a share carries the edited renditions and does not name the original unless the user opts in for that share, because the original, a derivative of the unedited frame and an `lqip` of it each show what the crop removed.
 - **X3.** Keys the exporting reader does not know (`_unknown`, at every depth) are always dropped, under every opt-in.
 - **X4.** A copy with anything stripped is unsigned.
 - **X5.** Stripping applies to the exported copy only; the library sidecar is untouched.
@@ -383,7 +386,7 @@ content key  = HKDF-SHA512(ikm = settings_key, salt = settings_doc_id || nonce, 
 ## Known Gaps
 
 - A capture whose EXIF has a local time and no offset cannot be stored faithfully: `capture_timestamp` is an RFC 3339 instant, so import falls back to the import clock (`capsule-library/src/lifecycle/import.rs`, `folded_capture`). The sidecar needs a floating form before the format freeze.
-- `edits` and the batch time corrections are not implemented.
+- `edits` and the batch time corrections are not implemented ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)), so the `edits` and `lqip` rows and X2.1 have nothing to act on: an `edits` value is an unknown key, which X3 drops, and `lqip` leaves whole.
 - The rating register keeps a `superseded` log (`capsule-core/src/metadata/crdt/lww.rs`), where L7 keeps none.
 - Unknown keys nested inside a known value are dropped on re-sign: `SidecarV1` preserves them only at the top level (`capsule-core/src/sidecar/sidecar_v1.rs`), where S2 preserves them at every depth.
 - The privacy strip rounds in degrees (`round_coordinate` in `capsule-core/src/sidecar/export.rs`), not on the X10 grid.

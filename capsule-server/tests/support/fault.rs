@@ -173,6 +173,35 @@ impl AssetIndex for CrashBeforeCommit {
         self.inner.find_references(address)
     }
 
+    fn apply_op_under<'a>(
+        &'a self,
+        op: LifecycleOp,
+        authority: &'a capsule_server::index::authority::WritePrecondition,
+    ) -> capsule_server::index::IndexFuture<'a, OpOutcome> {
+        self.inner.apply_op_under(op, authority)
+    }
+
+    fn issue_receipt<'a>(
+        &'a self,
+        custody: capsule_server::index::Custody<'a>,
+    ) -> capsule_server::index::IndexFuture<
+        'a,
+        Result<
+            capsule_core::crypto::receipts::CustodyReceipt,
+            capsule_server::index::authority::AuthorityFault,
+        >,
+    > {
+        self.faulted(self.inner.issue_receipt(custody))
+    }
+
+    fn restore_under<'a>(
+        &'a self,
+        row: capsule_server::index::AssetRow,
+        authority: &'a capsule_server::index::authority::WritePrecondition,
+    ) -> capsule_server::index::IndexFuture<'a, capsule_server::index::RestoreOutcome> {
+        self.inner.restore_under(row, authority)
+    }
+
     fn apply_op(&self, op: LifecycleOp) -> IndexFuture<'_, OpOutcome> {
         self.inner.apply_op(op)
     }

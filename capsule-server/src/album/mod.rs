@@ -201,6 +201,11 @@ impl InMemoryAlbums {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Every album, with writes held off until the guard drops.
+    pub(crate) fn held(&self) -> std::sync::MutexGuard<'_, BTreeMap<AlbumId, AlbumRecord>> {
+        lock(&self.albums)
+    }
 }
 
 /// Take the lock, recovering from a poisoned mutex.

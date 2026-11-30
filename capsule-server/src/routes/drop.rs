@@ -62,6 +62,7 @@ use crate::drop::{
     Admission, DropContext, InboxEntry, LinkCaps, LinkProvisionOutcome, UploadLinkRecord, deposit,
     is_opaque_id,
 };
+use crate::moderation::{self, ModerationContext, NotActive};
 use crate::routes::upload::{STORAGE_FULL_RETRY, UNAVAILABLE_RETRY, retry_at};
 use crate::store::{
     BlobRole, Clock, OwnerId, UploadId, UploadSessionRecord, UploadSessionStatus, UserId,
@@ -312,6 +313,15 @@ pub enum LinkRejection {
         code: crate::problem::Code,
     },
 
+    /// The account is suspended, which refuses a new upload link (design/moderation.md).
+    #[error("this account is suspended")]
+    #[problem(status = 403, title = "Account suspended")]
+    AccountSuspended {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
     /// A store could not answer.
     #[error("the upload link could not be provisioned")]
     #[problem(status = 500, title = "Internal server error")]
@@ -320,6 +330,17 @@ pub enum LinkRejection {
         #[problem(extension)]
         code: crate::problem::Code,
     },
+}
+
+impl From<NotActive> for LinkRejection {
+    fn from(refusal: NotActive) -> Self {
+        match refusal {
+            NotActive::Suspended => Self::AccountSuspended {
+                code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
+            },
+            NotActive::Unavailable => Self::unavailable(),
+        }
+    }
 }
 
 /// Why a guest's chunk was refused.
@@ -613,6 +634,15 @@ pub enum AdoptRejection {
         code: crate::problem::Code,
     },
 
+    /// The account is suspended, which refuses an adoption (design/moderation.md).
+    #[error("this account is suspended")]
+    #[problem(status = 403, title = "Account suspended")]
+    AccountSuspended {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
     /// A store could not answer.
     #[error("the inbox could not be read")]
     #[problem(status = 500, title = "Internal server error")]
@@ -623,20 +653,34 @@ pub enum AdoptRejection {
     },
 }
 
+impl From<NotActive> for AdoptRejection {
+    fn from(refusal: NotActive) -> Self {
+        match refusal {
+            NotActive::Suspended => Self::AccountSuspended {
+                code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
+            },
+            NotActive::Unavailable => Self::unavailable(),
+        }
+    }
+}
+
 /// Provision an upload link.
 ///
 /// A link is metadata growth: an owner past their quota grace window is refused
 /// `403 error.quota.grace_locked`, and one whose quota the operator suspended
-/// `403 error.quota.suspended`.
+/// `403 error.quota.suspended`. A suspended account is refused
+/// `403 error.moderation.account_suspended`.
 #[kynos::post("/v1/drops/links", operation_id = "provision_link", tag = DropsTag)]
 pub async fn provision_link(
     Auth(credential): Auth<AccessToken>,
     Inject(drops): Inject<DropContext>,
     Inject(quota): Inject<crate::quota::QuotaContext>,
     Inject(activity): Inject<ActivityContext>,
+    Inject(moderation): Inject<ModerationContext>,
     Json(request): Json<ProvisionLinkRequest>,
 ) -> Result<ProvisionLinkReply, LinkRejection> {
     let owner = UserId::new(credential.user.as_str());
+    moderation::require_active(&moderation, &owner, "provision an upload link").await?;
 
     if !is_opaque_id(&request.opaque_id) {
         return Err(LinkRejection::malformed(
@@ -1355,10 +1399,12 @@ pub async fn adopt_drop(
     Inject(drops): Inject<DropContext>,
     Inject(upload): Inject<crate::upload::UploadContext>,
     Inject(attestation): Inject<crate::attestation::AttestationContext>,
+    Inject(moderation): Inject<ModerationContext>,
     Path(path): Path<DropPath>,
     Json(request): Json<AdoptRequest>,
 ) -> Result<Json<AdoptResponse>, AdoptRejection> {
     let owner = UserId::new(credential.user.as_str());
+    moderation::require_active(&moderation, &owner, "adopt a drop").await?;
 
     // `key_mode`'s closed enum (invariant 32). Checked before the claim, so a malformed request
     // does not hold a row it is going to be refused for.
@@ -1527,6 +1573,14 @@ async fn adopt_claimed(
     .map_err(|reject| AdoptRejection::refused(&format!("the manifest is refused: {reject:?}")))?;
 
     let asset_id = crate::store::AssetId::new(&request.asset_id);
+    // What the index transaction decides again (invariant 15).
+    let authority = crate::index::authority::WritePrecondition {
+        uploader: owner.clone(),
+        device,
+        album,
+        owner: owner_id.clone(),
+        protocol_pin,
+    };
 
     // The receipt is keyed by the drop id, which names no asset, so the binding is checked
     // here: a drop whose adoption already committed (its answer lost) has its receipt under
@@ -1556,8 +1610,8 @@ async fn adopt_claimed(
         .reserve(crate::index::PendingAsset {
             asset_id: asset_id.clone(),
             owner_id: owner_id.clone(),
-            album_id: album,
-            protocol_version: protocol_pin,
+            album_id: authority.album.clone(),
+            protocol_version: authority.protocol_pin.clone(),
             crypto_suite_id: request.crypto_suite_id,
             created_at: now,
         })
@@ -1612,12 +1666,14 @@ async fn adopt_claimed(
                 address: entry.address.clone(),
                 size: entry.size,
                 manifest_sha256: None,
+                named: None,
                 amk_version: None,
                 finalized_at: now,
             },
             crate::index::Custody {
                 draft: &draft,
                 signer: attestation.signer(),
+                authority: &authority,
             },
         )
         .await
@@ -1641,13 +1697,13 @@ async fn adopt_claimed(
     }
     match outcome {
         // Recorded, or already held at this exact address: a retried adoption.
-        crate::index::BlobOutcome::Recorded { minted, .. } => {
+        crate::index::BlobOutcome::Recorded { row, minted } => {
             ledger_resolution(
                 attestation,
                 &owner_id,
                 entry,
                 &asset_id,
-                indexed_event(&draft, minted, receipt),
+                indexed_event(&draft, minted.and(row.position()), receipt),
                 now,
             )
             .await;
@@ -1658,7 +1714,7 @@ async fn adopt_claimed(
                 &owner_id,
                 entry,
                 &asset_id,
-                indexed_event(&draft, row.sync_seq, receipt),
+                indexed_event(&draft, row.position(), receipt),
                 now,
             )
             .await;
@@ -1666,9 +1722,20 @@ async fn adopt_claimed(
         // The asset already holds a different original. Re-pointing it would swap the bytes
         // under a signature that still verifies against the old ones, so it is refused and the
         // drop goes back to the inbox.
-        crate::index::BlobOutcome::Conflict => {
+        crate::index::BlobOutcome::Conflict | crate::index::BlobOutcome::NotNamed(_) => {
             tracing::info!(%owner, %asset_id, "an adoption was refused: the asset already holds a different original");
-            let reason = "the asset already holds a different original";
+            let reason = "the asset already holds, or names, a different original";
+            let refused = crate::ledger::LedgerEvent::Refused {
+                upload_id: draft.upload_id.as_str().to_owned(),
+                asset_id: asset_id.as_str().to_owned(),
+                reason: reason.to_owned(),
+            };
+            ledger_resolution(attestation, &owner_id, entry, &asset_id, refused, now).await;
+            return Err(AdoptRejection::refused(reason));
+        }
+        crate::index::BlobOutcome::Unauthorized(fault) => {
+            tracing::info!(%owner, %asset_id, ?fault, "an adoption was refused inside its index transaction");
+            let reason = "the write's authority no longer holds";
             let refused = crate::ledger::LedgerEvent::Refused {
                 upload_id: draft.upload_id.as_str().to_owned(),
                 asset_id: asset_id.as_str().to_owned(),
@@ -1707,13 +1774,14 @@ fn custody_event(draft: &crate::attestation::ReceiptDraft) -> crate::ledger::Led
 /// The owner-ledger entry resolving an adoption's custody entry with what the index committed.
 fn indexed_event(
     draft: &crate::attestation::ReceiptDraft,
-    sync_seq: Option<u64>,
+    position: Option<crate::index::FeedPosition>,
     receipt: Option<capsule_core::crypto::receipts::CustodyReceipt>,
 ) -> crate::ledger::LedgerEvent {
     crate::ledger::LedgerEvent::Indexed {
         upload_id: draft.upload_id.as_str().to_owned(),
         asset_id: draft.asset_id.as_str().to_owned(),
-        sync_seq,
+        sync_seq: position.map(|position| position.owner),
+        album_seq: position.map(|position| position.album),
         receipt: receipt.map(Box::new),
     }
 }

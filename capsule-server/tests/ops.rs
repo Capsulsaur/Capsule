@@ -75,6 +75,7 @@ async fn publish(fixture: &Fixture) -> AssetId {
                     role,
                     address,
                     size: seed.len() as u64,
+                    named: None,
                     amk_version: None,
                     finalized_at: Timestamp::UNIX_EPOCH,
                 },
@@ -809,102 +810,52 @@ async fn a_members_op_is_checked_against_the_members_own_directory() {
     assert_eq!(problem["code"], "error.upload.device_not_authorized");
 }
 
-/// **A suspended account may not write, and a lifecycle op is a write.** `POST /v1/upload`
-/// refuses a suspended uploader, and this surface must too: it is open to every writer member,
-/// not only the owner, so an unchecked suspension is not merely inconsistent. Both principals
-/// are asserted, because the refusal has to be about *standing* and not about ownership.
+/// A suspension removes uploading and sharing and nothing else: the album's owner and a writer
+/// member both keep every lifecycle write, a delete above all, whatever their standing.
 #[tokio::test]
-async fn a_suspended_account_may_not_apply_a_lifecycle_op() {
+async fn a_suspended_account_keeps_every_lifecycle_write() {
     use capsule_server::membership::MemberRole;
     use capsule_server::moderation::{
         ModerationAction, ModerationEvent, ModerationStore as _, Standing,
     };
     use capsule_server::store::UserId;
 
-    // The album's own owner, suspended.
+    async fn suspend(fixture: &Fixture, user: &str) {
+        let since = fixture.clock.now();
+        fixture
+            .moderation
+            .apply(
+                ModerationEvent {
+                    user_id: UserId::new(user),
+                    action: ModerationAction::Suspended,
+                    asset_id: None,
+                    at: since,
+                    reason: None,
+                },
+                Some(Standing::Suspended { since }),
+            )
+            .await
+            .expect("the moderation store applies");
+    }
+
     let fixture = Fixture::working();
     let bearer = token(&fixture).await;
     publish(&fixture).await;
-    let since = fixture.clock.now();
-    fixture
-        .moderation
-        .apply(
-            ModerationEvent {
-                user_id: UserId::new(user().as_str()),
-                action: ModerationAction::Suspended,
-                asset_id: None,
-                at: since,
-                reason: Some("verified report".to_owned()),
-            },
-            Some(Standing::Suspended { since }),
-        )
-        .await
-        .expect("the moderation store applies");
+    suspend(&fixture, user().as_str()).await;
+    let mut prior = created_head();
+    for (action, seed, metadata) in [
+        ("metadata-update", "s1", Some(b"edited".as_slice())),
+        ("delete", "s2", None),
+        ("trash-restore", "s3", None),
+    ] {
+        let body = bundle(&fixture, action, seed, Some(&prior), metadata);
+        apply(&fixture, &bearer, &body, StatusCode::OK).await;
+        prior = manifest_hash(seed);
+    }
 
-    let before = feed(&fixture, &bearer).await;
-    let problem = apply(
-        &fixture,
-        &bearer,
-        &bundle(&fixture, "delete", "suspended", Some(&created_head()), None),
-        StatusCode::FORBIDDEN,
-    )
-    .await;
-    assert_eq!(problem["code"], "error.moderation.account_suspended");
-    assert_eq!(
-        feed(&fixture, &bearer).await,
-        before,
-        "a refused write reaches no feed"
-    );
-
-    // And a writer member, suspended: the standing is the account's, not the album's.
     let (fixture, bob) = with_bob(Some(MemberRole::Writer)).await;
-    let since = fixture.clock.now();
-    fixture
-        .moderation
-        .apply(
-            ModerationEvent {
-                user_id: UserId::new(BOB),
-                action: ModerationAction::Suspended,
-                asset_id: None,
-                at: since,
-                reason: None,
-            },
-            Some(Standing::Suspended { since }),
-        )
-        .await
-        .expect("the moderation store applies");
-    let members = apply(
-        &fixture,
-        &bob,
-        &bobs_delete(&fixture),
-        StatusCode::FORBIDDEN,
-    )
-    .await;
-    assert_eq!(members["code"], "error.moderation.account_suspended");
-}
-
-/// Fail closed: a moderation store that cannot answer "is this account suspended" must not be
-/// read as "no", or an outage becomes a window in which every suspension is lifted.
-#[tokio::test]
-async fn an_unreachable_moderation_store_refuses_the_lifecycle_op() {
-    let fixture = Fixture::working();
-    let bearer = token(&fixture).await;
-    publish(&fixture).await;
-    fixture.moderation.set_unavailable(true);
-
-    apply(
-        &fixture,
-        &bearer,
-        &bundle(
-            &fixture,
-            "delete",
-            "unreachable",
-            Some(&created_head()),
-            None,
-        ),
-        StatusCode::INTERNAL_SERVER_ERROR,
-    )
-    .await;
+    suspend(&fixture, BOB).await;
+    apply(&fixture, &bob, &bobs_delete(&fixture), StatusCode::OK).await;
 }
 
 /// **The owner creates, a writer member deletes, and the write is accepted** — authored by the
@@ -1026,6 +977,7 @@ async fn an_op_is_ledgered_before_the_index_and_its_sequence_after() {
         action: "delete".to_owned(),
         manifest_hash: Some(Hash32::from_hex(&manifest_hash("d1")).expect("a digest")),
         sync_seq,
+        album_seq: sync_seq,
     };
     assert_eq!(
         before.core.event,
@@ -1216,4 +1168,86 @@ async fn the_chain_verifies_after_finalizations_directory_publishes_and_ops() {
         ],
         "one owner, one chain, every producer in the order the server accepted its write"
     );
+}
+
+/// A device revoked after the handler read it and before the op reached the index is refused in
+/// the index transaction: nothing is applied, and no position is recorded for the op.
+#[tokio::test]
+async fn a_device_revoked_after_the_check_is_refused_by_the_index() {
+    use capsule_server::ledger::OwnerLedger as _;
+
+    let fixture = Fixture::working();
+    let bearer = token(&fixture).await;
+    let asset = publish(&fixture).await;
+    let before = fixture.index.read(&asset).await.expect("the index answers");
+    let body = bundle(&fixture, "delete", "late", Some(&created_head()), None);
+
+    fixture.authority.revoke_after_next_lookup();
+    let refused = apply(&fixture, &bearer, &body, StatusCode::BAD_REQUEST).await;
+    assert_eq!(refused["code"], "error.upload.device_not_authorized");
+
+    assert_eq!(
+        fixture.index.read(&asset).await.expect("the index answers"),
+        before
+    );
+    let entries = fixture.ledger.scan(&owner()).await.expect("scan").entries;
+    let recorded = capsule_server::ledger::replay::lifecycle(&entries);
+    assert!(
+        recorded.iter().all(|op| op.sync_seq.is_none()),
+        "{recorded:?}"
+    );
+}
+
+/// A member is told their op's position in the album's numbers, first time and on a replay: the
+/// owner's count what they publish into albums the member cannot see.
+#[tokio::test]
+async fn a_member_is_told_an_ops_position_in_the_albums_numbers() {
+    use capsule_server::membership::MemberRole;
+
+    let (fixture, bob) = with_bob(Some(MemberRole::Writer)).await;
+    let elsewhere = AssetId::new("elsewhere");
+    fixture
+        .index
+        .reserve(PendingAsset {
+            asset_id: elsewhere.clone(),
+            owner_id: owner(),
+            album_id: second_album(),
+            protocol_version: PROTOCOL_VERSION.to_owned(),
+            crypto_suite_id: capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
+            created_at: fixture.clock.now(),
+        })
+        .await
+        .expect("reserve");
+    for (role, seed) in [(BlobRole::Provenance, "ep"), (BlobRole::Metadata, "em")] {
+        fixture
+            .index
+            .record_blob(
+                &elsewhere,
+                BlobRecord {
+                    role,
+                    address: ContentAddress::parse(&support::checksum(seed.as_bytes()))
+                        .expect("an address"),
+                    size: 1,
+                    manifest_sha256: None,
+                    named: None,
+                    amk_version: None,
+                    finalized_at: fixture.clock.now(),
+                },
+            )
+            .await
+            .expect("record");
+    }
+    let body = bobs_delete(&fixture);
+    for replayed in [false, true] {
+        let applied = apply(&fixture, &bob, &body, StatusCode::OK).await;
+        assert_eq!(applied["sync_seq"], 2, "{applied}");
+        assert_eq!(applied["replayed"], replayed);
+    }
+    let row = fixture
+        .index
+        .read(&AssetId::new(ASSET))
+        .await
+        .expect("read")
+        .expect("the row exists");
+    assert_eq!(row.sync_seq, Some(3));
 }

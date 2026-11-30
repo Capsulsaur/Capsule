@@ -50,7 +50,10 @@ use crate::crypto::{CryptoError, kdf, rng};
 /// Format 2 likewise carries an optional `library/attestation-keys.cbor` entry: the library's
 /// pinned attestation-key history, verbatim (#805). Additive again: an older reader hash-checks
 /// it and ignores it, and an artifact without it restores as before.
-pub const ARTIFACT_FORMAT_VERSION: u16 = 2;
+///
+/// Format 3 keys the ledger seal and the MANIFEST MAC apart and stores the ledger's nonce. No
+/// other format is read.
+pub const ARTIFACT_FORMAT_VERSION: u16 = 3;
 
 /// Errors from backup export/restore and recovery.
 #[derive(Debug, Error, PartialEq, Eq)]

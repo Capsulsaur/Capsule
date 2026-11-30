@@ -77,7 +77,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use capsule_core::crypto::hash::Hash32;
-use capsule_core::crypto::provenance::{AssetManifest, ManifestCore};
+use capsule_core::crypto::provenance::{Action, AssetManifest, ManifestCore};
 use capsule_i18n::error_codes;
 use jiff::Timestamp;
 
@@ -87,7 +87,9 @@ use super::replay::{self, Custody, LedgerKeys, Resolution};
 use super::{ChainFault, LedgerError, OwnerLedger};
 use crate::blob::{BlobError, BlobStore, ContentAddress, QuarantineReason};
 use crate::gc::Mode;
-use crate::index::{AssetIndex, AssetRow, AssetState, BlobRef, OpAction, RestoreOutcome};
+use crate::index::{
+    AssetIndex, AssetRow, AssetState, BlobRef, NamedBlobs, OpAction, RestoreOutcome,
+};
 use crate::quota::{PulledDrift, QuotaLimits, QuotaStore};
 use crate::store::{AlbumId, AssetId, BlobRole, Clock, OwnerId, StoreError, UserId};
 
@@ -361,6 +363,8 @@ struct Accumulated {
     /// The account each address's storage is attributed to, from its latest custody entry.
     uploaders: BTreeMap<ContentAddress, UserId>,
     superseded: Vec<ContentAddress>,
+    /// What the chain head names, as the live row carries it.
+    named: NamedBlobs,
     /// The manifest the asset was created under: its album, protocol pin and suite are the
     /// row's for life.
     first: Option<ManifestCore>,
@@ -378,9 +382,31 @@ struct Accumulated {
     /// Whether a replayed manifest failed its device check: the asset is not restored.
     unverified: bool,
     proven: Vec<u64>,
+    /// The album positions recorded beside them. Zero is none: a replay of an op applied before
+    /// albums had positions.
+    proven_album: Vec<u64>,
     unresolved: bool,
     created_at: Option<Timestamp>,
     updated_at: Option<Timestamp>,
+}
+
+impl Accumulated {
+    /// Record a position the ledger proved.
+    fn prove(&mut self, sync_seq: u64, album_seq: Option<u64>) {
+        self.proven.push(sync_seq);
+        self.proven_album.extend(album_seq.filter(|seq| *seq > 0));
+    }
+
+    /// Take the names `core` carries, as the index does when its manifest is applied.
+    fn renamed(&mut self, core: &ManifestCore) {
+        let address = |hash: Hash32| ContentAddress::parse(&hash.to_hex()).ok();
+        if matches!(core.action, Action::Create | Action::Replace) {
+            self.named.original = address(core.ciphertext_hash);
+        }
+        if let Some(metadata) = core.metadata_blob_hash {
+            self.named.metadata = address(metadata);
+        }
+    }
 }
 
 /// One verified ledger entry a rebuild replays, in ledger order.
@@ -516,13 +542,13 @@ async fn rebuild_owner(
             }
             continue;
         };
-        if facts.unresolved || row.sync_seq.is_none() {
+        if facts.unresolved || row.position().is_none() {
             // The ledger cannot prove where this write sits in the owner's sequence, so the
             // owner moves epoch and no reader resumes against the old numbering.
             report.unprovable.push(asset.clone());
             report.epoch_bump_needed = true;
         }
-        if row.sync_seq.is_none() {
+        if row.position().is_none() {
             unnumbered.push((row, facts));
             continue;
         }
@@ -634,8 +660,9 @@ async fn accumulate(
     match record.resolution {
         Resolution::Indexed {
             sync_seq: Some(seq),
-        } => facts.proven.push(seq),
-        Resolution::Indexed { sync_seq: None } | Resolution::Refused => {}
+            album_seq,
+        } => facts.prove(seq, album_seq),
+        Resolution::Indexed { sync_seq: None, .. } | Resolution::Refused => {}
         Resolution::Unresolved => facts.unresolved = true,
     }
     let at = record.received_at.parse::<Timestamp>().ok();
@@ -687,15 +714,18 @@ async fn accumulate(
                     return Ok(());
                 }
                 supersede(facts, &address);
+                facts.renamed(&parsed.core);
                 facts.first.get_or_insert_with(|| parsed.core.clone());
                 facts.head = Some((address.clone(), record.manifest_sha256, parsed.core));
             }
         }
     }
 
-    // A singular role holds one address: a later custody entry for it is a replace, which
-    // re-points it. A plural role accumulates.
-    if crate::index::is_singular(role) {
+    // The provenance role holds one address: a later custody entry for it is a replace, which
+    // re-points it. Every original and metadata blob custody was taken of is kept until the row
+    // is assembled, where the one the chain head names is the one it holds: a blob no manifest
+    // names was refused live, and a replace's member whose manifest never landed was not applied.
+    if role == BlobRole::Provenance {
         facts.blobs.retain(|(held, _), _| *held != role);
     }
     facts.blobs.insert(
@@ -805,7 +835,7 @@ async fn apply_lifecycle(
     // The same op twice — a client retry the index answered as a replay — applies once.
     if *head_address == address {
         if let Some(seq) = op.sync_seq {
-            facts.proven.push(seq);
+            facts.prove(seq, op.album_seq);
         }
         return Ok(());
     }
@@ -830,7 +860,7 @@ async fn apply_lifecycle(
         return Ok(());
     }
     if let Some(seq) = op.sync_seq {
-        facts.proven.push(seq);
+        facts.prove(seq, op.album_seq);
     } else {
         if parsed.core.prior_provenance_hash != head_hash {
             tracing::debug!(%asset, action = %op.action, "an unrecorded op does not chain; the index refused it");
@@ -875,6 +905,7 @@ async fn apply_lifecycle(
         && let Ok(metadata) = ContentAddress::parse(&metadata.to_hex())
     {
         named.insert(metadata.clone());
+        facts.renamed(&parsed.core);
         if !repoint(context, facts, BlobRole::Metadata, &metadata).await? {
             facts.dangling.push(metadata);
         }
@@ -937,7 +968,12 @@ async fn quarantine(
 fn assemble(owner: &OwnerId, asset: &AssetId, facts: &Accumulated) -> Option<AssetRow> {
     let (_, chain_head, core) = facts.head.as_ref()?;
     let first = facts.first.as_ref().unwrap_or(core);
-    let blobs: Vec<BlobRef> = facts.blobs.values().cloned().collect();
+    let blobs: Vec<BlobRef> = facts
+        .blobs
+        .values()
+        .filter(|blob| facts.named.admit(blob.role, &blob.address))
+        .cloned()
+        .collect();
     let row = AssetRow {
         asset_id: asset.clone(),
         owner_id: owner.clone(),
@@ -948,8 +984,11 @@ fn assemble(owner: &OwnerId, asset: &AssetId, facts: &Accumulated) -> Option<Ass
         blobs,
         first_seq: facts.proven.iter().copied().min(),
         sync_seq: facts.proven.iter().copied().max(),
+        album_first_seq: facts.proven_album.iter().copied().min(),
+        album_seq: facts.proven_album.iter().copied().max(),
         chain_head: *chain_head,
         amk_version: u64::from(core.amk_version.0),
+        named: Some(facts.named.clone()),
         superseded: facts.superseded.clone(),
         hold: None,
         retention_until: facts.retention_until.flatten(),
@@ -980,6 +1019,14 @@ async fn compare_or_restore(
             }
             // A finalization landed between the read and the restore.
             RestoreOutcome::Present(existing) => Some(*existing),
+            // A rebuild names no authority: the ledger's own checks are what admit its rows.
+            RestoreOutcome::Unauthorized(fault) => {
+                return Err(StoreError::Rejected {
+                    store: "asset-index",
+                    detail: format!("a rebuild's restore was refused: {fault:?}"),
+                }
+                .into());
+            }
         },
     };
     match existing {

@@ -34,9 +34,25 @@
 //! back to the `create` and the collector counts as referenced, so a partial chain would read as
 //! broken and lose its older manifests to collection. Every blob, the chain's manifests included,
 //! must be in the store, or the answer names what is missing and nothing is written: the client
-//! re-uploads through the transfer protocol. A
-//! deletion is not re-announced: a tombstone is not something a client loses, and restoring one
-//! would need the retention facts a purge may already have acted on.
+//! re-uploads through the transfer protocol.
+//!
+//! # A held delete is re-announced (EP10)
+//!
+//! A rebuild that lost a delete brings the asset back, and only a client holding the delete
+//! knows. So a head that is a deletion restores its row as a tombstone under the retention floor
+//! it signed, with whichever of its metadata and original the store still holds: a delete is
+//! never refused for bytes it makes nobody need.
+//!
+//! # A row that is behind is advanced
+//!
+//! The index may hold the row at an earlier record of the same chain. When the walk back from
+//! the announced head meets the row's head, the records after it are applied in order as the
+//! lifecycle writes they are, each through [`AssetIndex::apply_op_under`] and ledgered as the
+//! ops route ledgers one. A row whose head the walk does not meet holds something this chain
+//! does not descend from and is left alone. A `replace` is an upload, so a stretch holding one is
+//! answered as missing that manifest.
+//!
+//! [`AssetIndex::apply_op_under`]: crate::index::AssetIndex::apply_op_under
 //!
 //! Derivatives are not restored: an asset manifest does not name them. The next push re-attaches
 //! them from the feed's truth.
@@ -60,7 +76,11 @@ use uuid::Uuid;
 
 use crate::attestation::AttestationContext;
 use crate::blob::ContentAddress;
-use crate::index::{AssetRow, AssetState, BlobRef, OpAction, RestoreOutcome};
+use crate::index::authority::WritePrecondition;
+use crate::index::{
+    AssetRow, AssetState, BlobRef, FeedPosition, LifecycleOp, NamedBlobs, OpAction, OpBlob,
+    OpOutcome, RestoreOutcome,
+};
 use crate::ledger::{LedgerEvent, manifest};
 use crate::quota::{QuotaLimits, QuotaStore};
 use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, UserId};
@@ -92,8 +112,6 @@ pub enum Refusal {
     /// One answer for all of them, as the upload gate's `403` is: telling a caller which applied
     /// would make the route an oracle for albums and asset ids it cannot otherwise see.
     Denied,
-    /// The chain head is a deletion, which re-announce does not restore.
-    Deleted,
 }
 
 impl Refusal {
@@ -102,7 +120,6 @@ impl Refusal {
         match self {
             Self::Malformed => error_codes::SYNC_REANNOUNCE_MALFORMED,
             Self::Denied => error_codes::SYNC_REANNOUNCE_DENIED,
-            Self::Deleted => error_codes::SYNC_REANNOUNCE_DELETED,
         }
     }
 }
@@ -110,7 +127,7 @@ impl Refusal {
 /// What re-announcing one manifest did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
-    /// The index lacked the row and now holds it, at `sync_seq`.
+    /// The index lacked the row, or held it behind this head, and now holds it at `sync_seq`.
     Restored {
         /// The asset.
         asset: AssetId,
@@ -217,17 +234,12 @@ pub async fn reannounce(
             "another account signed it",
         ));
     }
-    if head.core.action == Action::Delete {
-        return Ok(refuse(
-            Some(&asset),
-            Refusal::Deleted,
-            "the head is a deletion",
-        ));
-    }
-    let Some(owner) = authorize(context.upload, caller, &album, &head, &asset).await? else {
+    let Some(authority) = authorize(context.upload, caller, &album, &head, &asset).await? else {
         return Ok(refuse(Some(&asset), Refusal::Denied, "no write authority"));
     };
+    let owner = authority.owner.clone();
 
+    let head_hash = hash_bytes(bytes);
     if let Some(row) = context
         .upload
         .index()
@@ -235,10 +247,12 @@ pub async fn reannounce(
         .await
         .map_err(|error| Unavailable(format!("read the asset row: {error}")))?
     {
+        if row.chain_head != Some(head_hash) && row.owner_id == owner && row.album_id == album {
+            return advance(context, &authority, &row, head, bytes).await;
+        }
         return Ok(held(&row, &owner, &album, asset));
     }
 
-    let head_hash = hash_bytes(bytes);
     let chain = match walk(context.upload, head, head_hash).await? {
         Ok(chain) => chain,
         Err(Walk::Missing(address)) => {
@@ -253,6 +267,9 @@ pub async fn reannounce(
         }
     };
 
+    if chain.head().manifest.core.action == Action::Delete {
+        store_manifest(context.upload, &chain.head().address, bytes).await?;
+    }
     let restore = match assemble(context.upload, &owner, &album, &asset, &chain).await? {
         Ok(restore) => restore,
         Err(missing) => {
@@ -261,10 +278,11 @@ pub async fn reannounce(
         }
     };
 
-    commit(context, caller, &owner, &album, &asset, &chain, restore).await
+    commit(context, &authority, &asset, &chain, restore).await
 }
 
-/// Invariants 6 and 7 for the caller, and the namespace the row files under.
+/// Invariants 6 and 7 for the caller: the authority the restore's transaction decides again,
+/// which names the namespace the row files under.
 ///
 /// `None` is a refusal.
 async fn authorize(
@@ -273,7 +291,7 @@ async fn authorize(
     album: &AlbumId,
     head: &AssetManifest,
     asset: &AssetId,
-) -> Result<Option<OwnerId>, Unavailable> {
+) -> Result<Option<WritePrecondition>, Unavailable> {
     let access = upload
         .authority()
         .album_write_access(caller, album)
@@ -299,7 +317,13 @@ async fn authorize(
         .map_err(|error| Unavailable(error.to_string()))?;
     let signed_at = head.core.timestamp.parse::<Timestamp>().ok();
     match (added_at, signed_at) {
-        (Some(added_at), Some(signed_at)) if added_at <= signed_at => Ok(Some(owner_id)),
+        (Some(added_at), Some(signed_at)) if added_at <= signed_at => Ok(Some(WritePrecondition {
+            uploader: caller.clone(),
+            device: head.core.created_by_device,
+            album: album.clone(),
+            owner: owner_id,
+            protocol_pin,
+        })),
         _ => {
             tracing::debug!(%asset, "the signing device is not in the caller's directory at the manifest's time");
             Ok(None)
@@ -459,6 +483,13 @@ async fn assemble(
         .map(|walked| &walked.address)
         .chain([&metadata, &original])
         .collect();
+    // A tombstone needs none of the bytes its live asset did.
+    let deleted = head.manifest.core.action == Action::Delete;
+    let retention_until = if deleted {
+        retention_floor(&head.manifest)
+    } else {
+        None
+    };
     let mut missing = Vec::new();
     let mut sizes = std::collections::BTreeMap::new();
     for address in wanted {
@@ -473,6 +504,9 @@ async fn assemble(
         {
             Some(stat) => {
                 sizes.insert(address.clone(), stat.size);
+            }
+            None if deleted && [&metadata, &original].contains(&address) => {
+                tracing::info!(%asset, %address, "a re-announced delete names bytes the store no longer holds");
             }
             None => missing.push(address.clone()),
         }
@@ -491,6 +525,7 @@ async fn assemble(
         blob(BlobRole::Metadata, &metadata),
         blob(BlobRole::Original, &original),
     ];
+    blobs.retain(|blob| sizes.contains_key(&blob.address));
     blobs.sort_by(|a, b| (a.role, a.address.as_str()).cmp(&(b.role, b.address.as_str())));
     let now = upload.clock().now();
     let core = &head.manifest.core;
@@ -500,12 +535,22 @@ async fn assemble(
         album_id: album.clone(),
         protocol_version: core.protocol_version.clone(),
         crypto_suite_id: core.crypto_suite_id,
-        state: AssetState::Visible,
+        state: if deleted {
+            AssetState::Tombstoned
+        } else {
+            AssetState::Visible
+        },
         blobs,
         first_seq: None,
         sync_seq: None,
+        album_first_seq: None,
+        album_seq: None,
         chain_head: Some(head.hash),
         amk_version: u64::from(core.amk_version.0),
+        named: Some(NamedBlobs {
+            original: Some(original.clone()),
+            metadata: Some(metadata.clone()),
+        }),
         // Oldest first, and never the head itself, which is the row's provenance blob.
         superseded: chain.walked[1..]
             .iter()
@@ -513,7 +558,7 @@ async fn assemble(
             .map(|walked| walked.address.clone())
             .collect(),
         hold: None,
-        retention_until: None,
+        retention_until,
         created_at: now,
         updated_at: now,
     };
@@ -522,12 +567,191 @@ async fn assemble(
         custody: chain
             .through_base()
             .map(|walked| blob(BlobRole::Provenance, &walked.address))
-            .chain([
-                blob(BlobRole::Metadata, &metadata),
-                blob(BlobRole::Original, &original),
-            ])
+            .chain(
+                [
+                    blob(BlobRole::Metadata, &metadata),
+                    blob(BlobRole::Original, &original),
+                ]
+                .into_iter()
+                .filter(|blob| sizes.contains_key(&blob.address)),
+            )
             .collect(),
     }))
+}
+
+/// The retention floor a `delete` signed, when it signs a readable one. Absent is never purged.
+fn retention_floor(delete: &AssetManifest) -> Option<Timestamp> {
+    delete
+        .core
+        .retention_until
+        .as_deref()
+        .and_then(|until| until.parse().ok())
+}
+
+/// Put the manifest the client sent at its address, as the ops route does: unreferenced bytes
+/// are the collector's, so a later refusal leaves nothing a client can see.
+async fn store_manifest(
+    upload: &UploadContext,
+    address: &ContentAddress,
+    bytes: &[u8],
+) -> Result<(), Unavailable> {
+    upload
+        .blobs()
+        .put(address, bytes)
+        .await
+        .map(|_| ())
+        .map_err(|error| Unavailable(format!("store a manifest: {error}")))
+}
+
+/// Bring a row up to the announced head by applying the records after the row's own.
+async fn advance(
+    context: Reannounce<'_>,
+    authority: &WritePrecondition,
+    row: &AssetRow,
+    head: AssetManifest,
+    bytes: &[u8],
+) -> Result<Answer, Unavailable> {
+    let asset = row.asset_id.clone();
+    let chain = match walk(context.upload, head, hash_bytes(bytes)).await? {
+        Ok(chain) => chain,
+        Err(Walk::Missing(address)) => {
+            return Ok(Answer::MissingBlobs {
+                asset,
+                missing: vec![address],
+            });
+        }
+        Err(Walk::Malformed(reason)) => {
+            return Ok(refuse(Some(&asset), Refusal::Malformed, reason));
+        }
+    };
+    let Some(behind) = chain
+        .walked
+        .iter()
+        .position(|walked| row.chain_head == Some(walked.hash))
+    else {
+        tracing::info!(%asset, "the row's head is not in the announced chain; left as it is");
+        return Ok(Answer::AlreadyIndexed { asset });
+    };
+
+    // Everything that could stop the stretch half-way for a reason the client can act on is
+    // asked before the first record is applied.
+    let stretch: Vec<&Walked> = chain.walked[..behind].iter().rev().collect();
+    let mut ops = Vec::with_capacity(stretch.len());
+    for walked in stretch {
+        let core = &walked.manifest.core;
+        let action = match core.action {
+            Action::Delete => OpAction::Delete,
+            Action::TrashRestore => OpAction::TrashRestore,
+            Action::MetadataUpdate => OpAction::MetadataUpdate,
+            Action::DerivativeAdd | Action::DerivativeReplace => OpAction::Derivative,
+            Action::Create | Action::Replace => {
+                return Ok(Answer::MissingBlobs {
+                    asset,
+                    missing: vec![walked.address.clone()],
+                });
+            }
+        };
+        let metadata = match core.metadata_blob_hash {
+            Some(hash) if action == OpAction::MetadataUpdate => {
+                let address = address_of(hash)?;
+                let stat = context.upload.blobs().stat(&address).await;
+                match stat.map_err(|error| Unavailable(format!("stat a metadata blob: {error}")))? {
+                    Some(stat) => Some(OpBlob {
+                        address,
+                        size: stat.size,
+                    }),
+                    None => {
+                        return Ok(Answer::MissingBlobs {
+                            asset,
+                            missing: vec![address],
+                        });
+                    }
+                }
+            }
+            _ => None,
+        };
+        ops.push((walked, action, metadata));
+    }
+
+    store_manifest(context.upload, &chain.head().address, bytes).await?;
+    let ledger = context.attestation.ledger();
+    let signer = context.attestation.signer();
+    let mut position = row.position();
+    for (walked, action, metadata) in ops {
+        let core = &walked.manifest.core;
+        let event = |position: Option<FeedPosition>| LedgerEvent::Lifecycle {
+            asset_id: asset.as_str().to_owned(),
+            action: action.as_str().to_owned(),
+            manifest_hash: Some(walked.hash),
+            sync_seq: position.map(|position| position.owner),
+            album_seq: position.map(|position| position.album),
+        };
+        let now = context.upload.clock().now();
+        let size = context
+            .upload
+            .blobs()
+            .stat(&walked.address)
+            .await
+            .map_err(|error| Unavailable(format!("stat a manifest: {error}")))?
+            .map_or(0, |stat| stat.size);
+        ledger
+            .append(&authority.owner, event(None), now, signer)
+            .await
+            .map_err(|error| Unavailable(format!("ledger a lifecycle op: {error}")))?;
+        let op = LifecycleOp {
+            asset_id: asset.clone(),
+            owner_id: authority.owner.clone(),
+            album_id: authority.album.clone(),
+            action,
+            manifest_hash: walked.hash,
+            prior_provenance_hash: core.prior_provenance_hash,
+            amk_version: u64::from(core.amk_version.0),
+            provenance: OpBlob {
+                address: walked.address.clone(),
+                size,
+            },
+            metadata,
+            original: None,
+            retention_until: retention_floor(&walked.manifest),
+            at: now,
+        };
+        let outcome = context
+            .upload
+            .index()
+            .apply_op_under(op, authority)
+            .await
+            .map_err(|error| Unavailable(format!("apply a re-announced record: {error}")))?;
+        position = match &outcome {
+            OpOutcome::Applied { row, .. } => row.position(),
+            OpOutcome::Replayed {
+                sync_seq,
+                album_seq,
+            } => Some(FeedPosition {
+                owner: *sync_seq,
+                album: *album_seq,
+            }),
+            // Another write moved the row: whoever made it holds a newer record.
+            OpOutcome::StaleChain { .. } => return Ok(Answer::AlreadyIndexed { asset }),
+            OpOutcome::AmkRegressed { .. }
+            | OpOutcome::RetentionElapsed { .. }
+            | OpOutcome::Unauthorized(_)
+            | OpOutcome::NotFound => {
+                tracing::info!(%asset, ?outcome, "a re-announced record was refused by the index");
+                return Ok(refuse(
+                    Some(&asset),
+                    Refusal::Denied,
+                    "the index refused it",
+                ));
+            }
+        };
+        append_best_effort(context, &authority.owner, event(position)).await;
+    }
+    tracing::info!(%asset, behind, ?position, "advanced an index row to a re-announced head");
+    let owns = authority.uploader.as_str() == authority.owner.as_str();
+    Ok(Answer::Restored {
+        asset,
+        sync_seq: position.map(|position| position.told_to(owns)),
+    })
 }
 
 /// The lifecycle token a manifest after the metadata-bearing one is ledgered under, as the ops
@@ -545,13 +769,12 @@ fn op_token(action: Action) -> Option<&'static str> {
 /// Ledger, restore, resolve, attribute.
 async fn commit(
     context: Reannounce<'_>,
-    caller: &UserId,
-    owner: &OwnerId,
-    album: &AlbumId,
+    authority: &WritePrecondition,
     asset: &AssetId,
     chain: &Chain,
     restore: Restore,
 ) -> Result<Answer, Unavailable> {
+    let (caller, owner, album) = (&authority.uploader, &authority.owner, &authority.album);
     let ledger = context.attestation.ledger();
     let signer = context.attestation.signer();
     let clock = context.upload.clock();
@@ -593,9 +816,23 @@ async fn commit(
     let outcome = context
         .upload
         .index()
-        .restore(restore.row.clone())
+        .restore_under(restore.row.clone(), authority)
         .await
         .map_err(|error| Unavailable(format!("restore the row: {error}")))?;
+    if let RestoreOutcome::Unauthorized(fault) = outcome {
+        append_best_effort(
+            context,
+            owner,
+            LedgerEvent::Refused {
+                upload_id: reannounce_id,
+                asset_id: asset.as_str().to_owned(),
+                reason: "the write's authority no longer holds".to_owned(),
+            },
+        )
+        .await;
+        tracing::info!(%asset, ?fault, "a re-announce was refused inside its index transaction");
+        return Ok(refuse(Some(asset), Refusal::Denied, "no write authority"));
+    }
     if let RestoreOutcome::Present(existing) = outcome {
         // A finalization or another device's re-announce landed between the read and the
         // restore. The custody entries are resolved as refused, so a rebuild does not replay
@@ -613,8 +850,8 @@ async fn commit(
         return Ok(held(&existing, owner, album, asset.clone()));
     }
 
-    let sync_seq = match context.upload.index().read(asset).await {
-        Ok(row) => row.and_then(|row| row.sync_seq),
+    let position = match context.upload.index().read(asset).await {
+        Ok(row) => row.and_then(|row| row.position()),
         Err(error) => {
             tracing::error!(%error, %asset, "the restored row could not be read back for its position");
             None
@@ -626,28 +863,29 @@ async fn commit(
         LedgerEvent::Indexed {
             upload_id: reannounce_id,
             asset_id: asset.as_str().to_owned(),
-            sync_seq,
+            sync_seq: position.map(|position| position.owner),
+            album_seq: position.map(|position| position.album),
             receipt: None,
         },
     )
     .await;
-    for event in lifecycle_events(chain, sync_seq) {
+    for event in lifecycle_events(chain, position) {
         append_best_effort(context, owner, event).await;
     }
     attribute(context, caller, &restore.row).await;
-    tracing::info!(%asset, %owner, ?sync_seq, walked = chain.walked.len(), "restored an index row from a re-announced manifest");
+    tracing::info!(%asset, %owner, ?position, walked = chain.walked.len(), "restored an index row from a re-announced manifest");
     Ok(Answer::Restored {
         asset: asset.clone(),
-        sync_seq,
+        sync_seq: position.map(|position| position.told_to(caller.as_str() == owner.as_str())),
     })
 }
 
 /// One lifecycle entry per manifest after the metadata-bearing one, oldest first, carrying
-/// `sync_seq` once the restore has minted one.
+/// `position` once the restore has minted one.
 ///
 /// A manifest's hash is the next one's `prior_provenance_hash`, which is how the walk read it;
 /// the head's is the hash of the bytes the client sent.
-fn lifecycle_events(chain: &Chain, sync_seq: Option<u64>) -> Vec<LedgerEvent> {
+fn lifecycle_events(chain: &Chain, position: Option<FeedPosition>) -> Vec<LedgerEvent> {
     chain
         .after_base()
         .filter_map(|walked| {
@@ -655,7 +893,8 @@ fn lifecycle_events(chain: &Chain, sync_seq: Option<u64>) -> Vec<LedgerEvent> {
                 asset_id: walked.manifest.core.file_id.to_string(),
                 action: action.to_owned(),
                 manifest_hash: Some(walked.hash),
-                sync_seq,
+                sync_seq: position.map(|position| position.owner),
+                album_seq: position.map(|position| position.album),
             })
         })
         .collect()

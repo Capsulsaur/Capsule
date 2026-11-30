@@ -23,8 +23,9 @@
 //! It is refused with its own code, `409 error.sync.cursor_stale`, because the client's recovery
 //! differs from a forged cursor's in one way that matters: it drops its anti-rewind high-water
 //! marks too, since the rebuilt numbering may sit below them, and it keeps everything it holds.
-//! The refusal names no epoch; the client starts from an empty cursor, which is valid in every
-//! epoch.
+//! The refusal and every page name the epoch, and the client accepts only one above the epoch it
+//! holds: the number alone proves nothing, since the server states it, so what a resync delivers
+//! is also judged against the per-asset heads the client kept.
 //!
 //! # A peer reads the same page
 //!
@@ -124,9 +125,9 @@ pub struct SyncQuery {
     pub page_size: Option<u32>,
     /// One album's page rather than the caller's own feed.
     ///
-    /// For the album's owner or any account on its current roster. Positions are the owner's
-    /// sequence numbers filtered to the album, and the cursor is bound to `(caller, album)`, so
-    /// it cannot be presented on the caller's own feed or on another album. Absent: the caller's
+    /// For the album's owner or any account on its current roster. Positions are the album's own
+    /// sequence numbers, which nothing outside the album consumes, and the cursor is bound to
+    /// `(caller, album)`, so it cannot be presented on the caller's own feed or on another album. Absent: the caller's
     /// own library, as before.
     pub album_id: Option<String>,
 }
@@ -174,8 +175,9 @@ pub struct SyncEntry {
     /// The album's pinned protocol date. A client refuses an entry above its own maximum
     /// rather than applying it partially.
     pub protocol_version: String,
-    /// The entry's position. Strictly increasing within a page, and therefore within any album
-    /// the page touches.
+    /// The entry's position: the owner's sequence number on the owner's own feed, the album's on
+    /// an album page. Strictly increasing within a page, and therefore within any album the page
+    /// touches; the two numberings are not comparable.
     pub sync_seq: u64,
     /// What this is to the client that asked.
     pub change: WireChangeKind,
@@ -234,9 +236,15 @@ pub struct SyncPageResponse {
     pub next_cursor: String,
     /// Whether the server holds changes beyond this page.
     ///
-    /// Answered from the owner's high-water mark rather than by fetching one more entry, so a
+    /// Answered from the feed's high-water mark rather than by fetching one more entry, so a
     /// caught-up client is told so without paying for a page it will not receive.
     pub has_more: bool,
+    /// The sync epoch of the library the page is read from (#697).
+    ///
+    /// A client keeps it, and accepts a page of another epoch only after a resync to a higher
+    /// one: an epoch never goes back. Absent reads as 0, the epoch every library starts in.
+    #[serde(default)]
+    pub sync_epoch: u64,
 }
 
 // ===========================================================================================
@@ -262,10 +270,14 @@ pub enum SyncRejection {
     /// The cursor is authentic but was minted before the owner's sync epoch moved (#697).
     ///
     /// The client drops its cursor and its high-water marks, resyncs from an empty cursor, and
-    /// discards nothing it holds.
+    /// discards nothing it holds: an entry that does not descend from the head it holds is not
+    /// applied.
     #[error("the sync cursor predates a rebuild of this library")]
     #[problem(status = 409, title = "Stale sync cursor")]
     CursorStale {
+        /// The epoch the library is in now. A client resyncs only to one above its own.
+        #[problem(extension)]
+        sync_epoch: u64,
         /// The stable catalog code.
         #[problem(extension)]
         code: crate::problem::Code,
@@ -344,8 +356,9 @@ impl SyncRejection {
     }
 
     /// The cursor predates the owner's current sync epoch.
-    fn cursor_stale() -> Self {
+    fn cursor_stale(sync_epoch: u64) -> Self {
         Self::CursorStale {
+            sync_epoch,
             code: error_codes::SYNC_CURSOR_STALE.into(),
         }
     }
@@ -505,7 +518,7 @@ pub async fn sync_feed(
                 epoch,
                 "a sync cursor from before a rebuild was refused; the client will resync from zero"
             );
-            return Err(SyncRejection::cursor_stale());
+            return Err(SyncRejection::cursor_stale(epoch));
         }
         // An epoch this owner has not reached. The server never minted it, so it is a cursor
         // from another deployment's database under the same key: invalid, not stale.
@@ -577,6 +590,7 @@ pub async fn sync_feed(
         // Strictly greater: `position == head` is a caught-up client, and telling it otherwise
         // would make every idle client poll one extra time forever.
         has_more: head > position,
+        sync_epoch: epoch,
     }))
 }
 
@@ -640,7 +654,7 @@ async fn peer_album_access(
 /// # A member's page starts at the album's beginning, not at their `granted_epoch` (#525)
 ///
 /// Deliberately. The membership's `granted_epoch` is an AMK epoch, and nothing maps it to a feed
-/// position: positions are the owner's sequence numbers, and the only epoch a row carries is the
+/// position: positions are the album's sequence numbers, and the only epoch a row carries is the
 /// one its *latest* manifest was written under, so "entries at or after the grant" would hide an
 /// old asset until somebody next touched it. More to the point, hiding them is not what the
 /// album's history policy asks for under either setting ([MLS — History Delivery]): *full

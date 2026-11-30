@@ -29,7 +29,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use thiserror::Error;
 
 /// The schema version this build writes.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// A statement in a migration step, and the condition it runs under. Declarative, so a step's
 /// whole behaviour is data and can be fingerprinted.
@@ -157,8 +157,26 @@ const STEP_0_TO_1: Step = Step {
     ],
 };
 
+/// What a resync is judged by: the sync epoch the cursor belongs to, whether a resync to it is
+/// still draining, and the chain head each asset was last landed at. All null or off for a store
+/// from before them: the next page states its epoch, and an asset with no head held takes the one
+/// the feed serves.
+const SYNC_CONTINUITY: &str = "
+ALTER TABLE sync_cursor ADD COLUMN epoch BIGINT;
+ALTER TABLE sync_cursor ADD COLUMN resyncing BOOLEAN NOT NULL DEFAULT 0;
+ALTER TABLE synced_assets ADD COLUMN head BLOB;
+";
+
+/// v1 → v2: the sync store keeps the epoch it is in and the heads a resync may not take back.
+const STEP_1_TO_2: Step = Step {
+    from: 1,
+    to: 2,
+    name: "v1_to_v2_sync_continuity",
+    ddl: &[Ddl::Always(SYNC_CONTINUITY)],
+};
+
 /// Every shipped step, in ascending order. Append only.
-pub(crate) const STEPS: &[Step] = &[STEP_0_TO_1];
+pub(crate) const STEPS: &[Step] = &[STEP_0_TO_1, STEP_1_TO_2];
 
 /// The sea-orm migrations an adopted database may list, and the tables each one created that
 /// must still be there. The first created only the dormant tables adoption drops; the last added

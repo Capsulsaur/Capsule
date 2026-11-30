@@ -427,7 +427,8 @@ fn an_older_backup_or_peer_copy_never_resurrects_a_purged_asset() {
 
     let added = ws
         .import_backup(&archive, b"pw", &ws.exporter_verifying_key())
-        .unwrap();
+        .unwrap()
+        .added;
     assert_eq!(added, 0);
     assert!(ws.asset(&ids[0]).is_none());
 
@@ -438,7 +439,9 @@ fn an_older_backup_or_peer_copy_never_resurrects_a_purged_asset() {
             .restore(capsule_core::backup::RestoreMode::Commit, &BTreeMap::new())
             .unwrap()
             .applied;
-    let refused = ws.apply_peer_restored(&restored[0]).unwrap_err();
+    let refused = ws
+        .apply_peer_restored(&restored[0], &ws.directory.clone())
+        .unwrap_err();
     assert!(matches!(refused, LifecycleError::Purged(id) if id == ids[0]));
     assert!(ws.asset(&ids[0]).is_none());
 }

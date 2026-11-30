@@ -180,6 +180,15 @@ pub enum RosterRejection {
         code: crate::problem::Code,
     },
 
+    /// The account is suspended, which refuses a roster that adds a member or raises a role (design/moderation.md).
+    #[error("this account is suspended")]
+    #[problem(status = 403, title = "Account suspended")]
+    AccountSuspended {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
     /// A collaborator could not answer.
     #[error("the roster could not be recorded")]
     #[problem(status = 500, title = "Internal server error")]
@@ -289,6 +298,9 @@ fn decode(
 }
 
 /// Publish the caller's roster for one of their albums.
+///
+/// A suspended account is refused a roster that adds a member or raises a role,
+/// `403 error.moderation.account_suspended`; one that only removes members is admitted.
 #[kynos::put(
     "/v1/albums/{album_id}/roster",
     operation_id = "publish_album_roster",
@@ -363,7 +375,8 @@ pub async fn publish_album_roster(
         .collect();
     let outcome = membership
         .members()
-        .apply_roster(
+        .apply_roster_by(
+            &user,
             RosterRecord {
                 album_id: album.clone(),
                 roster_version: signed.roster.roster_version,
@@ -425,6 +438,12 @@ pub async fn publish_album_roster(
                 current_version,
                 max_version,
                 code: error_codes::ALBUM_ROSTER_VERSION_LEAP.into(),
+            })
+        }
+        RosterOutcome::Suspended => {
+            tracing::info!(%user, %album, "a roster was refused: it grants access and the account is suspended");
+            Err(RosterRejection::AccountSuspended {
+                code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
             })
         }
         RosterOutcome::EpochRegressed {

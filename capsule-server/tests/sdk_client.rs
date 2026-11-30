@@ -115,6 +115,7 @@ async fn record(fixture: &Fixture, asset: &AssetId, role: BlobRole, address: &Co
                 address: address.clone(),
                 size: 32,
                 manifest_sha256: None,
+                named: None,
                 amk_version: None,
                 finalized_at: Timestamp::UNIX_EPOCH,
             },
@@ -238,7 +239,7 @@ async fn after_an_epoch_bump_the_sdk_sees_a_stale_cursor_and_resyncs_from_zero()
         .expect_err("a cursor from the old epoch is refused");
     assert!(error.is_stale_cursor(), "got {error:?}");
 
-    state.reset_for_resync();
+    state.begin_resync(1).expect("the epoch rose");
     let page = consumer
         .pull_into(&mut state, 10)
         .await
@@ -259,9 +260,10 @@ async fn after_an_epoch_change_the_sdk_reannounces_what_the_feed_lost_and_the_in
     // holds a manifest another account signed. After the stale cursor and the resync, the SDK
     // re-announces what the feed no longer lists: the lost row comes back, the one without
     // blobs is named as missing and nothing is restored, and the foreign one is refused.
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
 
-    use capsule_sdk::sync::reannounce::{HeldManifest, ReannounceOutcome, reannounce_unlisted};
+    use capsule_sdk::sync::reannounce::{HeldManifest, ReannounceOutcome, reannounce_behind};
+    use capsule_sdk::sync::served_head;
 
     let fixture = Fixture::working();
     let survived = publish(&fixture, "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e09").await;
@@ -307,15 +309,18 @@ async fn after_an_epoch_change_the_sdk_reannounces_what_the_feed_lost_and_the_in
         .await
         .expect_err("a cursor from the old epoch is refused");
     assert!(error.is_stale_cursor(), "got {error:?}");
-    state.reset_for_resync();
+    state.begin_resync(1).expect("the epoch rose");
     let page = consumer
         .pull_into(&mut state, 10)
         .await
         .expect("a resync from zero");
-    let listed: HashSet<String> = page
+    let listed: HashMap<String, _> = page
         .entries
         .iter()
-        .map(|entry| String::from_utf8(entry.asset_id.clone()).expect("a utf-8 id"))
+        .map(|entry| {
+            let id = String::from_utf8(entry.asset_id.clone()).expect("a utf-8 id");
+            (id, served_head(entry))
+        })
         .collect();
     assert_eq!(listed.len(), 1);
 
@@ -323,21 +328,25 @@ async fn after_an_epoch_change_the_sdk_reannounces_what_the_feed_lost_and_the_in
         HeldManifest {
             asset_id: "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e09".to_owned(),
             manifest: survived,
+            earlier: HashSet::new(),
         },
         HeldManifest {
             asset_id: lost_id.to_string(),
             manifest: lost.clone(),
+            earlier: HashSet::new(),
         },
         HeldManifest {
             asset_id: gone_id.to_string(),
             manifest: gone,
+            earlier: HashSet::new(),
         },
         HeldManifest {
             asset_id: foreign_id.to_string(),
             manifest: foreign,
+            earlier: HashSet::new(),
         },
     ];
-    let answers = reannounce_unlisted(&consumer, &held, &listed)
+    let answers = reannounce_behind(&consumer, &held, &listed)
         .await
         .expect("the re-announce is answered");
     let by_asset: std::collections::BTreeMap<String, ReannounceOutcome> = answers

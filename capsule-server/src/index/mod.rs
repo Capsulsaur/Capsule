@@ -24,12 +24,16 @@
 //! This port has one sequence per **owner**, and its numbers are allocated from a row the
 //! allocating transaction locks until it commits (`UPDATE … SET next_seq = next_seq + 1 …
 //! RETURNING`). Allocation order is therefore commit order, and the skip window is not
-//! expressible. It also removes the need for the second key: an album's entries are a
-//! *subsequence* of its owner's, and the restriction of a strictly increasing sequence is
-//! strictly increasing, so one number satisfies both the cursor's ordering and the client's
-//! per-album anti-rewind check. The numbers an album sees have gaps; the design contract asks
-//! for monotonicity, never contiguity, and a client that required contiguity would break the
-//! moment a sibling album wrote.
+//! expressible.
+//!
+//! # And one per album, for the album's readers (#1498)
+//!
+//! An album's entries are a subsequence of its owner's, so the owner's numbers would order an
+//! album page too. They would also tell every member, and every peer pulling for one, how much
+//! the owner writes to albums they cannot see. So a write that takes the owner's number takes the
+//! album's in the same transaction, under the album's index lock: the owner's feed and its
+//! cursors carry [`AssetRow::sync_seq`], an album page and its cursors carry
+//! [`AssetRow::album_seq`], and no answer given to anyone but the owner carries the first.
 //!
 //! The cost is honest and worth stating: finalizations **within one library** serialize on that
 //! library's counter row for the length of one `UPDATE`. Across libraries there is no
@@ -56,6 +60,7 @@
 //!   cursor knows whether that was before or after this client last looked.
 //! - **It never hands a row to a caller who did not reserve it.** See [`Reservation::Conflict`].
 
+pub mod authority;
 pub mod conformance;
 pub mod memory;
 pub mod postgres;
@@ -66,6 +71,7 @@ use jiff::Timestamp;
 
 use crate::attestation::{ReceiptDraft, ReceiptSigner};
 use crate::blob::ContentAddress;
+use crate::index::authority::{AuthorityFault, WritePrecondition};
 use crate::ledger::LedgerHead;
 use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, StoreFuture};
 
@@ -167,6 +173,30 @@ pub struct BlobRef {
     pub size: u64,
 }
 
+/// The blobs an asset's manifest names: what its original and metadata slots may hold.
+///
+/// Set when the manifest lands and moved by every op that re-points one of them, so whichever
+/// side of a bundle lands second is compared with the one that landed first (invariant 36's
+/// hash half). Derivatives are not here: an asset manifest does not name them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NamedBlobs {
+    /// The original the manifest commits to.
+    pub original: Option<ContentAddress>,
+    /// The metadata blob the manifest commits to.
+    pub metadata: Option<ContentAddress>,
+}
+
+impl NamedBlobs {
+    /// Whether these names admit `address` in `role`. A role they do not cover is admitted.
+    pub(crate) fn admit(&self, role: BlobRole, address: &ContentAddress) -> bool {
+        match role {
+            BlobRole::Original => self.original.as_ref() == Some(address),
+            BlobRole::Metadata => self.metadata.as_ref() == Some(address),
+            _ => true,
+        }
+    }
+}
+
 /// The durable row an upload session reserves before any byte lands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingAsset {
@@ -211,6 +241,12 @@ pub struct AssetRow {
     /// `None` while the row is [`AssetState::Pending`] — a row nothing can see yet has no place
     /// in the feed, which is what keeps an abandoned half-bundle from consuming a number.
     pub sync_seq: Option<u64>,
+    /// The album sequence number the row was first published at: [`Self::first_seq`] in the
+    /// numbers an album page carries.
+    pub album_first_seq: Option<u64>,
+    /// The album sequence number of the row's most recent publishable change. Present exactly
+    /// when [`Self::sync_seq`] is, and minted with it.
+    pub album_seq: Option<u64>,
     /// The content hash of the last manifest accepted for this asset — invariant 17's
     /// *stored chain head*.
     ///
@@ -227,6 +263,8 @@ pub struct AssetRow {
     /// separate album table would be a second home for the same fact, and the two would
     /// eventually disagree about an album whose newest asset was rolled back.
     pub amk_version: u64,
+    /// The blobs the accepted manifest names. `None` until one has been accepted.
+    pub named: Option<NamedBlobs>,
     /// Every manifest this asset's chain has moved past, oldest first.
     ///
     /// The current manifest is **not** here — it is the [`BlobRole::Provenance`] entry in
@@ -271,7 +309,58 @@ pub struct AssetRow {
     pub updated_at: Timestamp,
 }
 
+/// One change's number in each of the two sequences it has one in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeedPosition {
+    /// In the owner's sequence. Told to the owner only.
+    pub owner: u64,
+    /// In the album's sequence.
+    pub album: u64,
+}
+
+impl FeedPosition {
+    /// The number `reader`, the owner or not, is told.
+    #[must_use]
+    pub fn told_to(self, reader_owns_it: bool) -> u64 {
+        if reader_owns_it {
+            self.owner
+        } else {
+            self.album
+        }
+    }
+}
+
+/// Which sequence a page is read over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sequence {
+    /// The owner's own feed.
+    Owner,
+    /// One album's page.
+    Album,
+}
+
 impl AssetRow {
+    /// The row's position in both sequences, once it has been published.
+    pub fn position(&self) -> Option<FeedPosition> {
+        Some(FeedPosition {
+            owner: self.sync_seq?,
+            album: self.album_seq?,
+        })
+    }
+
+    /// Take `minted` as the row's newest position, and as its first when it had none.
+    pub(crate) fn publish_at(&mut self, minted: FeedPosition) {
+        self.move_to(minted);
+        self.first_seq.get_or_insert(minted.owner);
+        self.album_first_seq.get_or_insert(minted.album);
+    }
+
+    /// Take `minted` as the row's newest position.
+    pub(crate) fn move_to(&mut self, minted: FeedPosition) {
+        self.sync_seq = Some(minted.owner);
+        self.album_seq = Some(minted.album);
+    }
+
     /// The address of the single blob holding `role`, if the asset holds one.
     ///
     /// Meaningful only for the singular roles — [`BlobRole::Original`], [`BlobRole::Metadata`],
@@ -350,6 +439,9 @@ pub struct BlobRecord {
     /// mirrored-fact check reports exactly that — and would understate the album's high-water
     /// mark, which is the maximum over its rows.
     pub amk_version: Option<u64>,
+    /// The blobs the manifest names, for a `provenance` blob, mirrored onto the row as
+    /// [`AssetRow::named`]. `None` for every other role.
+    pub named: Option<NamedBlobs>,
     /// When finalization committed it.
     pub finalized_at: Timestamp,
 }
@@ -390,6 +482,15 @@ pub enum BlobOutcome {
         /// The album's high-water mark the manifest fell below.
         stored: u64,
     },
+    /// The manifest and the blob in this role disagree: one of the two was already held and the
+    /// other is the blob being recorded. Nothing was written.
+    ///
+    /// Decided in the critical section the blob is recorded in, so of a manifest and a blob
+    /// racing each other the second to commit is compared with the first.
+    NotNamed(BlobRole),
+    /// The write's authority no longer holds ([`WritePrecondition`], invariant 15). Nothing was
+    /// written.
+    Unauthorized(AuthorityFault),
     /// There is no row for this asset — it was never reserved, or it was purged.
     NotFound,
 }
@@ -405,6 +506,8 @@ pub struct Custody<'a> {
     pub draft: &'a ReceiptDraft,
     /// The attestation key that signs it.
     pub signer: &'a dyn ReceiptSigner,
+    /// The authority the write is made under, decided again inside the same critical section.
+    pub authority: &'a WritePrecondition,
 }
 
 /// An index outcome, with the custody receipt committed alongside it.
@@ -735,6 +838,8 @@ pub enum OpOutcome {
     Replayed {
         /// The sequence number the first application minted.
         sync_seq: u64,
+        /// The album sequence number minted with it; `0` for one applied before albums had one.
+        album_seq: u64,
     },
     /// Invariant 17: `prior_provenance_hash` is not this asset's chain head.
     StaleChain {
@@ -759,6 +864,10 @@ pub enum OpOutcome {
         /// own signed delete fixed it, so it discloses nothing.
         retention_until: Timestamp,
     },
+    /// The write's authority no longer holds ([`WritePrecondition`], invariant 15). Nothing was
+    /// written. Decided after the replay check, so a retry of an applied op is still
+    /// [`OpOutcome::Replayed`].
+    Unauthorized(AuthorityFault),
     /// No such asset, not this caller's, or not in that album.
     ///
     /// One value for all three, as [`Reservation::Conflict`] is: the asset id is client-chosen,
@@ -779,8 +888,8 @@ pub struct FeedEntry {
     /// The album's pinned protocol date, which the client checks against its own maximum
     /// before applying anything.
     pub protocol_version: String,
-    /// The entry's position in the owner's sequence — strictly increasing within a page, and
-    /// therefore strictly increasing within any album the page touches.
+    /// The entry's position: in the owner's sequence on the owner's own feed, in the album's on
+    /// an album page. Strictly increasing within a page, and within any album the page touches.
     pub sync_seq: u64,
     /// What this is to the reader who asked.
     pub change: ChangeKind,
@@ -823,6 +932,9 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
     /// one event — the same reason [`crate::store::UploadSessionStore::record_range`] is one
     /// call. Splitting them is how the retired server could publish an asset whose sequence
     /// number had not been minted yet.
+    ///
+    /// Decides no authority: no request reaches it. A request's write is
+    /// [`record_blob_with_receipt`](Self::record_blob_with_receipt).
     fn record_blob<'a>(
         &'a self,
         asset: &'a AssetId,
@@ -936,7 +1048,26 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
     /// The retention window ([`restore_refusal`]) is decided in the same critical section, for
     /// the same reason the purge re-checks [`purge_refusal`] under the row lock: a restore and
     /// a purge of one tombstone serialize on that lock, so each sees the other's outcome.
+    ///
+    /// Decides no authority: no request reaches it. A request's op is
+    /// [`apply_op_under`](Self::apply_op_under).
     fn apply_op(&self, op: LifecycleOp) -> IndexFuture<'_, OpOutcome>;
+
+    /// [`apply_op`](Self::apply_op), with `authority` decided in the same critical section
+    /// (invariant 15): an op whose device, album or write membership changed since the route
+    /// read them is [`OpOutcome::Unauthorized`].
+    fn apply_op_under<'a>(
+        &'a self,
+        op: LifecycleOp,
+        authority: &'a WritePrecondition,
+    ) -> IndexFuture<'a, OpOutcome>;
+
+    /// Append a custody receipt for a blob that takes no index row of its own — a `replace`
+    /// member other than its manifest — with the authority decided in the same critical section.
+    fn issue_receipt<'a>(
+        &'a self,
+        custody: Custody<'a>,
+    ) -> IndexFuture<'a, Result<CustodyReceipt, AuthorityFault>>;
 
     /// [`apply_op`](Self::apply_op), with the custody receipt appended in the same critical
     /// section (#693).
@@ -1057,10 +1188,8 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
 
     /// Up to `limit` feed entries in `album` after sequence number `after`, in sequence order.
     ///
-    /// The **owner's** sequence, filtered to one album: positions are the same numbers the
-    /// owner's own feed carries, so they are per-album monotonic exactly as the client's
-    /// anti-rewind mark requires, and gaps are the other albums' entries. A member of the album
-    /// reads this page; the route decides who is one, and hands over the album's owner from
+    /// The **album's** sequence: `after` is a position in it, every entry carries one, and
+    /// nothing outside the album consumes one. A member of the album reads this page; the route decides who is one, and hands over the album's owner from
     /// the album record so the query is bound to the rows that owner filed — the `(owner,
     /// album)` pair is what the index is keyed on, and a row another account filed under the
     /// same album id is not this album's.
@@ -1072,7 +1201,7 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
         limit: usize,
     ) -> IndexFuture<'a, Vec<FeedEntry>>;
 
-    /// The highest sequence number any entry in `album` carries, or `0` for none.
+    /// The highest album sequence number any entry in `album` carries, or `0` for none.
     ///
     /// The album page's caught-up mark. Not the owner's allocator: a member who has seen the
     /// album's last entry is caught up whatever the owner has minted in other albums since.
@@ -1141,8 +1270,8 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
     /// a disagreement and leaves the row as it is, because the ledger and the backup are two
     /// witnesses and the rebuild does not adjudicate between them.
     ///
-    /// The row keeps the `sync_seq` it carries, so clients' cursors stay valid, and the owner's
-    /// allocator is raised to at least that number in the same operation, so the next
+    /// The row keeps the numbers it carries, so clients' cursors stay valid, and the owner's and
+    /// the album's allocators are raised to at least that number in the same operation, so the next
     /// publication cannot re-issue it.
     ///
     /// A row that is not pending and carries **no** `sync_seq` — one whose number the ledger
@@ -1151,6 +1280,14 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
     /// and written later could be minted again by a server still accepting writes between the
     /// two; the allocator cannot.
     fn restore(&self, row: AssetRow) -> IndexFuture<'_, RestoreOutcome>;
+
+    /// [`restore`](Self::restore) on behalf of a client, with `authority` decided in the same
+    /// critical section (invariant 15).
+    fn restore_under<'a>(
+        &'a self,
+        row: AssetRow,
+        authority: &'a WritePrecondition,
+    ) -> IndexFuture<'a, RestoreOutcome>;
 }
 
 /// What restoring a rebuilt row did.
@@ -1160,6 +1297,8 @@ pub enum RestoreOutcome {
     Restored,
     /// A row for the asset already exists, unchanged. Here for the caller to compare.
     Present(Box<AssetRow>),
+    /// The write's authority no longer holds ([`WritePrecondition`]). Nothing was written.
+    Unauthorized(AuthorityFault),
 }
 
 /// The roles an asset may hold exactly one of.
@@ -1193,6 +1332,54 @@ pub(crate) fn create_epoch(row: &AssetRow, blob: &BlobRecord) -> Option<u64> {
         && row.chain_head.is_none()
         && blob.manifest_sha256.is_some();
     blob.amk_version.filter(|_| lands_a_create_manifest)
+}
+
+/// The role recording `blob` against `row` would leave naming one blob and holding another, if
+/// there is one.
+///
+/// Shared by both adapters, and asked for a create's manifest (against what the row holds) and
+/// for an original or metadata blob (against what the row's manifest names).
+pub(crate) fn unnamed_role(row: &AssetRow, blob: &BlobRecord) -> Option<BlobRole> {
+    let lands_a_create_manifest = blob.role == BlobRole::Provenance && row.chain_head.is_none();
+    let unnamed = if lands_a_create_manifest {
+        let named = blob.named.as_ref()?;
+        row.blobs
+            .iter()
+            .find(|held| !named.admit(held.role, &held.address))
+            .map(|held| held.role)
+    } else {
+        let named = row.named.as_ref()?;
+        (!named.admit(blob.role, &blob.address)).then_some(blob.role)
+    };
+    if let Some(role) = unnamed {
+        tracing::info!(
+            asset = %row.asset_id,
+            role = role.as_str(),
+            landing = blob.role.as_str(),
+            "a blob was refused: the asset's manifest names another one in that role"
+        );
+    }
+    unnamed
+}
+
+/// Move `row`'s names to the blobs `op` points it at.
+pub(crate) fn rename(row: &mut AssetRow, op: &LifecycleOp) {
+    if op.original.is_none() && op.metadata.is_none() {
+        return;
+    }
+    // A row whose names are unknown learns them only from an op that names both.
+    let mut named = match (&row.named, &op.original, &op.metadata) {
+        (Some(named), _, _) => named.clone(),
+        (None, Some(_), Some(_)) => NamedBlobs::default(),
+        (None, _, _) => return,
+    };
+    if let Some(original) = &op.original {
+        named.original = Some(original.address.clone());
+    }
+    if let Some(metadata) = &op.metadata {
+        named.metadata = Some(metadata.address.clone());
+    }
+    row.named = Some(named);
 }
 
 /// Point `role` at `address`, replacing whatever it held.
@@ -1231,13 +1418,17 @@ pub(crate) fn set_singular(row: &mut AssetRow, role: BlobRole, blob: &OpBlob) {
 ///
 /// Free function rather than a method so every adapter renders an entry identically: the
 /// [`ChangeKind`] rule in particular is the kind of thing two adapters would drift on.
-pub(crate) fn entry_for(row: &AssetRow, after: u64) -> Option<FeedEntry> {
-    let sync_seq = row.sync_seq?;
+pub(crate) fn entry_for(row: &AssetRow, after: u64, over: Sequence) -> Option<FeedEntry> {
+    let (seq, first_seq) = match over {
+        Sequence::Owner => (row.sync_seq, row.first_seq),
+        Sequence::Album => (row.album_seq, row.album_first_seq),
+    };
+    let sync_seq = seq?;
     let change = match row.state {
         AssetState::Tombstoned => ChangeKind::Deleted,
         // A pending row has no `sync_seq`, so it never reaches here.
         AssetState::Pending | AssetState::Visible => {
-            if row.first_seq.is_some_and(|first| first > after) {
+            if first_seq.is_some_and(|first| first > after) {
                 ChangeKind::Created
             } else {
                 ChangeKind::Updated

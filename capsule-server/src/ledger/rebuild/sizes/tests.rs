@@ -62,6 +62,7 @@ impl Harness {
                 asset,
                 BlobRecord {
                     manifest_sha256: (role == BlobRole::Provenance).then(|| hash_bytes(bytes)),
+                    named: None,
                     amk_version: None,
                     role,
                     address,
@@ -228,6 +229,7 @@ async fn apply_repairs_only_zero_sizes_and_a_rerun_finds_nothing() {
                     })
                     .collect(),
                 sync_seq: None,
+                album_seq: None,
                 ..row.clone()
             })
             .collect::<Vec<_>>()

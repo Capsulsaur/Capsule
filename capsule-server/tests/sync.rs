@@ -86,6 +86,7 @@ async fn record(
                 address: address.clone(),
                 size,
                 manifest_sha256: None,
+                named: None,
                 amk_version: None,
                 finalized_at: Timestamp::UNIX_EPOCH,
             },
@@ -965,7 +966,13 @@ async fn upload(fixture: &Fixture, bearer: &str, role: &str, marker: u8) -> Cont
 /// Upload the default asset's signed manifest — its provenance blob — through a session to
 /// completion, returning its address and bytes.
 async fn upload_manifest(fixture: &Fixture, bearer: &str) -> (ContentAddress, Vec<u8>) {
-    let (request, bytes) = support::provenance_upload(&fixture.clock, |_| {});
+    let (request, bytes) = support::provenance_upload(&fixture.clock, |request| {
+        // The metadata and original blobs the case uploads beside it.
+        request["manifest_envelope"]["metadata_blob_hash"] =
+            support::checksum(&support::payload(0xB2, 8192)).into();
+        request["manifest_envelope"]["original_blob_hash"] =
+            support::checksum(&support::payload(0xC3, 8192)).into();
+    });
     let (first, second) = support::two_chunks(&bytes);
     let id = fixture.open_session_with(&request, bearer).await;
     for (offset, chunk) in [(0_u64, &first), (4096, &second)] {
@@ -1056,13 +1063,13 @@ async fn page_raw(fixture: &Fixture, bearer: &str, query: &str) -> kynos::test::
 }
 
 #[tokio::test]
-async fn a_member_reads_the_albums_page_over_the_owners_sequence() {
+async fn a_member_reads_the_albums_page_over_the_albums_sequence() {
     let fixture = Fixture::working();
     let owner_bearer = bearer(&fixture).await;
     provision(&fixture, &owner_bearer).await;
-    let first = publish_into(&fixture, "shared-1", &album()).await;
+    publish_into(&fixture, "shared-1", &album()).await;
     publish_into(&fixture, "private-1", &second_album()).await;
-    let third = publish_into(&fixture, "shared-2", &album()).await;
+    publish_into(&fixture, "shared-2", &album()).await;
     // After the album's last entry, so the album head and the owner's allocator differ.
     publish_into(&fixture, "private-2", &second_album()).await;
     roster(&fixture, 1, &[(BOB, MemberRole::Reader)]).await;
@@ -1081,8 +1088,8 @@ async fn a_member_reads_the_albums_page_over_the_owners_sequence() {
             .iter()
             .map(|entry| entry["sync_seq"].as_u64().expect("a position"))
             .collect::<Vec<_>>(),
-        vec![first, third],
-        "the owner's sequence, filtered to the album, in order"
+        vec![1, 2],
+        "the album's own sequence, in order"
     );
     assert!(
         entries
@@ -1100,7 +1107,7 @@ async fn a_member_reads_the_albums_page_over_the_owners_sequence() {
         ),
         Ok(Some(capsule_server::sync::CursorPosition {
             epoch: 0,
-            position: third
+            position: 2
         }))
     );
 
@@ -1243,9 +1250,9 @@ async fn the_owner_reads_an_album_page_too_and_it_pages() {
     let fixture = Fixture::working();
     let owner_bearer = bearer(&fixture).await;
     provision(&fixture, &owner_bearer).await;
-    let first = publish_into(&fixture, "shared-1", &album()).await;
+    publish_into(&fixture, "shared-1", &album()).await;
     publish_into(&fixture, "private-1", &second_album()).await;
-    let third = publish_into(&fixture, "shared-2", &album()).await;
+    publish_into(&fixture, "shared-2", &album()).await;
     // After the album's last entry: the owner's allocator is now past the album's head, which
     // is what makes the final `has_more` a statement about the album and not the allocator.
     publish_into(&fixture, "private-2", &second_album()).await;
@@ -1257,7 +1264,7 @@ async fn the_owner_reads_an_album_page_too_and_it_pages() {
         StatusCode::OK,
     )
     .await;
-    assert_eq!(one["entries"][0]["sync_seq"], first);
+    assert_eq!(one["entries"][0]["sync_seq"], 1);
     assert_eq!(
         one["has_more"], true,
         "the album's head is past this position"
@@ -1270,7 +1277,7 @@ async fn the_owner_reads_an_album_page_too_and_it_pages() {
         StatusCode::OK,
     )
     .await;
-    assert_eq!(two["entries"][0]["sync_seq"], third);
+    assert_eq!(two["entries"][0]["sync_seq"], 2);
     assert_eq!(
         two["has_more"], false,
         "the head is the album's last entry, not the owner's allocator, which minted more in \
@@ -1307,4 +1314,61 @@ async fn a_store_that_cannot_answer_the_album_question_is_an_outage() {
     .await;
     assert_eq!(body["code"], "error.sync.unavailable");
     fixture.albums.set_unavailable(false);
+}
+
+/// A member's page does not count what the owner published into albums the member cannot see.
+#[tokio::test]
+async fn a_members_page_does_not_count_the_owners_other_albums() {
+    let fixture = Fixture::working();
+    let owner_bearer = bearer(&fixture).await;
+    provision(&fixture, &owner_bearer).await;
+    roster(&fixture, 1, &[(BOB, MemberRole::Reader)]).await;
+    let bob = fixture.other_bearer(BOB).await;
+    publish_into(&fixture, "shared-1", &album()).await;
+    for n in 0..5 {
+        publish_into(&fixture, &format!("private-{n}"), &second_album()).await;
+    }
+    publish_into(&fixture, "shared-2", &album()).await;
+    let body = page(
+        &fixture,
+        &bob,
+        &format!("album_id={}", album()),
+        StatusCode::OK,
+    )
+    .await;
+    let seqs: Vec<u64> = body["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .map(|entry| entry["sync_seq"].as_u64().expect("a sequence"))
+        .collect();
+    assert_eq!(seqs, [1, 2], "the gap is the owner's private activity");
+}
+
+/// The cursor's payload is readable by whoever holds it, so a member's names the album's position.
+#[tokio::test]
+async fn a_members_cursor_does_not_state_the_owners_position() {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+
+    let fixture = Fixture::working();
+    let owner_bearer = bearer(&fixture).await;
+    provision(&fixture, &owner_bearer).await;
+    roster(&fixture, 1, &[(BOB, MemberRole::Reader)]).await;
+    let bob = fixture.other_bearer(BOB).await;
+    for n in 0..5 {
+        publish_into(&fixture, &format!("private-{n}"), &second_album()).await;
+    }
+    publish_into(&fixture, "shared-1", &album()).await;
+    let body = page(
+        &fixture,
+        &bob,
+        &format!("album_id={}", album()),
+        StatusCode::OK,
+    )
+    .await;
+    let cursor = URL_SAFE_NO_PAD
+        .decode(body["next_cursor"].as_str().expect("a cursor"))
+        .expect("base64url");
+    let position = u64::from_be_bytes(cursor[1..9].try_into().expect("eight bytes"));
+    assert_eq!(position, 1);
 }

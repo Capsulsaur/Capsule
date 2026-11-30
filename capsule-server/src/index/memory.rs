@@ -14,18 +14,20 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::receipts::CustodyReceipt;
 use jiff::Timestamp;
 
+use super::authority::{AuthorityFacts, AuthorityFault, WritePrecondition};
 use super::{
     AssetIndex, AssetRow, AssetState, BlobOutcome, BlobRecord, BlobRef, Custody, FeedEntry,
-    HoldOutcome, IndexFuture, LifecycleOp, OpAction, OpOutcome, PendingAsset, PurgeOutcome,
-    Receipted, Reservation, RestoreOutcome, ServingHold, SizeRepair, entry_for, is_singular,
-    set_singular,
+    FeedPosition, HoldOutcome, IndexFuture, LifecycleOp, OpAction, OpOutcome, PendingAsset,
+    PurgeOutcome, Receipted, Reservation, RestoreOutcome, Sequence, ServingHold, SizeRepair,
+    entry_for, is_singular, set_singular,
 };
 use crate::attestation::InMemoryReceipts;
 use crate::blob::ContentAddress;
 use crate::ledger::LedgerHead;
-use crate::store::{AlbumId, AssetId, BlobRole, OwnerId};
+use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, StoreError};
 
 /// Take a lock, recovering rather than propagating a poisoned one — see
 /// [`crate::store::memory`], which does the same for the same reason.
@@ -44,9 +46,11 @@ struct Inner {
     ///
     /// The whole idempotency store: a replay needs the number the first application minted, and
     /// everything else in the response is derivable from the manifest itself.
-    applied: BTreeMap<Hash32, u64>,
+    applied: BTreeMap<Hash32, FeedPosition>,
     /// The highest sequence number each owner has minted. Absent means none.
     minted: BTreeMap<OwnerId, u64>,
+    /// The highest sequence number each album has minted. Absent means none.
+    album_minted: BTreeMap<(OwnerId, AlbumId), u64>,
     /// Each owner's sync epoch. Absent means 0.
     epochs: BTreeMap<OwnerId, u64>,
     /// Each owner's recorded ledger head. Absent means none was recorded.
@@ -70,19 +74,26 @@ impl Inner {
             .unwrap_or(0)
     }
 
-    fn mint(&mut self, owner: &OwnerId) -> u64 {
-        let next = self
-            .minted
-            .get(owner)
-            .copied()
-            .unwrap_or(0)
-            .saturating_add(1);
-        self.minted.insert(owner.clone(), next);
-        next
+    /// Allocate the next number of `row`'s owner and of its album.
+    fn mint(&mut self, row: &AssetRow) -> FeedPosition {
+        let album = (row.owner_id.clone(), row.album_id.clone());
+        let next = |minted: &mut u64| {
+            *minted = minted.saturating_add(1);
+            *minted
+        };
+        FeedPosition {
+            owner: next(self.minted.entry(row.owner_id.clone()).or_insert(0)),
+            album: next(self.album_minted.entry(album).or_insert(0)),
+        }
     }
 
     /// [`AssetIndex::record_blob`], with the lock already held.
-    fn record(&mut self, asset: &AssetId, blob: BlobRecord) -> BlobOutcome {
+    fn record(
+        &mut self,
+        asset: &AssetId,
+        blob: BlobRecord,
+        authority: Result<(), AuthorityFault>,
+    ) -> BlobOutcome {
         let Some(row) = self.rows.get(asset).cloned() else {
             return BlobOutcome::NotFound;
         };
@@ -94,8 +105,14 @@ impl Inner {
         {
             return BlobOutcome::AlreadyHeld(Box::new(row));
         }
+        if let Err(fault) = authority {
+            return BlobOutcome::Unauthorized(fault);
+        }
         if is_singular(blob.role) && row.blobs.iter().any(|held| held.role == blob.role) {
             return BlobOutcome::Conflict;
+        }
+        if let Some(role) = super::unnamed_role(&row, &blob) {
+            return BlobOutcome::NotNamed(role);
         }
         // Invariant 18 for a create: the manifest landing here publishes its epoch, so it is
         // checked against the album's high-water mark under the same lock `apply_op` reads it
@@ -142,6 +159,7 @@ impl Inner {
             && let Some(manifest_sha256) = blob.manifest_sha256
         {
             row.chain_head = Some(manifest_sha256);
+            row.named = blob.named;
             if let Some(amk_version) = blob.amk_version {
                 row.amk_version = amk_version;
             }
@@ -155,12 +173,10 @@ impl Inner {
             // reference) but publishes nothing: the tombstone is the asset's final word.
             None
         } else if row.is_publishable() {
-            let owner = row.owner_id.clone();
-            let seq = self.mint(&owner);
+            let minted = self.mint(&row);
             row.state = AssetState::Visible;
-            row.sync_seq = Some(seq);
-            row.first_seq = Some(row.first_seq.unwrap_or(seq));
-            Some(seq)
+            row.publish_at(minted);
+            Some(minted.owner)
         } else {
             None
         };
@@ -173,19 +189,23 @@ impl Inner {
     }
 
     /// [`AssetIndex::apply_op`], with the lock already held.
-    fn apply(&mut self, op: LifecycleOp) -> OpOutcome {
+    fn apply(&mut self, op: LifecycleOp, authority: Result<(), AuthorityFault>) -> OpOutcome {
         // Idempotency first, before any invariant: a byte-identical resubmission of an op that
         // has already been applied is not a stale chain, it is the same op arriving twice.
         // Checking 17 first would answer `409` to a client whose only fault was losing an
         // acknowledgement.
-        if let Some(sync_seq) = self.applied.get(&op.manifest_hash).copied() {
+        if let Some(applied) = self.applied.get(&op.manifest_hash).copied() {
+            let sync_seq = applied.owner;
             tracing::info!(
                 asset = %op.asset_id,
                 action = op.action.as_str(),
                 sync_seq,
                 "a lifecycle write was replayed; nothing was written"
             );
-            return OpOutcome::Replayed { sync_seq };
+            return OpOutcome::Replayed {
+                sync_seq,
+                album_seq: applied.album,
+            };
         }
 
         let Some(row) = self.rows.get(&op.asset_id).cloned() else {
@@ -205,6 +225,10 @@ impl Inner {
         // asset, not about which manifest.
         if row.state == AssetState::Pending {
             return OpOutcome::NotFound;
+        }
+
+        if let Err(fault) = authority {
+            return OpOutcome::Unauthorized(fault);
         }
 
         // Invariant 17.
@@ -270,6 +294,7 @@ impl Inner {
         if let Some(original) = &op.original {
             set_singular(&mut row, BlobRole::Original, original);
         }
+        super::rename(&mut row, &op);
         row.chain_head = Some(op.manifest_hash);
         row.amk_version = op.amk_version;
         row.retention_until = match op.action {
@@ -282,10 +307,10 @@ impl Inner {
         };
         row.updated_at = op.at;
 
-        let owner = row.owner_id.clone();
-        let sync_seq = self.mint(&owner);
-        row.sync_seq = Some(sync_seq);
-        self.applied.insert(op.manifest_hash, sync_seq);
+        let minted = self.mint(&row);
+        let sync_seq = minted.owner;
+        row.move_to(minted);
+        self.applied.insert(op.manifest_hash, minted);
         self.rows.insert(op.asset_id.clone(), row.clone());
         tracing::info!(
             asset = %op.asset_id,
@@ -298,6 +323,47 @@ impl Inner {
             sync_seq,
         }
     }
+
+    /// [`AssetIndex::restore`], with the lock already held.
+    fn restore(
+        &mut self,
+        mut row: AssetRow,
+        authority: Result<(), AuthorityFault>,
+    ) -> RestoreOutcome {
+        if let Some(existing) = self.rows.get(&row.asset_id) {
+            return RestoreOutcome::Present(Box::new(existing.clone()));
+        }
+        if let Err(fault) = authority {
+            return RestoreOutcome::Unauthorized(fault);
+        }
+        let album = (row.owner_id.clone(), row.album_id.clone());
+        // What the row carries raises the allocators; what it does not is unprovable and is
+        // numbered by them, under the same lock every publication mints under, so no concurrent
+        // write can be handed the same number.
+        let next = |minted: &mut u64| {
+            *minted = minted.saturating_add(1);
+            *minted
+        };
+        if row.state != AssetState::Pending || row.sync_seq.is_some() {
+            let minted = self.minted.entry(row.owner_id.clone()).or_insert(0);
+            if let Some(seq) = row.sync_seq {
+                *minted = (*minted).max(seq);
+            } else {
+                row.sync_seq = Some(next(minted));
+                row.first_seq = row.sync_seq;
+            }
+            let minted = self.album_minted.entry(album).or_insert(0);
+            if let Some(seq) = row.album_seq {
+                *minted = (*minted).max(seq);
+            } else {
+                row.album_seq = Some(next(minted));
+                row.album_first_seq = row.album_seq;
+            }
+        }
+        tracing::debug!(asset = %row.asset_id, sync_seq = ?row.sync_seq, "restored a rebuilt row");
+        self.rows.insert(row.asset_id.clone(), row);
+        RestoreOutcome::Restored
+    }
 }
 
 /// The deterministic asset index.
@@ -308,6 +374,9 @@ pub struct InMemoryAssetIndex {
     /// lock (#693). Shared with the [`crate::attestation::AttestationContext`] that serves it,
     /// so what the index writes is what the receipt route reads.
     receipts: Arc<InMemoryReceipts>,
+    /// What a request's write has its authority decided on. An index given none refuses every
+    /// such write: there is nothing to decide it on.
+    facts: Option<Arc<dyn AuthorityFacts>>,
 }
 
 impl InMemoryAssetIndex {
@@ -324,7 +393,39 @@ impl InMemoryAssetIndex {
         Self {
             inner: Mutex::default(),
             receipts,
+            facts: None,
         }
+    }
+
+    /// The same index, deciding a request's write authority on `facts`.
+    #[must_use]
+    pub fn with_authority(mut self, facts: Arc<dyn AuthorityFacts>) -> Self {
+        self.facts = Some(facts);
+        self
+    }
+
+    /// Run `write` with the verdict on `authority`, under the facts' locks and then this
+    /// index's own: the order the PostgreSQL adapter takes them in.
+    fn decided<T>(
+        &self,
+        authority: &WritePrecondition,
+        write: impl FnOnce(&mut Inner, Result<(), AuthorityFault>) -> T,
+    ) -> Result<T, StoreError> {
+        let facts = self.facts.as_ref().ok_or_else(|| StoreError::Rejected {
+            store: "asset-index",
+            detail: "this index was given no authority to decide a write on".to_owned(),
+        })?;
+        let mut write = Some(write);
+        let mut written = None;
+        facts.while_held(authority, &mut |verdict| {
+            if let Some(write) = write.take() {
+                written = Some(write(&mut lock(&self.inner), verdict));
+            }
+        })?;
+        written.ok_or_else(|| StoreError::Rejected {
+            store: "asset-index",
+            detail: "the write's authority was read and its write never run".to_owned(),
+        })
     }
 
     /// The receipt log this index appends to.
@@ -359,9 +460,12 @@ impl AssetIndex for InMemoryAssetIndex {
                 blobs: Vec::new(),
                 first_seq: None,
                 sync_seq: None,
+                album_first_seq: None,
+                album_seq: None,
                 superseded: Vec::new(),
                 chain_head: None,
                 amk_version: 0,
+                named: None,
                 // A newly reserved asset is under no moderation hold. A hold is placed by an
                 // admin action and never by a write path, which is what keeps a hold from
                 // becoming something an upload can accidentally set.
@@ -384,7 +488,7 @@ impl AssetIndex for InMemoryAssetIndex {
         asset: &'a AssetId,
         blob: BlobRecord,
     ) -> IndexFuture<'a, BlobOutcome> {
-        Box::pin(async move { Ok(lock(&self.inner).record(asset, blob)) })
+        Box::pin(async move { Ok(lock(&self.inner).record(asset, blob, Ok(()))) })
     }
 
     fn record_blob_with_receipt<'a>(
@@ -396,12 +500,13 @@ impl AssetIndex for InMemoryAssetIndex {
         Box::pin(async move {
             // The row and the receipt under one held lock: no reader of this index sees the
             // blob before its receipt is in the log, and the append cannot fail.
-            let mut inner = lock(&self.inner);
-            let outcome = inner.record(asset, blob);
-            let receipt = outcome
-                .holds_the_blob()
-                .then(|| self.receipts.append(custody.draft.clone(), custody.signer));
-            Ok(Receipted { outcome, receipt })
+            self.decided(custody.authority, |inner, verdict| {
+                let outcome = inner.record(asset, blob, verdict);
+                let receipt = outcome
+                    .holds_the_blob()
+                    .then(|| self.receipts.append(custody.draft.clone(), custody.signer));
+                Receipted { outcome, receipt }
+            })
         })
     }
 
@@ -425,8 +530,8 @@ impl AssetIndex for InMemoryAssetIndex {
             row.state = AssetState::Tombstoned;
             row.updated_at = at;
             if was_published {
-                let owner = row.owner_id.clone();
-                row.sync_seq = Some(inner.mint(&owner));
+                let minted = inner.mint(&row);
+                row.move_to(minted);
             }
             inner.rows.insert(asset.clone(), row.clone());
             Ok(Some(row))
@@ -495,7 +600,26 @@ impl AssetIndex for InMemoryAssetIndex {
     }
 
     fn apply_op(&self, op: LifecycleOp) -> IndexFuture<'_, OpOutcome> {
-        Box::pin(async move { Ok(lock(&self.inner).apply(op)) })
+        Box::pin(async move { Ok(lock(&self.inner).apply(op, Ok(()))) })
+    }
+
+    fn apply_op_under<'a>(
+        &'a self,
+        op: LifecycleOp,
+        authority: &'a WritePrecondition,
+    ) -> IndexFuture<'a, OpOutcome> {
+        Box::pin(async move { self.decided(authority, |inner, verdict| inner.apply(op, verdict)) })
+    }
+
+    fn issue_receipt<'a>(
+        &'a self,
+        custody: Custody<'a>,
+    ) -> IndexFuture<'a, Result<CustodyReceipt, AuthorityFault>> {
+        Box::pin(async move {
+            self.decided(custody.authority, |_, verdict| {
+                verdict.map(|()| self.receipts.append(custody.draft.clone(), custody.signer))
+            })
+        })
     }
 
     fn apply_op_with_receipt<'a>(
@@ -505,12 +629,13 @@ impl AssetIndex for InMemoryAssetIndex {
     ) -> IndexFuture<'a, Receipted<OpOutcome>> {
         Box::pin(async move {
             // As `record_blob_with_receipt`: the op and its receipt under one held lock.
-            let mut inner = lock(&self.inner);
-            let outcome = inner.apply(op);
-            let receipt = outcome
-                .is_applied()
-                .then(|| self.receipts.append(custody.draft.clone(), custody.signer));
-            Ok(Receipted { outcome, receipt })
+            self.decided(custody.authority, |inner, verdict| {
+                let outcome = inner.apply(op, verdict);
+                let receipt = outcome
+                    .is_applied()
+                    .then(|| self.receipts.append(custody.draft.clone(), custody.signer));
+                Receipted { outcome, receipt }
+            })
         })
     }
 
@@ -562,8 +687,8 @@ impl AssetIndex for InMemoryAssetIndex {
             // A published row moves to the feed's head, so a device that already synced it at
             // size 0 is sent it again at its real size. An unpublished row has no position.
             if row.sync_seq.is_some() {
-                let owner = row.owner_id.clone();
-                row.sync_seq = Some(inner.mint(&owner));
+                let minted = inner.mint(&row);
+                row.move_to(minted);
             }
             let sync_seq = row.sync_seq;
             inner.rows.insert(asset.clone(), row);
@@ -670,7 +795,7 @@ impl AssetIndex for InMemoryAssetIndex {
                 .values()
                 .filter(|row| &row.owner_id == owner)
                 .filter(|row| row.sync_seq.is_some_and(|seq| seq > after))
-                .filter_map(|row| entry_for(row, after))
+                .filter_map(|row| entry_for(row, after, Sequence::Owner))
                 .collect();
             page.sort_by_key(|entry| entry.sync_seq);
             page.truncate(limit);
@@ -736,26 +861,17 @@ impl AssetIndex for InMemoryAssetIndex {
     }
 
     fn restore(&self, row: AssetRow) -> IndexFuture<'_, RestoreOutcome> {
-        Box::pin(async move {
-            let mut inner = lock(&self.inner);
-            if let Some(existing) = inner.rows.get(&row.asset_id) {
-                return Ok(RestoreOutcome::Present(Box::new(existing.clone())));
-            }
-            let mut row = row;
-            if let Some(seq) = row.sync_seq {
-                let minted = inner.minted.entry(row.owner_id.clone()).or_insert(0);
-                *minted = (*minted).max(seq);
-            } else if row.state != AssetState::Pending {
-                // Unprovable: numbered by the allocator, under the same lock every publication
-                // mints under, so no concurrent write can be handed the same number.
-                let seq = inner.mint(&row.owner_id);
-                row.sync_seq = Some(seq);
-                row.first_seq = Some(seq);
-            }
-            tracing::debug!(asset = %row.asset_id, sync_seq = ?row.sync_seq, "restored a rebuilt row");
-            inner.rows.insert(row.asset_id.clone(), row);
-            Ok(RestoreOutcome::Restored)
-        })
+        Box::pin(async move { Ok(lock(&self.inner).restore(row, Ok(()))) })
+    }
+
+    fn restore_under<'a>(
+        &'a self,
+        row: AssetRow,
+        authority: &'a WritePrecondition,
+    ) -> IndexFuture<'a, RestoreOutcome> {
+        Box::pin(
+            async move { self.decided(authority, |inner, verdict| inner.restore(row, verdict)) },
+        )
     }
 
     fn album_feed_page<'a>(
@@ -771,8 +887,8 @@ impl AssetIndex for InMemoryAssetIndex {
                 .rows
                 .values()
                 .filter(|row| &row.owner_id == owner && &row.album_id == album)
-                .filter(|row| row.sync_seq.is_some_and(|seq| seq > after))
-                .filter_map(|row| entry_for(row, after))
+                .filter(|row| row.album_seq.is_some_and(|seq| seq > after))
+                .filter_map(|row| entry_for(row, after, Sequence::Album))
                 .collect();
             page.sort_by_key(|entry| entry.sync_seq);
             page.truncate(limit);
@@ -790,7 +906,7 @@ impl AssetIndex for InMemoryAssetIndex {
                 .rows
                 .values()
                 .filter(|row| &row.owner_id == owner && &row.album_id == album)
-                .filter_map(|row| row.sync_seq)
+                .filter_map(|row| row.album_seq)
                 .max()
                 .unwrap_or(0))
         })

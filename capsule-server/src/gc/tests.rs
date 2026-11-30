@@ -226,6 +226,7 @@ impl Harness {
                     address: address.clone(),
                     size: 16,
                     manifest_sha256: None,
+                    named: None,
                     amk_version: None,
                     finalized_at: Timestamp::UNIX_EPOCH,
                 },
@@ -895,6 +896,35 @@ impl AssetIndex for RacesTheListing {
         self.inner.find_references(address)
     }
 
+    fn apply_op_under<'a>(
+        &'a self,
+        op: LifecycleOp,
+        authority: &'a crate::index::authority::WritePrecondition,
+    ) -> crate::index::IndexFuture<'a, OpOutcome> {
+        self.inner.apply_op_under(op, authority)
+    }
+
+    fn issue_receipt<'a>(
+        &'a self,
+        custody: crate::index::Custody<'a>,
+    ) -> crate::index::IndexFuture<
+        'a,
+        Result<
+            capsule_core::crypto::receipts::CustodyReceipt,
+            crate::index::authority::AuthorityFault,
+        >,
+    > {
+        self.inner.issue_receipt(custody)
+    }
+
+    fn restore_under<'a>(
+        &'a self,
+        row: crate::index::AssetRow,
+        authority: &'a crate::index::authority::WritePrecondition,
+    ) -> crate::index::IndexFuture<'a, crate::index::RestoreOutcome> {
+        self.inner.restore_under(row, authority)
+    }
+
     fn apply_op(&self, op: LifecycleOp) -> crate::index::IndexFuture<'_, OpOutcome> {
         self.inner.apply_op(op)
     }
@@ -1420,6 +1450,7 @@ fn purge_entry(asset: &str, action: &str, sync_seq: Option<u64>) -> LedgerEvent 
         action: action.to_owned(),
         manifest_hash: None,
         sync_seq,
+        album_seq: None,
     }
 }
 
@@ -1517,6 +1548,7 @@ async fn the_owners_chain_verifies_after_a_delete_followed_by_a_purge() {
                 action: OpAction::Delete.as_str().to_owned(),
                 manifest_hash: Some(Hash32([1; 32])),
                 sync_seq: None,
+                album_seq: None,
             },
             h.clock.now(),
         )

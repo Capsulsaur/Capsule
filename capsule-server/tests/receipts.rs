@@ -354,7 +354,9 @@ async fn only_the_manifests_own_receipt_names_the_chain_position() {
     let bearer = token(&fixture).await;
 
     // The signed manifest, uploaded as the provenance blob it is.
-    let (request, manifest) = support::provenance_upload(&fixture.clock, |_| {});
+    let (request, manifest) = support::provenance_upload(&fixture.clock, |request| {
+        request["manifest_envelope"]["original_blob_hash"] = checksum(&blob().2).into();
+    });
     let manifest_upload = fixture.open_session_with(&request, &bearer).await;
     fixture
         .chunk(&manifest_upload, 0, &manifest, &bearer)

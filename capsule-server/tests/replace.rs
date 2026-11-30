@@ -79,6 +79,7 @@ async fn publish(fixture: &Fixture, bearer: &str) -> (Vec<u8>, String) {
     }
     let mut body = create_request(&fixture.clock, b"a create manifest", "provenance");
     body["manifest_envelope"]["metadata_blob_hash"] = checksum(&metadata).into();
+    body["manifest_envelope"]["original_blob_hash"] = checksum(&original).into();
     let (body, manifest) = signed(body);
     upload(fixture, &body, &manifest, bearer).await;
 

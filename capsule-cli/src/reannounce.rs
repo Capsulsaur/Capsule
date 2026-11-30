@@ -1,22 +1,25 @@
 //! `capsule sync reannounce`: give the server back the signed manifests this library holds and
-//! the server's feed no longer lists (#781).
+//! the server's feed no longer lists, or lists behind what it holds (#781).
 //!
 //! After an index rebuild moved the library to a new sync epoch, `capsule sync` meets
 //! `409 error.sync.cursor_stale`, resyncs from zero, and runs this; it also runs on demand. The
 //! network half is [`crate::remote::reannounce`], over the SDK's
-//! [`reannounce_unlisted`](capsule_sdk::sync::reannounce::reannounce_unlisted); this module is
+//! [`reannounce_behind`](capsule_sdk::sync::reannounce::reannounce_behind); this module is
 //! the pure half: which manifests the library holds, and the `--json` report of what the server
 //! answered.
 //!
-//! A deleted asset is not announced: the server does not restore tombstones, so sending one
-//! would only cost a request and a refusal.
+//! A deleted asset is announced like any other: a rebuild that lost a delete brings the asset
+//! back, and only a client holding the delete knows.
 
-use capsule_core::crypto::provenance::Action;
+use std::collections::HashSet;
+
+use capsule_core::crypto::provenance::ProvenanceRecord;
 use capsule_library::lifecycle::{LifecycleError, Workspace};
 use capsule_sdk::sync::reannounce::{HeldManifest, ReannounceOutcome, ReannounceResult};
 use serde::Serialize;
 
-/// Every live asset's chain-head provenance record, and how many deleted assets were left out.
+/// Every asset's chain-head provenance record, deleted assets included, with the records its
+/// chain has moved past.
 ///
 /// The record is the chain head in the canonical CBOR the feed serves back as `manifest_cbor`
 /// (the encoding an upload's `provenance` blob uses for the create, [`Workspace::upload_bundle`]),
@@ -26,28 +29,27 @@ use serde::Serialize;
 /// # Errors
 ///
 /// [`LifecycleError::Cbor`] when a record does not encode, which is a corrupt library.
-pub fn held_manifests(workspace: &Workspace) -> Result<(Vec<HeldManifest>, usize), LifecycleError> {
+pub fn held_manifests(workspace: &Workspace) -> Result<Vec<HeldManifest>, LifecycleError> {
     let mut held = Vec::new();
-    let mut deleted = 0;
     for asset_id in workspace.asset_ids() {
         let Some(asset) = workspace.asset(&asset_id) else {
             continue;
         };
-        let Some(head) = asset.chain.records().last() else {
+        let Some((head, before)) = asset.chain.records().split_last() else {
             continue;
         };
-        if head.manifest.core.action == Action::Delete {
-            deleted += 1;
-            continue;
-        }
         let manifest = capsule_core::cbor::to_canonical_vec(head)
             .map_err(|e| LifecycleError::Cbor(format!("encoding the provenance record: {e}")))?;
         held.push(HeldManifest {
             asset_id: asset_id.to_string(),
             manifest,
+            earlier: before
+                .iter()
+                .map(ProvenanceRecord::record_hash)
+                .collect::<HashSet<_>>(),
         });
     }
-    Ok((held, deleted))
+    Ok(held)
 }
 
 /// Where one asset ended up.
@@ -89,10 +91,8 @@ pub struct AssetReannounceOutcome {
 pub struct ReannounceSummary {
     /// Nothing was sent.
     pub dry_run: bool,
-    /// Live assets the library holds.
+    /// Assets the library holds, deleted ones included.
     pub held: usize,
-    /// Deleted assets left out.
-    pub skipped_deleted: usize,
     /// Assets the server's feed lists.
     pub listed: usize,
     /// Assets re-announced (planned, on a dry run).
@@ -111,16 +111,10 @@ pub struct ReannounceSummary {
 
 impl ReannounceSummary {
     /// The report of a dry run: what would be sent.
-    pub fn planned(
-        held: usize,
-        skipped_deleted: usize,
-        listed: usize,
-        unlisted: &[&HeldManifest],
-    ) -> Self {
+    pub fn planned(held: usize, listed: usize, unlisted: &[&HeldManifest]) -> Self {
         Self {
             dry_run: true,
             held,
-            skipped_deleted,
             listed,
             reannounced: unlisted.len(),
             assets: unlisted
@@ -138,15 +132,9 @@ impl ReannounceSummary {
     }
 
     /// The report of a run: what the server answered for each asset sent.
-    pub fn answered(
-        held: usize,
-        skipped_deleted: usize,
-        listed: usize,
-        answers: Vec<(String, ReannounceResult)>,
-    ) -> Self {
+    pub fn answered(held: usize, listed: usize, answers: Vec<(String, ReannounceResult)>) -> Self {
         let mut summary = Self {
             held,
-            skipped_deleted,
             listed,
             reannounced: answers.len(),
             ..Self::default()
@@ -189,7 +177,6 @@ impl ReannounceSummary {
         tracing::info!(
             dry_run = self.dry_run,
             held = self.held,
-            skipped_deleted = self.skipped_deleted,
             listed = self.listed,
             reannounced = self.reannounced,
             restored = self.restored,

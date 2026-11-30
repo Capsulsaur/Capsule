@@ -25,6 +25,8 @@ pub enum Resolution {
     Indexed {
         /// The asset's `sync_seq` after the write.
         sync_seq: Option<u64>,
+        /// The asset's `album_seq` after the write.
+        album_seq: Option<u64>,
     },
     /// The index refused the write. Never replayed.
     Refused,
@@ -98,6 +100,7 @@ pub fn custody(entries: &[LedgerEntry]) -> Vec<Custody> {
             LedgerEvent::Indexed {
                 upload_id,
                 sync_seq,
+                album_seq,
                 ..
             } => resolve(
                 &mut out,
@@ -105,6 +108,7 @@ pub fn custody(entries: &[LedgerEntry]) -> Vec<Custody> {
                 upload_id,
                 Resolution::Indexed {
                     sync_seq: *sync_seq,
+                    album_seq: *album_seq,
                 },
             ),
             LedgerEvent::Refused { upload_id, .. } => {
@@ -134,6 +138,8 @@ pub struct Lifecycle {
     /// `Some(position)` once the index applied it; `None` when nothing recorded a position —
     /// the index refused it, or the process stopped, or the second append was lost.
     pub sync_seq: Option<u64>,
+    /// The album position recorded with it.
+    pub album_seq: Option<u64>,
     /// The server's clock when the first entry was written: when the op was accepted.
     pub recorded_at: String,
     /// For a retention purge ([`PURGE`]), whether a [`PURGED`] entry confirmed the index applied
@@ -156,6 +162,7 @@ pub fn lifecycle(entries: &[LedgerEntry]) -> Vec<Lifecycle> {
             action,
             manifest_hash,
             sync_seq,
+            album_seq,
         } = &entry.core.event
         else {
             continue;
@@ -178,6 +185,7 @@ pub fn lifecycle(entries: &[LedgerEntry]) -> Vec<Lifecycle> {
             })
         {
             open.sync_seq = Some(*seq);
+            open.album_seq = *album_seq;
             continue;
         }
         out.push(Lifecycle {
@@ -186,6 +194,7 @@ pub fn lifecycle(entries: &[LedgerEntry]) -> Vec<Lifecycle> {
             action: action.clone(),
             manifest_hash: *manifest_hash,
             sync_seq: *sync_seq,
+            album_seq: *album_seq,
             recorded_at: entry.core.recorded_at.clone(),
             confirmed: false,
         });

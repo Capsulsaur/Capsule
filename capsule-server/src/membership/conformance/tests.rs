@@ -1,5 +1,12 @@
-use super::{Harness, run_all};
-use crate::membership::{InMemoryMembership, MembershipStore};
+use std::sync::Arc;
+
+use super::{
+    Harness, a_suspended_owner_publishes_only_rosters_that_grant_nothing, ok, roster, run_all,
+    suspend, user,
+};
+use crate::membership::{InMemoryMembership, MemberRole, MembershipStore, RosterOutcome};
+use crate::moderation::{InMemoryModeration, ModerationStore as _, Standing, StandingFacts};
+use crate::store::{StoreError, UserId};
 
 /// The deterministic store.
 #[derive(Debug, Default)]
@@ -47,4 +54,94 @@ conformance_cases! {
 #[tokio::test]
 async fn the_in_memory_store_conforms() {
     run_all(&MemoryHarness::default()).await;
+}
+
+/// The double decides an owner's roster on the moderation store it was built over.
+#[tokio::test]
+async fn the_in_memory_store_decides_an_owners_roster_on_their_standing() {
+    let moderation = Arc::new(InMemoryModeration::new());
+    let harness = MemoryHarness {
+        members: InMemoryMembership::new().with_standing(moderation.clone()),
+    };
+    a_suspended_owner_publishes_only_rosters_that_grant_nothing(&harness, moderation.as_ref())
+        .await;
+}
+
+/// A store given no standing has nothing to decide an owner's roster on, so it refuses.
+#[tokio::test]
+async fn a_store_given_no_standing_refuses_an_owners_roster() {
+    let store = InMemoryMembership::new();
+    let outcome = store
+        .apply_roster_by(&user("bare", "owner"), roster("bare", 1, 1, ""), vec![])
+        .await;
+    assert!(outcome.is_err(), "{outcome:?}");
+}
+
+/// A suspension started while a roster is being decided, on another thread.
+#[derive(Debug)]
+struct SuspendsMidway {
+    moderation: Arc<InMemoryModeration>,
+    owner: UserId,
+    started: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+}
+
+impl StandingFacts for SuspendsMidway {
+    fn while_held(
+        &self,
+        user: &UserId,
+        write: &mut dyn FnMut(&Standing),
+    ) -> Result<(), StoreError> {
+        self.moderation.while_held(user, &mut |standing| {
+            let mut started = self.started.lock().expect("no case panics holding it");
+            if started.is_none() {
+                let (moderation, owner) = (self.moderation.clone(), self.owner.clone());
+                let (entered, waits) = std::sync::mpsc::channel();
+                *started = Some(std::thread::spawn(move || {
+                    entered.send(()).expect("the roster is listening");
+                    tokio::runtime::Builder::new_current_thread()
+                        .build()
+                        .expect("a runtime")
+                        .block_on(suspend(moderation.as_ref(), &owner));
+                }));
+                waits.recv().expect("the suspension starts");
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                let finished = started
+                    .as_ref()
+                    .is_some_and(std::thread::JoinHandle::is_finished);
+                assert!(!finished, "the suspension waits for the roster");
+            }
+            write(standing);
+        })
+    }
+}
+
+/// A suspension that arrives while a roster is being decided waits for it, and the next roster
+/// sees it: nothing that grants access commits after it.
+#[tokio::test]
+async fn a_suspension_waits_for_an_in_memory_roster_in_flight() {
+    let moderation = Arc::new(InMemoryModeration::new());
+    let owner = user("midway", "owner");
+    let facts = Arc::new(SuspendsMidway {
+        moderation: moderation.clone(),
+        owner: owner.clone(),
+        started: std::sync::Mutex::new(None),
+    });
+    let store = InMemoryMembership::new().with_standing(facts.clone());
+    let bob = user("midway", "bob");
+    let publish = async |version, members| {
+        ok(
+            store
+                .apply_roster_by(&owner, roster("midway", version, version, ""), members)
+                .await,
+            "publish a roster",
+        )
+    };
+    let granted = publish(1, vec![(bob.clone(), MemberRole::Reader)]).await;
+    assert!(matches!(granted, RosterOutcome::Applied(_)), "{granted:?}");
+    let suspension = facts.started.lock().expect("held by nobody").take();
+    suspension.expect("started").join().expect("it commits");
+    assert!(!ok(moderation.standing(&owner).await, "read").may_write());
+    let raised = vec![(bob, MemberRole::Writer)];
+    *facts.started.lock().expect("held by nobody") = Some(std::thread::spawn(|| {}));
+    assert_eq!(publish(2, raised).await, RosterOutcome::Suspended);
 }

@@ -850,6 +850,22 @@ fn refile_authority(core: &mut ManifestCore, files: &mut [(String, Vec<u8>)], to
     file.0 = to;
 }
 
+/// An artifact that names another format is refused by name, before any key is derived.
+#[test]
+fn another_artifact_format_is_refused_by_name() {
+    for (named, side) in [("2", "older"), ("4", "newer"), ("x", "older")] {
+        let version = String::from_utf8(version_blob(&[7; 32], FAST)).unwrap();
+        let other = version.replace(
+            &format!("artifact_format={ARTIFACT_FORMAT_VERSION}\n"),
+            &format!("artifact_format={named}\n"),
+        );
+        assert!(matches!(
+            parse_version(other.as_bytes()),
+            Err(BackupError::Format(message)) if message.contains(side)
+        ));
+    }
+}
+
 /// An authentic manifest declaring a newer format than this build is refused, not half-read.
 #[test]
 fn a_newer_artifact_format_is_refused() {

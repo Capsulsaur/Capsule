@@ -15963,6 +15963,7 @@
           "albums"
         ],
         "summary": "Publish the caller's roster for one of their albums.",
+        "description": "A suspended account is refused a roster that adds a member or raises a role,\n`403 error.moderation.account_suspended`; one that only removes members is admitted.",
         "operationId": "publish_album_roster",
         "parameters": [
           {
@@ -16070,7 +16071,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Attester not authorized",
+            "description": "Forbidden; Attester not authorized; Account suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -19564,7 +19565,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Quota grace expired; Quota exceeded; Quota suspended",
+            "description": "Forbidden; Quota grace expired; Quota exceeded; Quota suspended; Account suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -19871,7 +19872,7 @@
           "drops"
         ],
         "summary": "Provision an upload link.",
-        "description": "A link is metadata growth: an owner past their quota grace window is refused\n`403 error.quota.grace_locked`, and one whose quota the operator suspended\n`403 error.quota.suspended`.",
+        "description": "A link is metadata growth: an owner past their quota grace window is refused\n`403 error.quota.grace_locked`, and one whose quota the operator suspended\n`403 error.quota.suspended`. A suspended account is refused\n`403 error.moderation.account_suspended`.",
         "operationId": "provision_link",
         "parameters": [
           {
@@ -19970,7 +19971,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Quota grace expired; Quota suspended",
+            "description": "Forbidden; Quota grace expired; Quota suspended; Account suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -20511,7 +20512,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Quota grace expired; Quota suspended",
+            "description": "Forbidden; Quota grace expired; Quota suspended; Account suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -20926,7 +20927,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Forbidden; Account suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -22708,7 +22709,7 @@
           "lifecycle"
         ],
         "summary": "Apply one signed lifecycle manifest to an album's asset.",
-        "description": "The whole battery runs before anything is written, and a rejection writes nothing —\nincluding the blobs the bundle carries, which are stored only after the manifest has passed\nevery check the server can make without a key.\n\nAn op carrying a metadata blob is metadata growth: past the quota grace window it is\n`403 error.quota.grace_locked`, and while the operator has suspended the account's quota\n`403 error.quota.suspended`. A `delete` or `trash-restore` is never refused by quota.\n\nA `trash-restore` the server accepts at or after the tombstone's signed `retention_until`\nis `409 error.upload.retention_elapsed`: the trash recovers an asset only within its window.",
+        "description": "The whole battery runs before anything is written, and a rejection writes nothing —\nincluding the blobs the bundle carries, which are stored only after the manifest has passed\nevery check the server can make without a key.\n\nAn op carrying a metadata blob is metadata growth: past the quota grace window it is\n`403 error.quota.grace_locked`, and while the operator has suspended the account's quota\n`403 error.quota.suspended`. A `delete` or `trash-restore` is never refused by quota.\n\nA suspended account is refused none of these: a moderation suspension removes uploading and\nsharing, and leaves its holder every edit and delete of what they already have.\n\nA `trash-restore` the server accepts at or after the tombstone's signed `retention_until`\nis `409 error.upload.retention_elapsed`: the trash recovers an asset only within its window.",
         "operationId": "album_lifecycle_op",
         "parameters": [
           {
@@ -22816,7 +22817,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Account suspended; Quota grace expired; Quota suspended",
+            "description": "Forbidden; Quota grace expired; Quota suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -23302,7 +23303,7 @@
           "shares"
         ],
         "summary": "Register a share link the caller's client has issued.",
-        "description": "A link is metadata growth: an account past its quota grace window is refused\n`403 error.quota.grace_locked`, and one whose quota the operator suspended\n`403 error.quota.suspended`.",
+        "description": "A link is metadata growth: an account past its quota grace window is refused\n`403 error.quota.grace_locked`, and one whose quota the operator suspended\n`403 error.quota.suspended`. A suspended account is refused\n`403 error.moderation.account_suspended`.",
         "operationId": "issue_share",
         "parameters": [
           {
@@ -23401,7 +23402,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Quota grace expired; Quota exceeded; Quota suspended",
+            "description": "Forbidden; Quota grace expired; Quota exceeded; Quota suspended; Account suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -23952,7 +23953,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Server blocked",
+            "description": "Forbidden; Server blocked; Account suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -31067,7 +31068,7 @@
           {
             "name": "album_id",
             "in": "query",
-            "description": "One album's page rather than the caller's own feed.\n\nFor the album's owner or any account on its current roster. Positions are the owner's\nsequence numbers filtered to the album, and the cursor is bound to `(caller, album)`, so\nit cannot be presented on the caller's own feed or on another album. Absent: the caller's\nown library, as before.",
+            "description": "One album's page rather than the caller's own feed.\n\nFor the album's owner or any account on its current roster. Positions are the album's own\nsequence numbers, which nothing outside the album consumes, and the cursor is bound to\n`(caller, album)`, so it cannot be presented on the caller's own feed or on another album. Absent: the caller's\nown library, as before.",
             "required": false,
             "schema": {
               "type": "string"
@@ -31334,7 +31335,7 @@
             "content": {
               "application/problem+json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CodedProblem"
+                  "$ref": "#/components/schemas/StaleCursorProblem"
                 }
               }
             }
@@ -38818,7 +38819,7 @@
             "type": "integer",
             "minimum": 0.0,
             "format": "uint64",
-            "description": "The feed position it occupies. On a replay, the position the *first* application took."
+            "description": "The feed position it occupies, in the numbers the caller's feed of the album carries: the\nowner's own sequence for the owner, the album's for a member. On a replay, the position\nthe *first* application took."
           },
           "action": {
             "type": "string",
@@ -39672,7 +39673,7 @@
             "type": "integer",
             "minimum": 0.0,
             "format": "uint64",
-            "description": "The entry's position. Strictly increasing within a page, and therefore within any album\nthe page touches."
+            "description": "The entry's position: the owner's sequence number on the owner's own feed, the album's on\nan album page. Strictly increasing within a page, and therefore within any album the page\ntouches; the two numberings are not comparable."
           },
           "change": {
             "$ref": "#/components/schemas/WireChangeKind",
@@ -39747,7 +39748,13 @@
           },
           "has_more": {
             "type": "boolean",
-            "description": "Whether the server holds changes beyond this page.\n\nAnswered from the owner's high-water mark rather than by fetching one more entry, so a\ncaught-up client is told so without paying for a page it will not receive."
+            "description": "Whether the server holds changes beyond this page.\n\nAnswered from the feed's high-water mark rather than by fetching one more entry, so a\ncaught-up client is told so without paying for a page it will not receive."
+          },
+          "sync_epoch": {
+            "type": "integer",
+            "minimum": 0.0,
+            "format": "uint64",
+            "description": "The sync epoch of the library the page is read from (#697).\n\nA client keeps it, and accepts a page of another epoch only after a resync to a higher\none: an epoch never goes back. Absent reads as 0, the epoch every library starts in."
           }
         },
         "type": "object",
@@ -40767,6 +40774,50 @@
           "code"
         ],
         "title": "RosterStaleProblem",
+        "description": "An RFC 9457 problem detail."
+      },
+      "StaleCursorProblem": {
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 0.0,
+            "format": "uint16"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "instance": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "description": "The stable `error.*` catalog code. The client localizes this; `detail` stays English. Present on every problem this server renders."
+          },
+          "request_id": {
+            "type": "string",
+            "description": "The UUIDv7 this server minted for the request, as the `X-Request-Id` header carries it. Quote it when reporting the failure: it names the request's log lines."
+          },
+          "sync_epoch": {
+            "type": "integer",
+            "format": "uint64",
+            "description": "The sync epoch the library is in now. A client resyncs only to one above its own."
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "type",
+          "status",
+          "code"
+        ],
+        "title": "StaleCursorProblem",
         "description": "An RFC 9457 problem detail."
       },
       "StaleRevivalProblem": {

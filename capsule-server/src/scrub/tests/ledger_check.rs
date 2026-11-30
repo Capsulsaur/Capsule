@@ -39,6 +39,7 @@ fn indexed(upload: &str, asset: &AssetId) -> LedgerEvent {
         upload_id: upload.to_owned(),
         asset_id: asset.as_str().to_owned(),
         sync_seq: Some(1),
+        album_seq: Some(1),
         receipt: None,
     }
 }
