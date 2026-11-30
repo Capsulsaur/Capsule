@@ -308,6 +308,16 @@ export const PAGES = [
             'design/cryptography/encryption',
         ],
     ),
+    page(D('core/crypto/streaming-encryption'), 'core/crypto', [
+        'Streaming payloads',
+    ]),
+    page(D('core/crypto/single-shot-encryption'), 'core/crypto', [
+        'Single-shot payloads',
+    ]),
+    page(D('core/crypto/envelopes'), 'core/crypto', ['Key envelopes']),
+    page(D('core/crypto/signature-coverage'), 'core/crypto', [
+        'Signature coverage',
+    ]),
     page(D('core/crypto/owner-group-key'), 'core/crypto', ['Owner group key']),
     page(
         D('mls-resilience'),
