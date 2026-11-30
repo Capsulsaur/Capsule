@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use capsule_core::crypto::authority::{OpenMlsAuthority, ReferenceAuthority};
 use capsule_core::crypto::keys::albumstore::{AlbumStoreError, PersistedAlbum};
-use capsule_core::crypto::keys::{AmkVersion, HybridSigningKey, MasterKey};
+use capsule_core::crypto::keys::{AmkVersion, HybridSigningKey, MasterKey, Signer};
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::verify_asset::VerifyOutcome;
 use tempfile::TempDir;
@@ -1395,4 +1395,139 @@ fn a_peers_asset_its_own_provenance_refuses_is_not_written() {
     assert!(b.asset(&asset).is_none());
     b.apply_peer_restored(&sound, &a.directory).unwrap();
     assert_eq!(b.verify(&asset).unwrap(), VerifyOutcome::Accept);
+}
+
+/// `a`, and one asset of it as a restore hands it over: a create and an edit on top of it.
+fn edited_restored(lib: &Path, src: &Path) -> (Workspace, backup::RestoredAsset) {
+    let mut a = fast_workspace(lib);
+    let album = a.create_album("Trip").unwrap();
+    let photo = src.join("photo.jpg");
+    fs::write(&photo, b"\xFF\xD8\xFF edited once").unwrap();
+    let asset = a.import_asset(album, &photo).unwrap();
+    a.tag_add(&asset, "dusk").unwrap();
+    let restored = restored_from(&a, src).remove(&asset).unwrap();
+    assert_eq!(restored.provenance.len(), 2);
+    a.restored_stands(&restored, &a.directory).unwrap();
+    (a, restored)
+}
+
+/// `restored` with its create's core `changed` and signed by `device`, and its edit re-signed
+/// onto the result, so the chain links and only the create is in question.
+fn with_create(
+    a: &Workspace,
+    restored: &backup::RestoredAsset,
+    device: &dyn Signer,
+    change: impl FnOnce(&mut capsule_core::crypto::provenance::ManifestCore),
+) -> backup::RestoredAsset {
+    use capsule_core::crypto::provenance::ProvenanceRecord;
+
+    let write_tier = a
+        .album(&restored.album_id)
+        .unwrap()
+        .write_tier_signer()
+        .unwrap();
+    let mut create = restored.provenance[0].manifest.core.clone();
+    change(&mut create);
+    let create = ProvenanceRecord::new(
+        restored.asset_id,
+        create.sign(device, write_tier).unwrap(),
+        None,
+    );
+    let mut edit = restored.provenance[1].manifest.core.clone();
+    edit.prior_provenance_hash = Some(create.record_hash());
+    let edit = ProvenanceRecord::new(
+        restored.asset_id,
+        edit.sign(a.device_signer.as_ref(), write_tier).unwrap(),
+        Some(create.record_hash()),
+    );
+    backup::RestoredAsset {
+        provenance: vec![create, edit],
+        ..restored.clone()
+    }
+}
+
+/// Leave `ws` holding `album`'s content keys for `epochs` only, its authority as it was.
+fn hold_only(ws: &mut Workspace, album: Uuid, epochs: &[u32]) {
+    let store = ws.album_store_snapshot().unwrap();
+    let persisted = store.get(&album).unwrap().authority.as_ref().unwrap();
+    let authority = persisted
+        .restore(album, &epochs.iter().copied().collect())
+        .unwrap();
+    ws.authorities.insert(album, authority);
+}
+
+/// An earlier record of a later schema is verified no further by this build, so it is not a
+/// record that stands: the asset is refused, whoever signed it.
+#[test]
+fn an_earlier_record_of_a_newer_schema_refuses_the_asset() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (a, restored) = edited_restored(lib.path(), src.path());
+    let unpublished = HybridSigningKey::from_seed64(&[0x66; 64]);
+    for signer in [a.device_signer.as_ref(), &unpublished as &dyn Signer] {
+        let newer = with_create(&a, &restored, signer, |core| {
+            core.version = "asset-manifest/v2".to_owned();
+        });
+        let refused = a.restored_stands(&newer, &a.directory).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("record 0 is pending: NewerManifestVersion"),
+            "{refused}"
+        );
+    }
+    // The same rebuild with nothing changed stands, so the schema is what refused it.
+    let same = with_create(&a, &restored, a.device_signer.as_ref(), |_| {});
+    a.restored_stands(&same, &a.directory).unwrap();
+}
+
+/// An earlier record's device signature is checked like the head's, and no epoch excuses it.
+#[test]
+fn an_earlier_record_with_a_bad_device_signature_refuses_the_asset() {
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut a, restored) = edited_restored(lib.path(), src.path());
+    let unpublished = HybridSigningKey::from_seed64(&[0x66; 64]);
+    let forged = with_create(&a, &restored, &unpublished, |_| {});
+    let refused = |a: &Workspace| {
+        a.restored_stands(&forged, &a.directory)
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(refused(&a).contains("record 0 is refused: BadDeviceSig"));
+    // Without the epoch's key either.
+    hold_only(&mut a, restored.album_id, &[]);
+    assert!(refused(&a).contains("record 0 is refused: BadDeviceSig"));
+}
+
+/// An earlier record of an epoch whose key is not held stands; one of the head's own epoch does
+/// not excuse the head's missing key.
+#[test]
+fn an_earlier_epochs_missing_key_does_not_refuse_the_asset() {
+    use capsule_core::crypto::provenance::ProvenanceRecord;
+
+    let (lib, src) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let (mut a, restored) = edited_restored(lib.path(), src.path());
+    let album = restored.album_id;
+    assert_eq!(a.rotate_epoch(album).unwrap(), 2);
+    let mut head = restored.provenance[1].manifest.core.clone();
+    head.amk_version = AmkVersion(2);
+    let prior = head.prior_provenance_hash;
+    let write_tier = a.album(&album).unwrap().write_tier_signer().unwrap();
+    let head = head.sign(a.device_signer.as_ref(), write_tier).unwrap();
+    let mut rotated = restored.clone();
+    rotated.provenance[1] = ProvenanceRecord::new(restored.asset_id, head, prior);
+    a.restored_stands(&rotated, &a.directory).unwrap();
+
+    hold_only(&mut a, album, &[2]);
+    a.restored_stands(&rotated, &a.directory).unwrap();
+    // The head's own epoch is the one that must be held, for its record and for one before it.
+    let refused = a.restored_stands(&restored, &a.directory).unwrap_err();
+    assert!(
+        refused
+            .to_string()
+            .contains("record 0 is pending: AmkNotYetLocal"),
+        "{refused}"
+    );
+    hold_only(&mut a, album, &[]);
+    let refused = a.restored_stands(&rotated, &a.directory).unwrap_err();
+    assert!(refused.to_string().contains("AmkNotYetLocal"), "{refused}");
 }

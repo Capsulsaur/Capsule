@@ -245,7 +245,7 @@ The stages run in this order, and a stage reads nothing an earlier one has not p
 | 5   | Commit                | Stage 4 again for the asset about to be written, then the chain reconciliation below                                                                                                                                                                                                                                                                                                        | That asset        | Yes    |
 
 - **B1.1. Per asset.** An asset that stage 4 refuses is not written, is named in the report with the reason, and never stops the assets after it. The artifact's HMAC and signature are no evidence about any one asset (C6.6).
-- **B1.2.** A superseded record's bytes may be gone by design, so it is verified for its signatures and its place in the chain; the head is verified over the bytes the restore writes.
+- **B1.2.** A superseded record's bytes may be gone by design, so it is verified for its signatures and its place in the chain; the head is verified over the bytes the restore writes. A record of an epoch before the head's, whose key is not held, stands once its signatures and place verify. A record pending for any other reason, one of a later manifest schema included, refuses the asset.
 - **B1.3.** Restore needs the account's device directory first: a joining device adopts it before it restores, and against a directory that does not list the signing devices every asset is refused.
 - **B1.4.** A peer's artifact ([](/design/peering/)) is held to B1.1 and B1.2 before anything of it is written.
 

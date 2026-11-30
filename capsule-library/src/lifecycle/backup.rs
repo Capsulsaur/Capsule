@@ -20,7 +20,7 @@ use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, DeviceTier};
 use capsule_core::crypto::provenance::{AssetManifest, ProvenanceChain};
 use capsule_core::crypto::pwkdf::WrappedSecret;
-use capsule_core::crypto::verify_asset::{VerifyOutcome, verify_asset_hashed};
+use capsule_core::crypto::verify_asset::{PendingReason, VerifyOutcome, verify_asset_hashed};
 use capsule_core::metadata::crdt::Lww;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use capsule_core::sidecar::{ALBUM_DOC_SCHEMA_V1, AlbumDocV1, STACK_DOC_SCHEMA_V1, StackDocV1};
@@ -583,8 +583,9 @@ impl Workspace {
     /// The bytes are the head's: the caller decrypted them from a ciphertext whose digest it
     /// compared with the head's content address, and that is the digest the head is judged on. A
     /// superseded record's bytes may be gone by design, so each is judged on its own address and
-    /// vouches for its signatures and its place. An earlier epoch's key need not be held for a
-    /// record to be verified; the head's must be.
+    /// vouches for its signatures and its place. The key of an epoch before the head's need not be
+    /// held for a record of it to stand, and nothing else may be pending: a record of a schema
+    /// this build does not implement is verified no further, so it refuses the asset.
     ///
     /// # Errors
     ///
@@ -609,6 +610,10 @@ impl Workspace {
             .authority(&restored.album_id)
             .map_err(|error| refuse(error.to_string()))?;
         let last = restored.provenance.len();
+        let head_epoch = restored
+            .provenance
+            .last()
+            .map(|record| record.manifest.core.amk_version);
         let mut head = None;
         for (position, record) in restored.provenance.iter().enumerate() {
             let core = &record.manifest.core;
@@ -627,7 +632,11 @@ impl Workspace {
             );
             match outcome {
                 VerifyOutcome::Accept => {}
-                VerifyOutcome::Pending(_) if position + 1 < last => {}
+                // Reached only once every signature and the placement have verified, so all that
+                // is missing is the content key of an epoch the album has moved past. Every other
+                // pending outcome is one the checks did not finish, and refuses the asset.
+                VerifyOutcome::Pending(PendingReason::AmkNotYetLocal)
+                    if position + 1 < last && Some(core.amk_version) < head_epoch => {}
                 VerifyOutcome::Pending(reason) => {
                     return Err(refuse(format!("record {position} is pending: {reason:?}")));
                 }
