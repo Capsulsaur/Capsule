@@ -3,9 +3,10 @@
 // call this, so the two can never disagree. The digest covers the raw file,
 // so the file is read from disk rather than reconstructed from parsed data.
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pageAudit } from './page-audit.mjs';
+import { pageBasis } from './page-basis.mjs';
 
 /** The repository audit commits link into. */
 export const REPOSITORY_URL = 'https://github.com/Capsulsaurus/Capsule';
@@ -18,7 +19,16 @@ export const REPOSITORY_URL = 'https://github.com/Capsulsaurus/Capsule';
  */
 export function entryAudit(entry, read = (path) => readFileSync(path, 'utf8')) {
     if (entry.data.audit === undefined || !entry.filePath) return undefined;
-    return pageAudit(read(resolve(entry.filePath)), entry.id);
+    const path = resolve(entry.filePath);
+    // `/x/src/content/docs/` from `/x/src/content/docs/design/sync.md`.
+    const docs = /^.*[\\/]src[\\/]content[\\/]docs[\\/]/.exec(path)?.[0] ?? '';
+    const readPage = (/** @type {string} */ slug) =>
+        read(
+            existsSync(`${docs}${slug}.md`)
+                ? `${docs}${slug}.md`
+                : `${docs}${slug}/index.md`,
+        );
+    return pageAudit(read(path), entry.id, () => pageBasis(entry.id, readPage));
 }
 
 /**

@@ -1,0 +1,51 @@
+---
+// "Why it works this way": the post behind a design page (src/lib/docs-map.mjs,
+// WHY). Nothing while the post is a draft, so no reader meets a dead link.
+import { getEntry } from 'astro:content';
+import { WHY } from '../lib/docs-map.mjs';
+
+const { entry } = Astro.locals.starlightRoute;
+const id = WHY[entry.id];
+const post = id ? await getEntry('docs', id) : undefined;
+const show = post && !post.data.draft;
+const date = post?.data.date?.toISOString().slice(0, 10);
+---
+
+{
+  show && (
+    <aside class="why not-content">
+      <p class="label">Why it works this way</p>
+      <a href={`/${post.id}/`}>{post.data.title}</a>
+      <p>{post.data.description}</p>
+      {date && <time datetime={date}>{date}</time>}
+    </aside>
+  )
+}
+
+<style>
+  .why {
+    margin-block: 2rem 1rem;
+    padding: 1rem 1.25rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.75rem;
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-2);
+  }
+
+  .why p {
+    margin: 0;
+  }
+
+  .label {
+    font-size: var(--sl-text-xs);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+  }
+
+  .why a {
+    font-size: var(--sl-text-lg);
+    font-weight: 600;
+    color: var(--sl-color-text-accent);
+  }
+</style>

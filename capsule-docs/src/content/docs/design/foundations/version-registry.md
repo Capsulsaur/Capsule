@@ -156,8 +156,8 @@ A registry test (Planned) fails when a constant differs from its row or has none
 
 ## Open Decisions
 
-1. Whether `info.version` is set to the workspace version or the protocol date.
-2. Whether a verifier starts refusing an unknown receipt version.
-3. How store build numbers are generated, so a rebuild never repeats one.
-4. Whether the library layout gains a migrator.
+1. Decided: `info.version` is the protocol date, since the document is the contract.
+2. Decided: a verifier refuses an unknown receipt version, as [](/design/principles/) P12 says of every structure, and keeps the bytes.
+3. Decided: store build numbers come from the release workflow's run number and attempt, so a rebuild never repeats one.
+4. Decided: the first layout change after the freeze ships with a migrator; until then a newer layout is refused.
 5. Rows for the schemes the introduction leaves out; the MLS group state carries no format version at all.

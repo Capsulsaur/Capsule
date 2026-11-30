@@ -21,6 +21,7 @@ import {
     stampAudit,
     stripAuditBlock,
 } from '../src/lib/page-audit.mjs';
+import { pageBasis } from '../src/lib/page-basis.mjs';
 import { parseMaturity } from '../src/lib/page-maturity.mjs';
 import { frontmatterGenerated } from './lib/markdown.mjs';
 
@@ -47,6 +48,29 @@ const REAL_IO = {
     now: () => new Date(),
     log: (line) => process.stdout.write(`${line}\n`),
 };
+
+const DOCS = 'capsule-docs/src/content/docs/';
+
+/**
+ * What a page rests on at HEAD, or undefined outside the docs map.
+ *
+ * @param {Io} io
+ * @param {string} tracked Repository-relative path.
+ */
+function basisAt(io, tracked) {
+    if (!tracked.startsWith(DOCS)) return undefined;
+    const slug = tracked
+        .slice(DOCS.length)
+        .replace(/\.\w+$/, '')
+        .replace(/\/index$/, '');
+    return pageBasis(slug, (need) => {
+        try {
+            return io.git(['show', `HEAD:${DOCS}${need}.md`]);
+        } catch {
+            return io.git(['show', `HEAD:${DOCS}${need}/index.md`]);
+        }
+    });
+}
 
 /**
  * Stamp `files`, or throw listing every page that cannot be stamped, having
@@ -107,7 +131,11 @@ export function auditPages(files, io = REAL_IO) {
         // frontmatter, say) is refused before any page is written.
         let stamped;
         try {
-            stamped = stampAudit(source, { commit, date });
+            stamped = stampAudit(source, {
+                commit,
+                date,
+                basis: basisAt(io, tracked),
+            });
         } catch (error) {
             problems.push(
                 `${file}: ${error instanceof Error ? error.message : error}`,

@@ -115,15 +115,16 @@ audit:
     commit: <40-hex sha> # the commit whose copy of the page was audited
     date: YYYY-MM-DD # when, in UTC
     digest: sha256:<64-hex> # of the page with this field removed
+    basis: sha256:<64-hex> # optional: of its docs-map row and the pages it directly needs
 ```
 
-- **A2.** The status a reader sees is never written down. The site computes it by comparing the stamped digest with the page as it is now:
+- **A2.** The status a reader sees is never written down. The site computes it by comparing the stamped digest, and the basis where one is stamped, with the page and what it rests on as they are now:
 
-| Status              | When                                                      | Shown                                       |
-| ------------------- | --------------------------------------------------------- | ------------------------------------------- |
-| Audited             | The digest matches: the page is exactly what was audited. | "Audited as of `<commit>` on `<date>`"      |
-| Changed since audit | The page has changed since its stamp.                     | "Last audited as of `<commit>` on `<date>`" |
-| Unaudited           | `audit: none`                                             | "Unaudited"                                 |
+| Status              | When                                                              | Shown                                       |
+| ------------------- | ----------------------------------------------------------------- | ------------------------------------------- |
+| Audited             | The digest and basis match: the page is exactly what was audited. | "Audited as of `<commit>` on `<date>`"      |
+| Changed since audit | The page has changed since its stamp.                             | "Last audited as of `<commit>` on `<date>`" |
+| Unaudited           | `audit: none`                                                     | "Unaudited"                                 |
 
 - **A3.** A page that is not settled says so with `maturity`, which is shown instead of an audit status and keeps the page out of every audit count. A stable page omits it.
 
