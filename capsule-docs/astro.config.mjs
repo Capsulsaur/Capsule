@@ -15,6 +15,13 @@ import { BLOG_AUTHORS, hasPublishedPost } from './src/lib/blog-posts.mjs';
 import { resolveBuildCommit } from './src/lib/build-commit.mjs';
 import { pluginLanguageLabel } from './src/lib/code-language.mjs';
 import devLayout, { outDirFor } from './src/lib/dev-layout.mjs';
+import { designSidebar } from './src/lib/docs-graph.mjs';
+import {
+    COMPONENTS,
+    PAGES,
+    REDIRECTS,
+    SUBSYSTEMS,
+} from './src/lib/docs-map.mjs';
 import {
     releasedVersions,
     versionFromBranch,
@@ -90,13 +97,7 @@ export default defineConfig({
     base: docsVersion.base,
     outDir: outDirFor(docsVersion.base),
     // Retired pages; their content moved to the targets or into code docs.
-    redirects: {
-        '/design/module-map/': '/design/principles/',
-        '/design/dependencies/': '/design/licensing/',
-        '/design/cryptography/failure-modes/':
-            '/design/backup-recovery/#recovery-paths',
-        '/reference/crates/': '/reference/sdk/rust/',
-    },
+    redirects: REDIRECTS,
     // Astro 7 deprecates the top-level `markdown.*Plugins` keys; plugins are
     // passed to the unified processor directly. See each plugin's header.
     markdown: {
@@ -157,6 +158,8 @@ export default defineConfig({
                 // Renders the computed audit status as a title badge, with the
                 // commit and date of the page's last audit.
                 PageTitle: './src/components/PageTitle.astro',
+                // Adds "Suggest a change" beside the edit link.
+                EditLink: './src/components/EditLink.astro',
                 // Says when the version being read is not the newest release.
                 Banner: './src/components/VersionBanner.astro',
                 // Appends the site footer (links, licence) to every page.
@@ -204,104 +207,12 @@ export default defineConfig({
                 {
                     label: 'Design',
                     translations: sidebarTranslations('Design'),
-                    items: [
-                        {
-                            label: 'Foundations',
-                            items: [
-                                { slug: 'design' },
-                                { slug: 'design/principles' },
-                                { slug: 'design/api-surfaces' },
-                                { slug: 'design/developer-docs' },
-                                { slug: 'design/networking' },
-                                { slug: 'design/licensing' },
-                            ],
-                        },
-                        {
-                            label: 'Cryptography',
-                            items: [
-                                { slug: 'design/cryptography' },
-                                { slug: 'design/cryptography/primitives' },
-                                { slug: 'design/cryptography/keys' },
-                                { slug: 'design/cryptography/encryption' },
-                                { slug: 'design/cryptography/mls' },
-                                { slug: 'design/cryptography/provenance' },
-                            ],
-                        },
-                        {
-                            label: 'Identity & Access',
-                            items: [
-                                { slug: 'design/authentication' },
-                                { slug: 'design/authorization' },
-                                { slug: 'design/device-enrollment' },
-                                { slug: 'design/activity-log' },
-                                { slug: 'design/mls-resilience' },
-                            ],
-                        },
-                        {
-                            label: 'Storage',
-                            items: [
-                                { slug: 'design/filesystem' },
-                                { slug: 'design/filesystem/server' },
-                                { slug: 'design/filesystem/client' },
-                                { slug: 'design/filesystem/maintenance' },
-                                { slug: 'design/metadata' },
-                                { slug: 'design/thumbnails' },
-                                { slug: 'design/quota' },
-                            ],
-                        },
-                        {
-                            label: 'Import, Transfer & Sync',
-                            items: [
-                                { slug: 'design/import' },
-                                { slug: 'design/import/pipeline' },
-                                { slug: 'design/import/camera-import' },
-                                { slug: 'design/export' },
-                                { slug: 'design/transfer' },
-                                { slug: 'design/transfer/upload' },
-                                { slug: 'design/transfer/download' },
-                                { slug: 'design/transfer/durability' },
-                                { slug: 'design/sync' },
-                                { slug: 'design/backup-recovery' },
-                                { slug: 'design/versioning' },
-                            ],
-                        },
-                        {
-                            label: 'Sharing & Federation',
-                            items: [
-                                { slug: 'design/federation' },
-                                { slug: 'design/peering' },
-                                { slug: 'design/share-links' },
-                                { slug: 'design/web-upload' },
-                                { slug: 'design/moderation' },
-                            ],
-                        },
-                        {
-                            label: 'Organization & Clients',
-                            items: [
-                                { slug: 'design/organization' },
-                                { slug: 'design/search' },
-                                { slug: 'design/places' },
-                                { slug: 'design/people' },
-                                { slug: 'design/memories' },
-                                { slug: 'design/clients' },
-                                { slug: 'design/platform-integrations' },
-                                { slug: 'design/local-gallery' },
-                                { slug: 'design/notifications' },
-                                { slug: 'design/i18n' },
-                                { slug: 'design/ai' },
-                            ],
-                        },
-                        {
-                            label: 'Threat Model',
-                            items: [
-                                { slug: 'design/threat-model' },
-                                { slug: 'design/threat-model/risks' },
-                                { slug: 'design/threat-model/scenarios' },
-                                { slug: 'design/threat-model/schema-rules' },
-                                { slug: 'design/threat-model/validation' },
-                            ],
-                        },
-                    ],
+                    // Generated from src/lib/docs-map.mjs.
+                    items: designSidebar({
+                        components: COMPONENTS,
+                        subsystems: SUBSYSTEMS,
+                        pages: PAGES,
+                    }),
                 },
                 {
                     label: 'Development',

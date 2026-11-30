@@ -1,0 +1,39 @@
+---
+// Starlight EditLink override: the default link, then one that opens a prefilled
+// docs suggestion. A release is frozen, so neither is on it: astro.config.mjs
+// sets no editLink there. A generated page is fixed at its source, not here.
+import { Icon } from '@astrojs/starlight/components';
+import Default from '@astrojs/starlight/components/EditLink.astro';
+import { localizeLabel } from '../lib/nav-labels.mjs';
+import { suggestUrl } from '../lib/suggest-link.mjs';
+
+// Injected by Vite's `define` (astro.config.mjs).
+declare const __BUILD_COMMIT__: { sha: string; short: string } | null;
+declare const __DOCS_VERSION__: string | null;
+
+const { editUrl, entry, locale } = Astro.locals.starlightRoute;
+const show = __DOCS_VERSION__ === null && editUrl && !entry.data.generated;
+---
+
+<Default><slot /></Default>
+{
+  show && (
+    <a href={suggestUrl(entry.id || 'index', __BUILD_COMMIT__)} class="suggest sl-flex print:hidden">
+      <Icon name="comment-alt" size="1.2em" />
+      {localizeLabel('Suggest a change', locale)}
+    </a>
+  )
+}
+
+<style>
+  .suggest {
+    gap: 0.5rem;
+    align-items: center;
+    text-decoration: none;
+    color: var(--sl-color-gray-3);
+  }
+
+  .suggest:hover {
+    color: var(--sl-color-white);
+  }
+</style>
