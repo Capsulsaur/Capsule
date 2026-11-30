@@ -276,7 +276,7 @@ pub trait MembershipStore: fmt::Debug + Send + Sync {
     /// [`apply_roster`](Self::apply_roster) on behalf of `owner`, whose standing is decided in
     /// the same critical section, under the lock a suspension is written under.
     ///
-    /// A suspended owner's roster that [`grants`] an account access it does not hold is
+    /// A suspended owner's roster that gives an account access it does not hold is
     /// [`RosterOutcome::Suspended`]; one that only withdraws access applies, and one the version
     /// rules refuse or answer as a replay is answered so first. Judged on the members held inside
     /// the section, so a roster that removes an account and one that lists it again are ordered
