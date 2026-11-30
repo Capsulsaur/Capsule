@@ -111,7 +111,7 @@ The blob root is a POSIX filesystem because the commit protocol is built from tw
 
 - **PO1. Rename-commit.** A stage is written positionally on the 4 KiB grid, verified, and published by one atomic rename.
 - **PO2. `flock`.** The owner ledger's appenders and the root's single owner exclude each other with a file lock.
-- **PO3.** Object storage is out of v1. A future adapter would need: local staging with a verified upload by conditional write (`If-None-Match: *`) as the commit; a ledger with a single writer enforced by conditional writes; GC deletes that cannot race a re-commit (object versioning or a lock held in PostgreSQL); listing costs budgeted for the scrub and rebuild walks; and the per-address mutual exclusion GC already requires.
+- **PO3.** Object storage is out of v1. A future adapter would need: local staging with a verified upload by conditional write (`If-None-Match: *`) as the commit; a ledger with a single writer enforced by conditional writes; GC deletes that cannot race a re-commit (object versioning or a lock held in PostgreSQL); listing costs budgeted for the scrub and rebuild walks; and the per-address mutual exclusion GC already requires. The blob port already isolates the store ([`capsule-server::blob`](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-server/src/blob/mod.rs)), so this is an adapter, not a protocol change.
 
 ### Reads Stream; No mmap
 
@@ -170,7 +170,7 @@ The blob root is a POSIX filesystem because the commit protocol is built from tw
 - **AN4.** Rebuild and the scrub both walk every owner the index anchored as well as every owner with a ledger, so an owner whose ledger lost every entry is reported too.
 - **AN5.** The server makes the same check against the anchor before its first append per owner after a start, and refuses that owner's writes while the ledger disagrees with its anchor, so a loss is never buried under new entries.
 - **AN6.** The way out is `rebuild --apply`. It clears a cut by re-anchoring at the head that is left, and clears a caught rewrite only when the operator adds `--accept-rewrites` after reading the report ([](#rebuild)).
-- **AN7.** The anchor survives exactly when the index does: a rebuild into an empty schema checks the chain alone, and one alongside a restored backup checks against the head at the backup.
+- **AN7.** The anchor lives in the index, never beside the ledger and never in the custody receipt. The anchor survives exactly when the index does: a rebuild into an empty schema checks the chain alone, and one alongside a restored backup checks against the head at the backup.
 
 #### Purges
 

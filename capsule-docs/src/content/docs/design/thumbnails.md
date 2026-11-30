@@ -12,7 +12,7 @@ This page is the single source of truth for the LQIP scheme and the derivative f
 - **M2.** Capsule embraces every format and capability its pinned Rawshift release supports. A gap is fixed upstream, not worked around in Capsule.
 - **M3.** `capsule-core::media` is a thin adapter that owns only the pixel budget and decoder sandbox (`catch_unwind`), the tier table ([](#thumbnail-and-preview-formats)), metadata stripping before encryption, and derivative signing ([](#derivative-provenance)). Its tests are lean integration tests over a fixture corpus (one file per supported format and per known-hostile shape), not re-tests of Rawshift.
 - **M4.** The server stores only opaque ciphertext.
-- **M5. Every file is kept, whatever Rawshift supports.** An original in a format no codec in the build handles, video included, is still imported, encrypted, uploaded, verified and restorable byte for byte. Only its derivatives are absent, recorded as deferred and generated when a later build can.
+- **M5. Every file is kept, whatever Rawshift supports.** An original in a format no codec in the build handles, video included, is still imported, encrypted, uploaded, verified and restorable byte for byte. Only its derivatives are absent, recorded as deferred and generated when a later build can. Format support governs previews, never whether Capsule will hold the file.
 - **M6.** Code that duplicates Rawshift is deleted once the Rawshift revision it waits for is pinned: Capsule's own format sniffing, the TIFF/RAW IFD pre-walk, EXIF parsing through `kamadak-exif`, and the integer resize.
 
 ## Thumbnail and Preview Formats
@@ -51,7 +51,7 @@ Pending validation of decoder coverage and quality-per-byte in the [image-delive
 
 - **B2.** The DNG bounds apply to any file whose IFD0 states `DNGVersion`, whatever its extension, because the reader opens every such file as a DNG ([visualcommons/rawshift#83](https://github.com/visualcommons/rawshift/issues/83)).
 - **B3.** A Deflate DNG is deferred, because the reader inflates it with no output bound ([visualcommons/rawshift#82](https://github.com/visualcommons/rawshift/issues/82)).
-- **B4.** Rawshift decodes an AVIF's AV1 codestream only through a hardware decoder (VAAPI on Linux today, AV1 Profile 0 only, not 4:4:4 Profile 1). On a host without one, or whose decoder refuses the codestream's profile, an AVIF is deferred. Its header size is checked before decode and its decoded frame after it, not its coded frame ([visualcommons/rawshift#78](https://github.com/visualcommons/rawshift/issues/78), [#79](https://github.com/visualcommons/rawshift/issues/79)).
+- **B4.** Rawshift decodes an AVIF's AV1 codestream only through a hardware decoder (VAAPI on Linux today, AV1 Profile 0 only, not 4:4:4 Profile 1). On a host without one, or whose decoder refuses the codestream's profile, an AVIF is deferred. Its header size is checked before decode and its decoded frame after it, not its coded frame. Both the hardware-only decode and the unchecked coded frame are gaps, filed upstream ([visualcommons/rawshift#78](https://github.com/visualcommons/rawshift/issues/78), [#79](https://github.com/visualcommons/rawshift/issues/79)).
 - **B5.** **HEIC is refused by decision**: libheif and libde265 are LGPL-3.0 ([](/design/licensing/)).
 - **B6.** Nothing is silent. An absent codec is `media::MediaError::UnsupportedFormat`. An unencodable `(tier, format)` pair is recorded as deferred and counted in the import summary while the asset's other derivatives still ship.
 

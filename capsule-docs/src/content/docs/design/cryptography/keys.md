@@ -146,9 +146,9 @@ EncryptWithLabel(leaf_encryption_key, "capsule write-tier v1", album_id || amk_v
 - **W4. Epoch ceiling is MLS-attested.** The client's monotonic `amk_version` ceiling comes from the admin-signed MLS commit chain ([](/design/cryptography/mls/#membership-operations)), never from the server's counter. A new client learns it from its Welcome ([](/design/cryptography/mls/#history-delivery-for-new-joiners)). The server's own monotonicity check ([](/design/threat-model/validation/#server-side-validation-invariants)) is only a backstop against clients skipping epochs.
 - **W5.** An asset written by a writer later removed is accepted, because it was valid when written. One signed at an epoch where the signer was not a writer is rejected.
 - **W6. Backdating buys nothing.** Authorization and ordering ride the epoch and provenance chain. A removed writer holds no write-tier key for any later epoch, and old epochs fail the monotonic `amk_version` and chain-head checks.
-- **W7.** Both signatures cover `crypto_suite_id`, `protocol_version` and `prior_provenance_hash`, so neither can be downgraded.
-- **W8.** It takes the ciphertext hash the streaming path computed and never buffers a file.
-- **W9.** It has three outcomes:
+- **W7. Downgrade-resistant.** Both signatures cover `crypto_suite_id`, `protocol_version` and `prior_provenance_hash`.
+- **W8.** `verify_asset` takes the ciphertext hash the streaming path computed and never buffers a file.
+- **W9.** `verify_asset` has three outcomes:
 
 | Outcome           | When                                                                                                                                                                                                                   | Client action                                                                                                                             |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -268,7 +268,7 @@ recovery_key = hybrid Ed25519 + ML-DSA-65 signing key from seed
 - **Z5.** The escrow is re-wrapped under the same rule as Z4. A device-only attacker can start a change but cannot finish one the user sees.
 - **Z6. Unconfirmed setup is the one exception to Z4 and Z5.** The first directory publish pins the recovery key, but the user has not yet typed the secret back ([](/design/device-enrollment/#unconfirmed-setup)). Until the server records that confirmation, a resumed setup replaces the recovery key and the escrow under the IK at once, without the time lock. Confirmation is one-way.
 - **Z7. Peers follow only a recovery-signed change.** A peer accepts a new recovery key only when the currently pinned recovery key signs the change. A change the IK alone signs, the time-locked path included, is not followed silently: the peer raises a warning of first-contact grade and keeps the old pin until the user re-verifies by safety numbers. The server's time lock gives a peer no evidence that the user, rather than a device thief, made the change.
-- **Z8. Residual exposure.** The recovery public key lets its holder test a guess at the recovery secret offline, at one Argon2id evaluation per guess; the directory gives the key to every peer. The server holds the escrow blob, which permits the same test. Assumption: offline guessing at Argon2id cost against a secret of at least 128 bits is infeasible.
+- **Z8. Residual exposure.** The recovery public key lets its holder test a guess at the recovery secret offline, at one Argon2id evaluation per guess; the directory gives the key to every peer. The server holds the escrow blob, which permits the same test. Neither matters, because offline guessing at Argon2id cost against a secret of at least 128 bits is infeasible.
 - **Z9.** The recovery key is not a second root: the recovery secret is still the only user-held secret class ([](/design/backup-recovery/#single-root-invariant)), and the recovery key is a public commitment to it.
 
 ### Master-Key Compromise

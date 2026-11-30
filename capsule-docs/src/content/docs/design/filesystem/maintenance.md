@@ -7,6 +7,7 @@ audit: none
 - **G1.** A client never assumes its library is consistent: it periodically proves it, repairs what is safe and surfaces the rest.
 - **G2.** The server runs an equivalent integrity scrub ([](#server-side-integrity-scrub)).
 - **G3.** All routines are conservative: irreplaceable data MUST NOT be removed without explicit user confirmation.
+- **G4.** This page is the canonical statement of the atomic-write rules ([](#atomic-writes-and-crash-recovery)); other docs link rather than restate them.
 
 ## Scrubbing
 
