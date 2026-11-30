@@ -64,3 +64,21 @@ fn wrap_key_folds_the_nonce_and_separates_from_file_domain() {
     assert_ne!(amk.derive_wrap_key(&f, &n1), amk.derive_file_key(&f, &n1));
     assert_ne!(amk.derive_wrap_key(&f, &n1), amk.derive_blob_key(&f, &n1));
 }
+
+/// Every key derived from one AMK, id and nonce is its own: each document kind, the metadata
+/// blob, the file key and the wrap key.
+#[test]
+fn every_document_kind_derives_its_own_key() {
+    let amk = Amk::from_bytes([7u8; 32]);
+    let id = Uuid::from_u128(0x1234);
+    let keys = [
+        amk.derive_doc_key(DocKind::Album, &id, &BN),
+        amk.derive_doc_key(DocKind::Stack, &id, &BN),
+        amk.derive_doc_key(DocKind::GroupAssertion, &id, &BN),
+        amk.derive_blob_key(&id, &BN),
+        amk.derive_file_key(&id, &BN),
+        amk.derive_wrap_key(&id, &BN),
+    ];
+    let distinct: std::collections::BTreeSet<[u8; 32]> = keys.into_iter().collect();
+    assert_eq!(distinct.len(), keys.len());
+}

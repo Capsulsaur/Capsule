@@ -14,7 +14,7 @@ use ciborium::value::Value;
 use uuid::Uuid;
 
 use super::signed_doc::{self, DocError};
-use crate::crypto::keys::{Amk, HybridSignature, HybridSigningKey, HybridVerifyingKey};
+use crate::crypto::keys::{Amk, DocKind, HybridSignature, HybridSigningKey, HybridVerifyingKey};
 use crate::metadata::crdt::{Lww, OrSet};
 
 /// The current album-document schema version.
@@ -147,7 +147,12 @@ impl AlbumDocV1 {
     ///
     /// [`DocError::Crypto`] if sealing fails.
     pub fn seal(&self, amk: &Amk) -> Result<Vec<u8>, DocError> {
-        signed_doc::seal(amk, &self.album_id, &self.to_canonical_vec())
+        Ok(signed_doc::seal(
+            amk,
+            DocKind::Album,
+            &self.album_id,
+            &self.to_canonical_vec(),
+        ))
     }
 
     /// Open a record sealed by [`seal`](Self::seal) for `album_id`. The signature is **not**
@@ -164,7 +169,7 @@ impl AlbumDocV1 {
         album_id: &Uuid,
         max_known: u16,
     ) -> Result<Self, DocError> {
-        let plaintext = signed_doc::open(amk, album_id, wire)?;
+        let plaintext = signed_doc::open(amk, DocKind::Album, album_id, wire)?;
         let doc = Self::from_canonical_slice(&plaintext, max_known)?;
         if doc.album_id != *album_id {
             return Err(DocError::IdMismatch {

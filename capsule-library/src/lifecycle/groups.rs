@@ -2,8 +2,8 @@
 //! and the local constituent view. The only `lifecycle` file that reaches [`capsule_core::federation`].
 
 use capsule_core::cbor;
-use capsule_core::crypto::encryption::{blob_nonce, open_blob, seal_metadata_blob};
-use capsule_core::crypto::keys::Amk;
+use capsule_core::crypto::encryption::{open_document, seal_document};
+use capsule_core::crypto::keys::{Amk, DocKind, HybridVerifyingKey};
 use capsule_core::federation::{
     AggregateAsset, AlbumGroupAssertion, AlbumGroupInvite, Constituent, MemberHint, mint_group_id,
 };
@@ -107,17 +107,26 @@ impl Workspace {
     /// local user already holds a reconciled assertion for that album it merges in place; otherwise
     /// the peer assertion is adopted verbatim. A peer assertion for a *different* group than an
     /// existing local one is refused (no cross-talk). Returns whether it was applied.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::UnverifiedDocument`] when `remote` does not verify under `author`, the
+    /// identity key of the album's writer. Nothing is merged.
     pub fn merge_album_group_assertion(
         &mut self,
         their_album_id: Uuid,
         remote: &AlbumGroupAssertion,
-    ) -> bool {
-        if let Some(local) = self.group_assertions.get_mut(&their_album_id) {
-            local.merge(remote)
-        } else {
-            self.group_assertions.insert(their_album_id, remote.clone());
-            true
-        }
+        author: &HybridVerifyingKey,
+    ) -> Result<bool> {
+        require_signed(&their_album_id, remote, author)?;
+        Ok(
+            if let Some(local) = self.group_assertions.get_mut(&their_album_id) {
+                local.merge(remote)
+            } else {
+                self.group_assertions.insert(their_album_id, remote.clone());
+                true
+            },
+        )
     }
 
     /// Leave the group from this workspace's `album_id` constituent: **remove the assertion**, so
@@ -145,29 +154,50 @@ impl Workspace {
     /// — the wire bytes a server stores. AEAD-encrypted under the album's current-epoch AMK, so the
     /// server (and any non-member) learns nothing of the group: the plaintext `group_id`/name never
     /// appears in these bytes. This is the write half of the op path.
+    ///
+    /// An assertion a merge changed carries no signature; this device signs what it emits.
     pub fn seal_album_group_op(&self, album_id: &Uuid) -> Result<Vec<u8>> {
         let assertion = self.group_assertions.get(album_id).ok_or_else(|| {
             LifecycleError::NotFound(format!("group assertion for album {album_id}"))
         })?;
         let album = self.album(album_id)?;
         let amk = Amk::from_bytes(album.amks[&album.current_epoch]);
+        let mut emitted = assertion.clone();
+        if emitted.signature.is_none() {
+            emitted.sign(&self.account.user_ik);
+        }
         let plaintext =
-            cbor::to_canonical_vec(assertion).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
-        let (wire, _key) = seal_metadata_blob(&amk, album_id, &plaintext, None)?;
-        Ok(wire)
+            cbor::to_canonical_vec(&emitted).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
+        Ok(seal_document(
+            &amk,
+            DocKind::GroupAssertion,
+            album_id,
+            &plaintext,
+        ))
     }
 
     /// Open an AMK-sealed group-assertion operation for `album_id` — the read half. Requires the
     /// album's AMK: a non-member (no AMK) physically cannot decrypt, which is exactly why a
     /// stranger's assertion can never inject itself into the view. Restricted to the current epoch.
-    pub fn open_album_group_op(&self, album_id: &Uuid, wire: &[u8]) -> Result<AlbumGroupAssertion> {
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::Crypto`] when the album's AMK does not open `wire` as a group assertion,
+    /// and [`LifecycleError::UnverifiedDocument`] when what it opens to does not verify under
+    /// `author`, the identity key of the album's writer.
+    pub fn open_album_group_op(
+        &self,
+        album_id: &Uuid,
+        wire: &[u8],
+        author: &HybridVerifyingKey,
+    ) -> Result<AlbumGroupAssertion> {
         let album = self.album(album_id)?;
         let amk = Amk::from_bytes(album.amks[&album.current_epoch]);
-        let nonce = blob_nonce(wire)
-            .ok_or_else(|| LifecycleError::Cbor("group-op wire too short".into()))?;
-        let blob_key = amk.derive_blob_key(album_id, &nonce);
-        let plaintext = open_blob(&blob_key, wire)?;
-        cbor::from_slice(&plaintext).map_err(|e| LifecycleError::Cbor(e.to_string()))
+        let plaintext = open_document(&amk, DocKind::GroupAssertion, album_id, wire)?;
+        let assertion: AlbumGroupAssertion =
+            cbor::from_slice(&plaintext).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
+        require_signed(album_id, &assertion, author)?;
+        Ok(assertion)
     }
 
     /// Build the [`Constituent`] view of one of this workspace's own albums for the aggregate
@@ -200,6 +230,19 @@ impl Workspace {
             assets,
         }
     }
+}
+
+/// Refuse an assertion that does not verify under `author`.
+fn require_signed(
+    album_id: &Uuid,
+    assertion: &AlbumGroupAssertion,
+    author: &HybridVerifyingKey,
+) -> Result<()> {
+    if assertion.verify(author) {
+        return Ok(());
+    }
+    tracing::warn!(%album_id, "album-group: assertion does not verify; refused");
+    Err(LifecycleError::UnverifiedDocument(*album_id))
 }
 
 #[cfg(test)]

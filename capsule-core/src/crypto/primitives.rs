@@ -84,6 +84,12 @@ pub mod info {
     ///
     /// [Share Links]: https://docs/design/share-links/
     pub const SHARE_METADATA_V1: &[u8] = b"share-metadata/v1";
+    /// Album label record key ([`DocKind::Album`](crate::crypto::keys::DocKind)).
+    pub const ALBUM_DOC_V1: &[u8] = b"album-doc/v1";
+    /// Stack label record key ([`DocKind::Stack`](crate::crypto::keys::DocKind)).
+    pub const STACK_DOC_V1: &[u8] = b"stack-doc/v1";
+    /// Album-group assertion key ([`DocKind::GroupAssertion`](crate::crypto::keys::DocKind)).
+    pub const GROUP_ASSERTION_V1: &[u8] = b"group-assertion/v1";
     /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
     pub const SEAL_ACCOUNT_IDENTITY_V1: &[u8] = b"master-seal/account-identity/v1";
     /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).

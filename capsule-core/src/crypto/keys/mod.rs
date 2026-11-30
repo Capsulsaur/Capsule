@@ -25,7 +25,7 @@ pub(crate) mod safety_code;
 pub(crate) mod signer;
 pub(crate) mod software;
 
-pub use album::{Amk, AmkVersion};
+pub use album::{Amk, AmkVersion, DocKind};
 #[cfg(feature = "native")]
 pub use albumstore::{
     ALBUM_STORE_FILE, AlbumStore, AlbumStoreError, AmkRow, EscrowCoverage, PersistedAlbum,
