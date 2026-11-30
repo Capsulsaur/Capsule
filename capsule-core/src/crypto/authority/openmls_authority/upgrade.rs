@@ -149,7 +149,7 @@ impl OpenMlsAuthority {
             intent: intent.clone(),
             proposer_sig,
         };
-        let message = self.create_app_message(&MlsAppPayload::Upgrade(signed.clone()))?;
+        let message = self.create_app_message(&MlsAppPayload::Upgrade(Box::new(signed.clone())))?;
         self.enter_quiescence(&intent);
         tracing::info!(album_id = %self.album_id, intent_id = %intent.intent_id, "album upgrade proposed; entering quiescence");
         Ok(UpgradeProposal {
@@ -178,7 +178,7 @@ impl OpenMlsAuthority {
         let signed = match processed.into_content() {
             ProcessedMessageContent::ApplicationMessage(app) => {
                 match MlsAppPayload::from_bytes(&app.into_bytes())? {
-                    MlsAppPayload::Upgrade(signed) => signed,
+                    MlsAppPayload::Upgrade(signed) => *signed,
                     _ => {
                         return Err(OpenMlsAuthorityError::UnexpectedMessage(
                             "expected an upgrade intent application message".into(),

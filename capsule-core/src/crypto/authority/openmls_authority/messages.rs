@@ -157,7 +157,7 @@ pub(crate) enum MlsAppPayload {
     /// [`receive_upgrade_intent`](super::OpenMlsAuthority::receive_upgrade_intent), **not** the
     /// key-delivery path — [`process_key_delivery`](super::OpenMlsAuthority::process_key_delivery)
     /// rejects it.
-    Upgrade(SignedUpgradeIntent),
+    Upgrade(Box<SignedUpgradeIntent>),
 }
 
 impl MlsAppPayload {

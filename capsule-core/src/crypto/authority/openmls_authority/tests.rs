@@ -1244,7 +1244,7 @@ fn upgrade_intent_signature_and_single_flight_are_enforced() {
         proposer_sig: sig2,
     };
     let m2 = admin
-        .create_app_message(&super::messages::MlsAppPayload::Upgrade(signed2))
+        .create_app_message(&super::messages::MlsAppPayload::Upgrade(Box::new(signed2)))
         .unwrap();
     assert!(matches!(
         bob.receive_upgrade_intent(to_in(m2), &admin_dev.directory()),
@@ -1947,7 +1947,7 @@ fn an_upgrade_intent_is_bound_to_its_album() {
         Err(crate::crypto::upgrade::UpgradeError::Album { .. })
     ));
     let relayed = admin_b
-        .create_app_message(&super::messages::MlsAppPayload::Upgrade(signed))
+        .create_app_message(&super::messages::MlsAppPayload::Upgrade(Box::new(signed)))
         .unwrap();
     assert!(
         bob_b
@@ -1992,9 +1992,9 @@ fn an_upgrade_intent_is_accepted_only_from_its_proposers_leaf() {
     );
     let proposal = propose(&mut admin);
     let relayed = bob
-        .create_app_message(&super::messages::MlsAppPayload::Upgrade(
+        .create_app_message(&super::messages::MlsAppPayload::Upgrade(Box::new(
             proposal.signed_intent.clone(),
-        ))
+        )))
         .unwrap();
     assert!(
         carol

@@ -231,10 +231,9 @@ impl Drop for PersistedAlbum {
         for (_, _, amk) in &mut self.amks {
             amk.zeroize();
         }
-        for seed in [&mut self.write_tier_seed64, &mut self.admin_seed64] {
-            if let Some(seed) = seed {
-                seed.as_mut_slice().zeroize();
-            }
+        let seeds = [&mut self.write_tier_seed64, &mut self.admin_seed64];
+        for seed in seeds.into_iter().flatten() {
+            seed.as_mut_slice().zeroize();
         }
     }
 }
