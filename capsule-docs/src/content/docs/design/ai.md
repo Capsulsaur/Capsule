@@ -201,7 +201,7 @@ Post-v1, with its sidecar fields reserved under [](#ai-output-containment). Fixe
 ### Feature Map
 
 - **M1.** One pipeline per task. A backbone is reused across features whenever quality allows.
-- **M2.** Candidate weights are **candidates**: none is final until its registry record carries an evaluation and licences verified against [](/design/licensing/#model-weights-and-datasets). That rule covers the training data too. A licence named below is the weight licence only.
+- **M2.** Candidate weights are **candidates**: none is final until its registry record carries an evaluation and licences verified against [](/design/licensing/#model-weights-and-datasets). That rule covers the training data too, which is where most candidates are still unverified. A licence named below is the weight licence only.
 - **M3.** Tiers bound what a device downloads. **Core** is sized for the lowest-end supported device. **Optional** is opt-in per feature. **Large** is for desktops and high-RAM devices only. Each tier has a **download ceiling**, counting the weight bytes of the current release of every pipeline in it:
 
 | Tier     | Ceiling              |
@@ -233,7 +233,7 @@ Post-v1, with its sidecar fields reserved under [](#ai-output-containment). Fixe
 | Exact duplicates                           | None: content hash                                                  | —                                                                                     | —                         | Implemented                                                                                 |
 | Burst detection                            | None: EXIF burst id, capture-time window + pHash                    | —                                                                                     | —                         | Planned, as an extension of stack auto-detection ([](/design/organization/#asset-stacking)) |
 
-- **M7.** Face rows are Blocked until an in-project release passes its evaluation. The known face embedders and strongest detectors (InsightFace's SCRFD and ArcFace, AdaFace, ElasticFace) ship weights or training sets licensed for non-commercial use only; lighter detectors have permissive weight licences but unverified training data. The planned route is to train the detector and embedder in-project from datasets whose licences pass [](/design/licensing/#model-weights-and-datasets), synthetic sets included.
+- **M7.** Face rows are Blocked until an in-project release passes its evaluation. The widely used face embedders and the strongest detectors (InsightFace's SCRFD and ArcFace, AdaFace, ElasticFace) ship weights or training sets licensed for non-commercial use only; lighter detectors have permissive weight licences but unverified training data. The planned route is to train the detector and embedder in-project from datasets whose licences pass [](/design/licensing/#model-weights-and-datasets), synthetic sets included.
 - **M8.** There is no expression model: the semantic embedder over face crops answers expression queries.
 - **M9.** There is no content-based orientation model in v1: EXIF orientation only. A rotation classifier is a post-v1 candidate.
 - **M10.** There is no VLM chat or real-time ASR on Core-tier devices. Captions and transcripts are batch jobs on Optional devices and stored as AI outputs, so lower-tier devices still read them once synced.

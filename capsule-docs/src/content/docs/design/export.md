@@ -52,7 +52,7 @@ audit: none
 
 ## Options
 
-- **O1.** The options and defaults:
+- **O1.** The option set is a superset of what Apple Photos and Google Takeout offer, with defaults that suit a user who did not open the options:
 
 | Option                | Values                                                                                         | Default                          |
 | --------------------- | ---------------------------------------------------------------------------------------------- | -------------------------------- |
@@ -131,7 +131,7 @@ audit: none
   - **Z2.3.** Every entry sets general-purpose bit 3 and is followed by a **data descriptor**, because its CRC-32 is known only after its bytes stream through.
   - **Z2.4.** An entry whose declared size is `0xFFFFFFFF` bytes (4 GiB − 1) or more uses **ZIP64**: a ZIP64 extra field in its local header and 8-byte sizes in its descriptor.
   - **Z2.5.** A part with 65,535 entries or more, or with any offset of `0xFFFFFFFF` or more, ends with the ZIP64 end-of-central-directory record and locator.
-  - **Z2.6.** Reaching either limit, not passing it, requires ZIP64.
+  - **Z2.6.** Each limit in Z2.4 and Z2.5 is the field's all-ones value: reaching it, not passing it, requires ZIP64.
   - **Z2.7.** No encryption, no symlinks, no executable modes: every entry is a regular file.
 - **Z3.** **`tar`** is POSIX pax, uncompressed. **`tgz`** is the same, gzipped. `zip` is the default.
 - **Z4. Parts.** With a split size, each part is a complete, independently readable archive with its own central directory.

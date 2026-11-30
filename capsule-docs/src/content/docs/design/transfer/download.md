@@ -4,7 +4,7 @@ description: Tiered, ranged, on-demand blob fetch — access scoping, the fallba
 audit: none
 ---
 
-The server-to-client half of the [](/design/transfer/), bound by its invariants ([](/design/transfer/#invariants)). A client learns _what_ to fetch from the sync feed ([](/design/sync/)). Server: `capsule-server::serve` behind `GET /v1/blob/{hash}` ([](/reference/api/sync/)); client: `capsule-sdk::fetch`.
+The server-to-client half of the [](/design/transfer/), bound by its invariants ([](/design/transfer/#invariants)). Download fetches the smallest representation that serves the user's current intent. A client learns _what_ to fetch from the sync feed ([](/design/sync/)). Server: `capsule-server::serve` behind `GET /v1/blob/{hash}` ([](/reference/api/sync/)); client: `capsule-sdk::fetch`.
 
 ## Tiered, On-Demand Fetch
 
@@ -47,7 +47,7 @@ The server-to-client half of the [](/design/transfer/), bound by its invariants 
 - **R2.** The window that serves the blobs is the window that admits the restore, judged on the server's clock, so no instant serves a blob of an asset whose restore it would refuse. A delete that signed no `retention_until` never closes its window, as it never makes the asset purgeable.
 - **R3.** Past the window the asset's blobs are `410`; after the purge drops their references they are `404`, as an address nothing references.
 - **R4.** The authority is decided first in every state. A stranger gets `404` and a former member `403` whether the asset is live, in trash or past its window, and a serving hold is `410` inside the window too.
-- **R5. Trash is not a confidentiality boundary.** Until the window closes, every current member of the album can fetch a trashed asset's original and history, including a member who joined after the delete. To withdraw it from someone, remove them from the album, which bumps the album's epoch ([](/design/authorization/)). The user-facing description of delete says so.
+- **R5. Trash is not a confidentiality boundary.** Until the window closes, every current member of the album can fetch a trashed asset's original and history, including a member who joined after the delete. Deleting hides an asset; it does not withdraw it from the people the album is shared with. To withdraw it from someone, remove them from the album, which bumps the album's epoch ([](/design/authorization/)). The user-facing description of delete says so.
 
 ## Awaiting-Original
 
@@ -60,7 +60,7 @@ The server-to-client half of the [](/design/transfer/), bound by its invariants 
 
 | #   | Failure                                                                                                                               | Client                                                                                                                                      |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| F1  | **Transient**: network drop, `5xx`, content-hash mismatch                                                                             | Retry with backoff, resuming via `Range`                                                                                                    |
+| F1  | **Transient**: network drop, `5xx` (a content-hash mismatch is V7)                                                                    | Retry with backoff, resuming via `Range`                                                                                                    |
 | F2  | **`403`**: an authorization change, not data loss                                                                                     | Re-sync membership for the album, then degrade                                                                                              |
 | F3  | **Permanent**: `410`, purged origin, unreachable federated home server ([](/design/federation/#robustness-against-connectivity-loss)) | Degrade to the best representation already held (preview → thumbnail → LQIP) and show a non-destructive "full resolution unavailable" state |
 | F4  | **`409 error.blob.pending_upload`**                                                                                                   | Show the awaiting-original badge, never a failure; re-fetch when the feed flips                                                             |
@@ -118,7 +118,7 @@ The server-to-client half of the [](/design/transfer/), bound by its invariants 
 ## Validation
 
 - **Y1. Scheduler order (unit).** With every class waiting, admissions follow the class order; the lowest permitted class still gets its one slot; one address wanted by two classes is one transfer.
-- **Y2. Viewport and focus (unit).** A newer hint re-ranks and dequeues; a focus loss drops unstarted work and cancels in-flight work at its window boundary; a later hint resumes from the partial.
+- **Y2. Viewport and focus (unit).** A newer hint re-ranks and dequeues; a focus loss drops unstarted work and cancels in-flight work at once; a later hint resumes from the partial.
 - **Y3. Bounded memory (unit).** A multi-gigabyte fetch through a mock source never holds more than the I/O buffer.
 - **Y4. Torn partial (unit).** A partial with a corrupted tail chunk is truncated at that chunk on resume with the key, and discarded at the address check without it.
 - **Y5. Disk full (unit).** A sink that fails with no space keeps the partial, pauses the class and evicts only reclaimable cache.

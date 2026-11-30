@@ -51,7 +51,7 @@ audit: none
 
 ### Password-based KDF
 
-- **P1.** Argon2id with a 32-byte random salt, for secrets a person types: the recovery secret, and share-link and drop passphrases ([](/design/share-links/), [](/design/web-upload/)).
+- **P1.** Argon2id with a 32-byte random salt, only for secrets a person types: the recovery secret, and share-link and drop passphrases ([](/design/share-links/), [](/design/web-upload/)).
 - **P2.** Cost is chosen by device tier at **wrap** time (`DeviceTier::params`), stored in-band, and honoured at unwrap on any device **within fixed bounds**:
 
 | Parameter       | Floor                       | Ceiling |

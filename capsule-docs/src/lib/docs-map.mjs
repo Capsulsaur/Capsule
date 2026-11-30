@@ -275,7 +275,7 @@ export const PAGES = [
     page(
         D('cryptography/primitives'),
         'core/crypto',
-        ['Cryptographic primitives', 'Version identifiers'],
+        ['Cryptographic primitives', 'Constructions', 'Version identifiers'],
         ['design/versioning'],
     ),
     page(

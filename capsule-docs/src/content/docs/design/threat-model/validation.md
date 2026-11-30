@@ -56,7 +56,7 @@ Enforced inside the critical section that mints the sequence number, for lifecyc
 ### On the sync feed, directory publish, and federated reports
 
 - **22.** `sync_cursor` carries a server-only MAC; a forged cursor → `400`. Clients separately enforce `sync_seq` monotonicity ([](/design/sync/#discovering-what-changed)).
-- **23.** `DeviceDirectory` publish: `directory_version` strictly increases (else `409`) and the master signature verifies under the account's **identity anchor** ([](/design/authentication/#the-identity-anchor)), the key the request names in `X-Capsule-Identity-Key` → else `403` ([](/design/cryptography/keys/#device-directory)).
+- **23.** `DeviceDirectory` publish: `directory_version` strictly increases (else `409`) and the master signature verifies under the account's stored **identity anchor** ([](/design/authentication/#the-identity-anchor)), which the key named in `X-Capsule-Identity-Key` must equal; where an account has no anchor yet, its first publish pins that key → else `403` ([](/design/cryptography/keys/#device-directory)).
 - **24.** Federated report: signature verifies under the peer's pinned key **before** its budget is charged; unpinned peer → `403` ([](/design/moderation/#federated-reporting)).
 
 ### On `PUT /v1/albums/{album_id}/roster` (album roster publish)
