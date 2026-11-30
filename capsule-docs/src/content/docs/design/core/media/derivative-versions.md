@@ -69,7 +69,8 @@ Originals are never re-optimised ([#1397](https://github.com/Capsulsaurus/Capsul
 - **P3.** A decision covers exactly that. A later version, a wider scope or another device needs a new one. A run may pause and resume by itself within its decision; the user can stop it at any time.
 - **P4.** A client may say that newer versions exist. It MUST NOT start, preselect or repeat a request the user declined for the same version.
 - **P5. Repair is not re-optimisation.** Data that is missing, corrupt or fails verification is restored without asking: fetched first, and generated only where no valid copy can be fetched. Repair never replaces a valid derivative.
-- **P6.** A new asset is always generated with the current version.
+- **P6.** The policy covers derived data that is stored, signed or uploaded. A purely local cache, such as the search and places indexes, is rebuilt without asking.
+- **P7.** A new asset is always generated with the current version.
 
 **Eligibility.** All must hold, else the unit is skipped and reported by reason:
 
