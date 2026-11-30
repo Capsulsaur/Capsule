@@ -12,6 +12,7 @@
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use uuid::Uuid;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::crypto::primitives::info;
 use crate::crypto::{CryptoError, kdf, rng};
@@ -99,8 +100,8 @@ impl SealPurpose {
     }
 }
 
-/// A 32-byte account master key.
-#[derive(Clone)]
+/// A 32-byte account master key, zeroed on drop.
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct MasterKey([u8; 32]);
 
 impl MasterKey {
@@ -154,7 +155,12 @@ impl MasterKey {
 
     /// Open a blob produced by [`seal`](Self::seal) for the same `purpose`. Returns
     /// [`CryptoError::Auth`] on a wrong key, a wrong purpose or context, or tampered ciphertext.
-    pub fn open(&self, purpose: SealPurpose, blob: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    /// The plaintext is zeroed on drop.
+    pub fn open(
+        &self,
+        purpose: SealPurpose,
+        blob: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
         if blob.len() < NONCE_LEN {
             return Err(CryptoError::Malformed("sealed blob shorter than nonce"));
         }
@@ -167,14 +173,19 @@ impl MasterKey {
                     aad: &purpose.aad(),
                 },
             )
+            .map(Zeroizing::new)
             .map_err(|_| CryptoError::Auth("master-key unseal failed"))
     }
 
     /// The AEAD under `purpose`'s subkey:
     /// `HKDF(ikm = master key, salt = context id, info = the purpose's label)`.
     fn cipher(&self, purpose: SealPurpose) -> Aes256Gcm {
-        let key = kdf::derive_key32(&self.0, purpose.context().as_bytes(), purpose.label());
-        Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&key))
+        let key = Zeroizing::new(kdf::derive_key32(
+            &self.0,
+            purpose.context().as_bytes(),
+            purpose.label(),
+        ));
+        Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key.as_slice()))
     }
 }
 

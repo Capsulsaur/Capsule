@@ -24,6 +24,7 @@ use std::sync::Arc;
 
 use ml_dsa::{B32, Keypair as _, MlDsa65, Signer as _, SigningKey as MlSigningKey};
 use p256::ecdsa::VerifyingKey as P256VerifyingKey;
+use zeroize::Zeroizing;
 
 use super::hardware::{HardwareSigner, HardwareSignerError};
 use super::hybrid_sig::{HybridSignature, HybridVerifyingKey};
@@ -76,6 +77,7 @@ impl P256HybridSigningKey {
         let point = hardware.enroll(key_alias.clone())?;
         let p256_vk = parse_p256_public(&point)?;
         let seed = B32::try_from(&ml_seed[..])
+            .map(Zeroizing::new)
             .map_err(|_| HardwareSignerError::Backend("bad ML-DSA seed".into()))?;
         let ml = MlSigningKey::<MlDsa65>::from_seed(&seed);
         let verifying_key = HybridVerifyingKey::from_p256_parts(p256_vk, ml.verifying_key());

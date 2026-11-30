@@ -3360,7 +3360,7 @@ fn other_device(
                 root,
                 b"other device",
                 DeviceTier::LowRam.params(),
-                capsule_core::crypto::keys::MasterKey::from_bytes(master),
+                capsule_core::crypto::keys::MasterKey::from_bytes(*master),
                 ws.user_id(),
                 &ws.sealed_identity(),
             )?;

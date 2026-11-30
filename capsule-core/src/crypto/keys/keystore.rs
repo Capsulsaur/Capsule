@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use super::hardware::{HardwareKeyAgreement, HardwareSignerError};
 use super::hybrid_sig::HybridSigningKey;
@@ -93,7 +94,7 @@ impl DeviceDek {
 
     /// The 32-byte software seed sealed under the master key: the X-Wing seed for
     /// [`Software`](Self::Software), the ML-KEM seed for [`Hardware`](Self::Hardware).
-    fn sealed_seed(&self) -> [u8; 32] {
+    fn sealed_seed(&self) -> Zeroizing<[u8; 32]> {
         match self {
             Self::Software(dek) => dek.to_seed_bytes(),
             Self::Hardware(dek) => dek.to_ml_seed_bytes(),
@@ -207,7 +208,7 @@ impl Account {
         element: Arc<dyn HardwareKeyAgreement>,
         key_alias: String,
     ) -> Result<Self, HardwareSignerError> {
-        let ml_seed = crate::crypto::rng::random_array::<32>();
+        let ml_seed = Zeroizing::new(crate::crypto::rng::random_array::<32>());
         let dek = P256HybridDek::enroll(element, key_alias, &ml_seed)?;
         Ok(Self::generate(ids, DeviceDek::Hardware(dek)))
     }
@@ -265,7 +266,7 @@ impl Account {
             SealPurpose::IdentityEscrow {
                 user_id: self.user_id,
             },
-            &self.user_ik.to_seed_bytes(),
+            self.user_ik.to_seed_bytes().as_slice(),
         )
     }
 
@@ -281,14 +282,14 @@ impl Account {
         sealed: &[u8],
     ) -> Result<HybridSigningKey, CryptoError> {
         let seed = master.open(SealPurpose::IdentityEscrow { user_id }, sealed)?;
-        Ok(HybridSigningKey::from_seed64(&seed64(seed)?))
+        Ok(HybridSigningKey::from_seed64(&*seed64(&seed)?))
     }
 
     /// The user IK seeds as the account file of `user_id` stores them.
     fn sealed_account_identity(&self, user_id: Uuid) -> Vec<u8> {
         self.master.seal(
             SealPurpose::AccountIdentity { user_id },
-            &self.user_ik.to_seed_bytes(),
+            self.user_ik.to_seed_bytes().as_slice(),
         )
     }
 
@@ -313,28 +314,30 @@ impl Account {
             sealed_ik: self.sealed_account_identity(self.user_id),
             sealed_dsk: self.master.seal(
                 SealPurpose::DeviceSigning { device_id },
-                &self.device.dsk.to_seed_bytes(),
+                self.device.dsk.to_seed_bytes().as_slice(),
             ),
             sealed_dek: self.master.seal(
                 SealPurpose::DeviceEncryption { device_id },
-                &self.device.dek.sealed_seed(),
+                self.device.dek.sealed_seed().as_slice(),
             ),
             dek_binding: self.device.dek.binding(),
         })
     }
 }
 
-fn seed64(bytes: Vec<u8>) -> Result<[u8; 64], CryptoError> {
+fn seed64(bytes: &Zeroizing<Vec<u8>>) -> Result<Zeroizing<[u8; 64]>, CryptoError> {
     bytes
         .as_slice()
         .try_into()
+        .map(Zeroizing::new)
         .map_err(|_| CryptoError::Malformed("sealed key seed wrong length"))
 }
 
-fn seed32(bytes: Vec<u8>) -> Result<[u8; 32], CryptoError> {
+fn seed32(bytes: &Zeroizing<Vec<u8>>) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
     bytes
         .as_slice()
         .try_into()
+        .map(Zeroizing::new)
         .map_err(|_| CryptoError::Malformed("sealed key seed wrong length"))
 }
 
@@ -369,20 +372,20 @@ impl AccountFile {
         passphrase: &[u8],
         element: Option<Arc<dyn HardwareKeyAgreement>>,
     ) -> Result<Account, CryptoError> {
-        let master_bytes: [u8; 32] = pwkdf::unwrap(&self.wrapped_master, passphrase)?
+        let master: [u8; 32] = pwkdf::unwrap(&self.wrapped_master, passphrase)?
             .as_slice()
             .try_into()
             .map_err(|_| CryptoError::Malformed("master key wrong length"))?;
-        let master = MasterKey::from_bytes(master_bytes);
+        let master = MasterKey::from_bytes(master);
 
         let (user_id, device_id) = (self.user_id, self.device_id);
-        let user_ik = HybridSigningKey::from_seed64(&seed64(
-            master.open(SealPurpose::AccountIdentity { user_id }, &self.sealed_ik)?,
+        let user_ik = HybridSigningKey::from_seed64(&*seed64(
+            &master.open(SealPurpose::AccountIdentity { user_id }, &self.sealed_ik)?,
         )?);
-        let dsk = HybridSigningKey::from_seed64(&seed64(
-            master.open(SealPurpose::DeviceSigning { device_id }, &self.sealed_dsk)?,
+        let dsk = HybridSigningKey::from_seed64(&*seed64(
+            &master.open(SealPurpose::DeviceSigning { device_id }, &self.sealed_dsk)?,
         )?);
-        let dek_seed = seed32(master.open(
+        let dek_seed = seed32(&master.open(
             SealPurpose::DeviceEncryption { device_id },
             &self.sealed_dek,
         )?)?;

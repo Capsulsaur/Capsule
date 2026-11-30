@@ -226,7 +226,7 @@ impl PassphraseVerifier {
             t_cost: params.t_cost,
             p_cost: params.p_cost,
             salt,
-            verifier,
+            verifier: *verifier,
         })
     }
 

@@ -137,7 +137,7 @@ async fn second_device(server: &Server, a: &Device) -> (TempDir, Workspace, Sess
         root.path(),
         PASSPHRASE,
         FAST_KDF,
-        MasterKey::from_bytes(master),
+        MasterKey::from_bytes(*master),
         a.user_id,
         &sealed,
     )

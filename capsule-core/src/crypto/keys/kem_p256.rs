@@ -42,6 +42,7 @@ use ml_kem::{B32, DecapsulationKey, EncapsulationKey, Key, KeyExport, MlKem768, 
 use p256::elliptic_curve::sec1::ToEncodedPoint;
 use sha3::{Digest, Sha3_256};
 use shake::{ExtendableOutput, Shake256, Update, XofReader};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::hardware::{HardwareKeyAgreement, HardwareSignerError};
 use crate::crypto::{CryptoError, rng};
@@ -101,8 +102,8 @@ fn mlkem_from_seed(ml_seed: &[u8; 32]) -> DecapsulationKey<MlKem768> {
     let mut xof = Shake256::default();
     xof.update(ml_seed);
     let mut reader = xof.finalize_xof();
-    let mut dz = [0u8; 64];
-    reader.read(&mut dz);
+    let mut dz = Zeroizing::new([0u8; 64]);
+    reader.read(dz.as_mut_slice());
     let s = Seed::try_from(&dz[..]).expect("64-byte ML-KEM seed");
     DecapsulationKey::<MlKem768>::from_seed(s)
 }
@@ -111,7 +112,9 @@ fn mlkem_from_seed(ml_seed: &[u8; 32]) -> DecapsulationKey<MlKem768> {
 /// ML-KEM-768 half is software-sealed. The KEM analogue of
 /// [`P256HybridSigningKey`](super::p256::P256HybridSigningKey), and the hardware-bound counterpart
 /// of the software X-Wing [`DekKeypair`](super::kem::DekKeypair).
+#[derive(ZeroizeOnDrop)]
 pub struct P256HybridDek {
+    #[zeroize(skip)]
     agreement: Arc<dyn HardwareKeyAgreement>,
     key_alias: String,
     /// The 32-byte software seed the ML-KEM-768 half was expanded from. Retained so the keystore
@@ -119,8 +122,10 @@ pub struct P256HybridDek {
     /// half needs no seed because it never leaves the element.
     ml_seed: [u8; 32],
     /// ML-KEM-768 decapsulation key (software half).
+    #[zeroize(skip)] // Zeroed on drop by its own crate.
     dk: DecapsulationKey<MlKem768>,
     /// The element's static P-256 public key (`pk_P`) — the private scalar stays in hardware.
+    #[zeroize(skip)]
     p256_public: p256::PublicKey,
 }
 
@@ -157,8 +162,8 @@ impl P256HybridDek {
     /// master key, mirroring [`DekKeypair::to_seed_bytes`](super::kem::DekKeypair::to_seed_bytes).
     /// The classical half is *not* covered: it is hardware-held and non-exportable by contract,
     /// which is exactly why a hardware-bound device cannot be restored from a backup.
-    pub fn to_ml_seed_bytes(&self) -> [u8; 32] {
-        self.ml_seed
+    pub fn to_ml_seed_bytes(&self) -> Zeroizing<[u8; 32]> {
+        Zeroizing::new(self.ml_seed)
     }
 
     /// The published hybrid public-encapsulation-key bytes `ek_M ‖ pk_P` (for the device directory).

@@ -1089,7 +1089,7 @@ fn the_ledger_and_the_manifest_are_keyed_apart() {
     };
     assert_eq!(opens(keys.seal, keys.mac), (true, true));
     assert_eq!(opens(keys.mac, keys.seal), (false, false));
-    assert_eq!(opens(wrap_key, wrap_key), (false, false));
+    assert_eq!(opens(*wrap_key, *wrap_key), (false, false));
 }
 
 /// A ledger shorter than its nonce is refused, not read past.

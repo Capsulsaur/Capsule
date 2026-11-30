@@ -194,7 +194,7 @@ impl capsule_core::drop::UploadLinkIssuer for Workspace {
         let link_id = UploadLinkId(Uuid::now_v7());
         let escrowed_drop_seed = self.account.master.seal(
             SealPurpose::DropKey { link_id: link_id.0 },
-            &drop_key.to_seed_bytes(),
+            drop_key.to_seed_bytes().as_slice(),
         );
         self.upload_links.insert(
             link_id,

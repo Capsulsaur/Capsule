@@ -311,7 +311,8 @@ impl fmt::Display for VersionWindow {
 /// The 256-bit secret that seals a peering sync artifact, derived from the channel's TLS exporter
 /// under its own peering label. Fresh per session, never stored, never a user passphrase; its
 /// `Debug` never prints the bytes.
-#[derive(Clone)]
+/// Zeroed on drop.
+#[derive(Clone, zeroize::ZeroizeOnDrop)]
 pub struct ArtifactSecret([u8; 32]);
 
 impl ArtifactSecret {

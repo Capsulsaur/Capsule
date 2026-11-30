@@ -44,6 +44,7 @@ use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 use thiserror::Error;
 use uuid::Uuid;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::hybrid_sig::HybridSigningKey;
 use super::master::{MasterKey, SealPurpose};
@@ -204,7 +205,7 @@ impl PersistedAuthority {
     }
 }
 
-/// One album's persisted key material.
+/// One album's persisted key material. Its AMKs and seeds are zeroed on drop.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedAlbum {
     /// Album id.
@@ -224,6 +225,21 @@ pub struct PersistedAlbum {
     /// carried, or `None` when it carried none.
     pub authority: Option<PersistedAuthority>,
 }
+
+impl Drop for PersistedAlbum {
+    fn drop(&mut self) {
+        for (_, _, amk) in &mut self.amks {
+            amk.zeroize();
+        }
+        for seed in [&mut self.write_tier_seed64, &mut self.admin_seed64] {
+            if let Some(seed) = seed {
+                seed.as_mut_slice().zeroize();
+            }
+        }
+    }
+}
+
+impl ZeroizeOnDrop for PersistedAlbum {}
 
 impl PersistedAlbum {
     /// A read-only album entry: escrowed AMKs and, when the artifact carried one, the album's
@@ -267,9 +283,10 @@ impl PersistedAlbum {
 
     fn decode_seed(&self, seed: Option<&ByteBuf>) -> Result<Option<HybridSigningKey>> {
         seed.map(|bytes| {
-            let seed64: [u8; 64] = bytes
-                .as_ref()
+            let seed64: Zeroizing<[u8; 64]> = bytes
+                .as_slice()
                 .try_into()
+                .map(Zeroizing::new)
                 .map_err(|_| AlbumStoreError::MalformedSeed(self.album_id))?;
             Ok(HybridSigningKey::from_seed64(&seed64))
         })
@@ -397,10 +414,12 @@ impl PersistedAlbum {
 
     /// The bytes [`seal_escrow`](Self::seal_escrow) seals: the album's canonical CBOR in its
     /// normalized form.
-    fn escrow_plaintext(&self) -> Result<Vec<u8>> {
+    fn escrow_plaintext(&self) -> Result<Zeroizing<Vec<u8>>> {
         let mut album = self.clone();
         album.normalize();
-        cbor::to_canonical_vec(&album).map_err(|e| AlbumStoreError::Cbor(e.to_string()))
+        cbor::to_canonical_vec(&album)
+            .map(Zeroizing::new)
+            .map_err(|e| AlbumStoreError::Cbor(e.to_string()))
     }
 
     /// Sort the AMK rows by epoch and re-derive `current_epoch` as their maximum, so the encoded
@@ -554,8 +573,9 @@ impl AlbumStore {
         for album in &mut canonical.albums {
             album.normalize();
         }
-        let plaintext =
-            cbor::to_canonical_vec(&canonical).map_err(|e| AlbumStoreError::Cbor(e.to_string()))?;
+        let plaintext = cbor::to_canonical_vec(&canonical)
+            .map(Zeroizing::new)
+            .map_err(|e| AlbumStoreError::Cbor(e.to_string()))?;
         let sealed = master.seal(SealPurpose::AlbumStore { device_id }, &plaintext);
         tracing::debug!(
             sealed_bytes = sealed.len(),

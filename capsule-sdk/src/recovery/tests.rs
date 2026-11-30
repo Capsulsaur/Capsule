@@ -309,7 +309,7 @@ async fn escrow_store_fetch_round_trip() {
         "GET serves only the bytes, so a fetched copy cannot claim a stored_at"
     );
     assert_eq!(
-        recover_master_key(cache.blob(), b"correct horse battery staple").unwrap(),
+        *recover_master_key(cache.blob(), b"correct horse battery staple").unwrap(),
         master
     );
 }
@@ -684,7 +684,7 @@ async fn guided_rewrap_keeps_master_key_and_blob_hashes() {
         "the cached copy carries the server's stored_at"
     );
     let recovered = recover_master_key(refetched.blob(), rewrap.secret.as_bytes()).unwrap();
-    assert_eq!(recovered, master, "master key is UNCHANGED after re-wrap");
+    assert_eq!(*recovered, master, "master key is UNCHANGED after re-wrap");
 
     // The OLD secret unwraps nothing — the lost secret is dead everywhere.
     assert!(recover_master_key(refetched.blob(), old_secret).is_err());

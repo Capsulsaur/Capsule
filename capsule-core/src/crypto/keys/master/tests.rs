@@ -12,7 +12,7 @@ fn seal_open_round_trip() {
     let secret = b"device signing key seeds";
     let blob = mk.seal(purpose(), secret);
     assert_ne!(&blob[12..], secret, "ciphertext must not equal plaintext");
-    assert_eq!(mk.open(purpose(), &blob).unwrap(), secret);
+    assert_eq!(mk.open(purpose(), &blob).unwrap().as_slice(), secret);
 }
 
 #[test]
@@ -95,4 +95,35 @@ fn the_associated_data_authenticates_the_purpose_and_context() {
     assert!(!sealed_under(mk.cipher(purpose()), b""));
     let bare = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(mk.as_bytes()));
     assert!(!sealed_under(bare, &purpose().aad()));
+}
+
+/// Every type that holds a private key zeroes it on drop.
+#[test]
+fn key_holding_types_zero_on_drop() {
+    use crate::crypto::keys::{
+        Amk, DekKeypair, HybridSigningKey, P256HybridDek, PersistedAlbum, SoftwareSigner,
+    };
+    fn zeroes_on_drop<T: ZeroizeOnDrop>() {}
+    zeroes_on_drop::<MasterKey>();
+    zeroes_on_drop::<Amk>();
+    zeroes_on_drop::<HybridSigningKey>();
+    zeroes_on_drop::<DekKeypair>();
+    zeroes_on_drop::<P256HybridDek>();
+    zeroes_on_drop::<SoftwareSigner>();
+    zeroes_on_drop::<PersistedAlbum>();
+    // The crates behind the composite keys zero their own halves.
+    zeroes_on_drop::<ed25519_dalek::SigningKey>();
+    zeroes_on_drop::<ml_dsa::SigningKey<ml_dsa::MlDsa65>>();
+    zeroes_on_drop::<ml_kem::DecapsulationKey<ml_kem::MlKem768>>();
+}
+
+/// Zeroing overwrites the bytes, not only the marker.
+#[test]
+fn zeroing_a_key_overwrites_its_bytes() {
+    let mut master = MasterKey::from_bytes([7; 32]);
+    master.zeroize();
+    assert_eq!(master.as_bytes(), &[0; 32]);
+    let mut amk = crate::crypto::keys::Amk::from_bytes([7; 32]);
+    amk.zeroize();
+    assert_eq!(amk.as_bytes(), &[0; 32]);
 }

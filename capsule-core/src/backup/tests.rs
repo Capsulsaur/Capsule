@@ -46,7 +46,7 @@ fn master_key_escrow_round_trip() {
     )
     .unwrap();
     assert_eq!(
-        recover_master_key(&blob, b"recovery passphrase").unwrap(),
+        *recover_master_key(&blob, b"recovery passphrase").unwrap(),
         master
     );
     assert!(recover_master_key(&blob, b"wrong").is_err());
@@ -61,7 +61,7 @@ fn shamir_2_of_3_reconstructs_from_any_two() {
     // Any 2 of the 3 reconstruct the seed.
     for pair in [[0, 1], [0, 2], [1, 2]] {
         let subset = vec![shares[pair[0]].clone(), shares[pair[1]].clone()];
-        assert_eq!(recover_seed(&subset).unwrap(), seed);
+        assert_eq!(recover_seed(&subset).unwrap().as_slice(), seed.as_slice());
     }
 }
 
@@ -93,10 +93,14 @@ fn shamir_recovers_shares_issued_by_sharks() {
             SHARKS_ISSUED[pair[0]].to_vec(),
             SHARKS_ISSUED[pair[1]].to_vec(),
         ];
-        assert_eq!(recover_seed(&subset).unwrap(), seed, "pair {pair:?}");
+        assert_eq!(
+            recover_seed(&subset).unwrap().as_slice(),
+            seed.as_slice(),
+            "pair {pair:?}"
+        );
     }
     let all: Vec<Vec<u8>> = SHARKS_ISSUED.iter().map(|s| s.to_vec()).collect();
-    assert_eq!(recover_seed(&all).unwrap(), seed);
+    assert_eq!(recover_seed(&all).unwrap().as_slice(), seed.as_slice());
 }
 
 #[test]

@@ -38,6 +38,7 @@ use hmac::{Hmac, KeyInit as _, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use uuid::Uuid;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::{ARTIFACT_FORMAT_VERSION, BackupError};
 use crate::cbor;
@@ -298,6 +299,14 @@ struct AmkLedger {
     entries: Vec<(Uuid, u32, [u8; 32])>,
 }
 
+impl Drop for AmkLedger {
+    fn drop(&mut self) {
+        for (_, _, amk) in &mut self.entries {
+            amk.zeroize();
+        }
+    }
+}
+
 /// The artifact entry carrying the library's pinned attestation-key history.
 const ATTESTATION_KEY_PINS_ENTRY: &str = "library/attestation-keys.cbor";
 
@@ -487,6 +496,7 @@ const LEDGER_NONCE_LEN: usize = 12;
 
 /// The two keys a passphrase-derived wrap key expands to: one seals the AMK ledger, the other
 /// authenticates the MANIFEST. The wrap key itself keys neither.
+#[derive(ZeroizeOnDrop)]
 struct ArtifactKeys {
     seal: [u8; 32],
     mac: [u8; 32],
@@ -501,8 +511,8 @@ impl ArtifactKeys {
     ) -> Result<Self, BackupError> {
         let wrap_key = pwkdf::derive_wrap_key(passphrase, salt, params)?;
         Ok(Self {
-            seal: kdf::derive_key32(&wrap_key, salt, info::BACKUP_LEDGER_SEAL_V1),
-            mac: kdf::derive_key32(&wrap_key, salt, info::BACKUP_MANIFEST_MAC_V1),
+            seal: kdf::derive_key32(wrap_key.as_slice(), salt, info::BACKUP_LEDGER_SEAL_V1),
+            mac: kdf::derive_key32(wrap_key.as_slice(), salt, info::BACKUP_MANIFEST_MAC_V1),
         })
     }
 
@@ -517,7 +527,7 @@ impl ArtifactKeys {
     fn seal_ledger(&self, ledger: &AmkLedger) -> Vec<u8> {
         use aes_gcm::aead::{Aead, KeyInit};
         use aes_gcm::{Aes256Gcm, Key, Nonce};
-        let plaintext = cbor::to_canonical_vec(ledger).expect("ledger serializes");
+        let plaintext = Zeroizing::new(cbor::to_canonical_vec(ledger).expect("ledger serializes"));
         let nonce = rng::random_array::<LEDGER_NONCE_LEN>();
         let sealed = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&self.seal))
             .encrypt(Nonce::from_slice(&nonce), plaintext.as_slice())
@@ -534,6 +544,7 @@ impl ArtifactKeys {
             .ok_or(BackupError::Auth("AMK ledger shorter than its nonce"))?;
         let plaintext = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&self.seal))
             .decrypt(Nonce::from_slice(nonce), ct)
+            .map(Zeroizing::new)
             .map_err(|_| BackupError::Auth("AMK ledger decryption failed"))?;
         cbor::from_slice(&plaintext).map_err(|e| BackupError::Format(e.to_string()))
     }
@@ -976,6 +987,14 @@ pub struct BackupArtifact {
     core: ManifestCore,
 }
 
+impl Drop for BackupArtifact {
+    fn drop(&mut self) {
+        for amk in self.ledger.values_mut() {
+            amk.zeroize();
+        }
+    }
+}
+
 impl BackupArtifact {
     /// Open and fully verify an artifact: HMAC (wrap key) + exporter signature + per-entry
     /// content hashes + AMK-ledger completeness. The exporter key is looked up by the caller
@@ -1034,8 +1053,8 @@ impl BackupArtifact {
         let ledger = keys.open_ledger(sealed)?;
         let ledger: BTreeMap<(Uuid, u32), [u8; 32]> = ledger
             .entries
-            .into_iter()
-            .map(|(album, epoch, amk)| ((album, epoch), amk))
+            .iter()
+            .map(|(album, epoch, amk)| ((*album, *epoch), *amk))
             .collect();
 
         // (5) Decode + re-verify every album authority the (authenticated) manifest lists.

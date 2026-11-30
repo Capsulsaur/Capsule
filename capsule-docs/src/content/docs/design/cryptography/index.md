@@ -9,7 +9,7 @@ This subsystem owns every primitive, key-handling routine, encrypted format and 
 ## Invariants
 
 1. **Audited libraries only** ([RustCrypto](https://github.com/RustCrypto), [dalek](https://github.com/dalek-cryptography), OpenMLS over libcrux). Capsule is never the first serious user of an implementation.
-2. **Memory hygiene:** plaintext and key material are zeroed on drop, with secure allocation where available.
+2. **Memory hygiene:** the type that holds a long-lived secret zeroes it on drop (`zeroize`): the master key, AMKs and the album keystore's rows, the private halves of identity, device, write-tier and Drop keys and the seeds they are restored from, the keys of a backup, and a minted recovery secret. This clears the value the type holds. It does not cover copies made by the compiler, the allocator or a third-party crate, per-file content keys, decrypted content, or a group's serialized state, and no memory is locked.
 3. **Server stores, never authorizes:** it holds ciphertext and key-free index facts. Every authorization is verified against MLS-distributed material.
 
 ## Modules

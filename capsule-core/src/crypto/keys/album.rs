@@ -12,6 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::crypto::primitives::info;
 use crate::crypto::{kdf, rng};
@@ -55,7 +56,8 @@ impl DocKind {
 /// A random 32-byte album content key for one epoch. Holding it lets you decrypt; not
 /// holding it means you cannot (secrecy is enforced by encryption, authorization by
 /// signatures — see [`HybridSigningKey`](super::HybridSigningKey) write-tier keys).
-#[derive(Clone)]
+/// Zeroed on drop.
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct Amk([u8; 32]);
 
 impl Amk {

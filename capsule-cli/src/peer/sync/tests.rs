@@ -70,7 +70,7 @@ fn pair(scratch: &Scratch) -> Pair {
         &lib_b,
         b"device b",
         FAST,
-        capsule_core::crypto::keys::MasterKey::from_bytes(master),
+        capsule_core::crypto::keys::MasterKey::from_bytes(*master),
         a.user_id(),
         &a.sealed_identity(),
     )

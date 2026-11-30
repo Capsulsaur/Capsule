@@ -79,6 +79,7 @@ pub use upgrade::{
     UpgradeIntent, UpgradeLineage, UpgradeProposal,
 };
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use super::AlbumAuthority;
 use crate::ambient::IdSource;
@@ -1137,7 +1138,7 @@ impl OpenMlsAuthority {
     /// when the commit's AAD attested a public key, the delivered private half must derive exactly
     /// that key — a mismatch is a forgery/inconsistency and is rejected.
     fn apply_write_tier_distribution(&mut self, wt: &WriteTierDistribution) -> Result<()> {
-        let key = HybridSigningKey::from_seed64(&wt.seed64()?);
+        let key = HybridSigningKey::from_seed64(&*wt.seed64()?);
         match self.epochs.get_mut(&wt.amk_version) {
             Some(state) => {
                 let derived_pub = key.verifying_key();
@@ -1332,7 +1333,7 @@ impl OpenMlsAuthority {
         let identity = MlsDeviceIdentity {
             user_id: persisted.user_id,
             device_id: persisted.device_id,
-            dsk: HybridSigningKey::from_seed64(&seed64(&persisted.dsk_seed64)?),
+            dsk: HybridSigningKey::from_seed64(&*seed64(&persisted.dsk_seed64)?),
             mls_signer,
             provider,
         };
@@ -1352,7 +1353,7 @@ impl OpenMlsAuthority {
             let write_tier_priv = pe
                 .write_tier_priv_seed64
                 .map(|s| {
-                    Ok::<_, OpenMlsAuthorityError>(HybridSigningKey::from_seed64(&seed64(&s)?))
+                    Ok::<_, OpenMlsAuthorityError>(HybridSigningKey::from_seed64(&*seed64(&s)?))
                 })
                 .transpose()?;
             epochs.insert(
@@ -1390,9 +1391,10 @@ impl OpenMlsAuthority {
 }
 
 /// Convert a persisted seed byte string back into a fixed 64-byte seed pair.
-fn seed64(bytes: &[u8]) -> Result<[u8; WRITE_TIER_SEED_LEN]> {
+fn seed64(bytes: &[u8]) -> Result<Zeroizing<[u8; WRITE_TIER_SEED_LEN]>> {
     bytes
         .try_into()
+        .map(Zeroizing::new)
         .map_err(|_| OpenMlsAuthorityError::Persist("persisted seed is not 64 bytes".into()))
 }
 

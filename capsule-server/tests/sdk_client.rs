@@ -561,7 +561,7 @@ async fn the_sdk_stores_and_fetches_an_escrow_over_a_socket() {
         "the escrow is ciphertext served verbatim; a re-encoded wrap no longer opens"
     );
     assert_eq!(
-        capsule_core::backup::recover_master_key(cache.blob(), SECRET)
+        *capsule_core::backup::recover_master_key(cache.blob(), SECRET)
             .expect("the fetched wrap opens"),
         master,
     );
