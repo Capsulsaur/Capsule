@@ -553,6 +553,21 @@
       "name": "demo"
     },
     {
+      "about": "Print the address of the documentation for this version of Capsule",
+      "args": [
+        {
+          "help": "Print the address as one JSON document on stdout: this build's version and the documentation's `url`",
+          "id": "json",
+          "long": "json",
+          "positional": false,
+          "repeatable": false,
+          "required": false,
+          "takes_value": false
+        }
+      ],
+      "name": "docs"
+    },
+    {
       "about": "Correct an asset's capture time or location; the original's value is always kept",
       "name": "edit",
       "subcommands": [

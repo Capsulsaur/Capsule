@@ -2,55 +2,110 @@
 // tested: what the menu lists, where keyboard focus moves, and which side of
 // the button the menu opens on. The component (VersionSelect.astro) only
 // renders these and wires the events. Pure functions.
-import { releasedVersions, switchTarget } from './docs-version.mjs';
+import {
+    DEV_BASE,
+    releasedVersions,
+    switchHome,
+    switchTarget,
+} from './docs-version.mjs';
 
 /**
  * @typedef {object} MenuEntry
- * @property {string} label `Latest` or `vX.Y`.
- * @property {string} base The version's base path, its home page.
+ * @property {string} label `vX.Y`, `vX.Y (latest)` or `Unreleased`.
+ * @property {string} base The version's home page, in the page's locale.
  * @property {string} href The page being read, in that version.
  * @property {boolean} current Whether it is the version being read.
  */
 
 /**
+ * The words the switcher adds, in the page's language.
+ *
+ * @typedef {{ unreleased: string, latest: string }} MenuLabels
+ */
+
+/** @type {MenuLabels} */
+export const ENGLISH = { unreleased: 'Unreleased', latest: 'latest' };
+
+/**
  * The button's label for the version being read.
  *
- * @param {string} current `X.Y`, or `''` for the latest docs.
+ * @param {string} current `X.Y`, or `''` for master's docs.
+ * @param {MenuLabels} [labels]
  * @returns {string}
  */
-export function currentLabel(current) {
-    return current === '' ? 'Latest' : `v${current}`;
+export function currentLabel(current, labels = ENGLISH) {
+    return current === '' ? labels.unreleased : `v${current}`;
 }
 
 /**
- * The menu: Latest, then every released version newest first, each linking
- * the page being read in that version. Empty while nothing is released, so
- * the switcher stays a label. A release build lists itself even before its
- * release reaches `/versions.json`.
+ * The menu: every released version newest first, then master's unreleased
+ * docs, each linking the page being read in that version. Empty while nothing
+ * is released, so the switcher stays a label. A release build lists itself
+ * even before `/versions.json` does.
  *
  * @param {unknown} json The parsed `/versions.json`.
- * @param {string} current `X.Y`, or `''` for the latest docs.
+ * @param {string} current `X.Y`, or `''` for master's docs.
  * @param {string} pathname The page being read.
  * @param {string} fromBase This build's base.
+ * @param {MenuLabels} [labels]
  * @returns {MenuEntry[]}
  */
-export function menuEntries(json, current, pathname, fromBase) {
-    let versions = releasedVersions(json);
-    if (current !== '' && !versions.includes(current)) {
-        versions = releasedVersions({ versions: [...versions, current] });
-    }
+export function menuEntries(
+    json,
+    current,
+    pathname,
+    fromBase,
+    labels = ENGLISH,
+) {
+    const listed = releasedVersions(json);
+    const versions =
+        current !== '' && !listed.includes(current)
+            ? releasedVersions({ versions: [...listed, current] })
+            : listed;
     if (versions.length === 0) return [];
     /** @param {string} version */
     const entry = (version) => {
-        const base = version === '' ? '/' : `/v/${version}/`;
+        const base = version === '' ? DEV_BASE : `/v/${version}/`;
+        const name = currentLabel(version, labels);
+        const newest = version !== '' && version === listed[0];
         return {
-            label: currentLabel(version),
-            base,
+            label: newest ? `${name} (${labels.latest})` : name,
+            base: switchHome(pathname, fromBase, base),
             href: switchTarget(pathname, fromBase, base),
             current: version === current,
         };
     };
-    return [entry(''), ...versions.map(entry)];
+    return [...versions.map(entry), entry('')];
+}
+
+/** The tab's storage, or null where the browser refuses it. */
+export function sessionStore() {
+    try {
+        return window.sessionStorage;
+    } catch {
+        return null;
+    }
+}
+
+/** @type {Promise<unknown> | undefined} */
+let pending;
+
+/**
+ * Fetches the list, once per page for the switcher and the banner together.
+ * Absolute: production serves it to every version.
+ *
+ * @returns {Promise<unknown>}
+ */
+export function fetchVersions() {
+    pending ??= fetch('/versions.json', { cache: 'no-cache' }).then(
+        (response) => {
+            if (!response.ok) {
+                throw new Error(`versions.json: ${response.status}`);
+            }
+            return response.json();
+        },
+    );
+    return pending;
 }
 
 /**
@@ -127,11 +182,11 @@ export async function versionsForMenu(storage, fetchList) {
 /**
  * Whether the switcher will become a menu, decided before its script runs so
  * the pill reserves the chevron's width from its first paint. A release build
- * always lists itself; the latest build does once the cached list names a
+ * always lists itself; master's does once the cached list names a
  * release. With no cache it guesses no menu, the state until a first release.
  * Self-contained: `reserveScript` ships its source.
  *
- * @param {string} current `X.Y`, or `''` for the latest docs.
+ * @param {string} current `X.Y`, or `''` for master's docs.
  * @param {string | null} cached The raw cached `/versions.json`.
  * @returns {boolean}
  */

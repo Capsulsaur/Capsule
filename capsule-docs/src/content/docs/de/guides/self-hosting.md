@@ -4,6 +4,8 @@ description: capsule-server mit PostgreSQL und einem Blob-Speicher im Dateisyste
 audit: none
 ---
 
+<!-- pre-release-only -->
+
 Es wurde noch kein Release veröffentlicht, daher bauen Sie den Server aus dem Quellcode. Der
 Server speichert nur Chiffretext und dekodiert nie Medien; die Clients übernehmen die gesamte
 Verarbeitung und Verschlüsselung.

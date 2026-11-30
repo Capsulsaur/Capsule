@@ -116,8 +116,7 @@ pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtrac
     let gps_lat = gps_lat_decimal.map(|decimal| {
         let ref_str = exif
             .get_field(Tag::GPSLatitudeRef, In::PRIMARY)
-            .map(|f| f.display_value().to_string())
-            .unwrap_or_default();
+            .map_or_default(|f| f.display_value().to_string());
         if ref_str.to_uppercase().contains('S') {
             -decimal
         } else {
@@ -146,8 +145,7 @@ pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtrac
     let gps_lon = gps_lon_decimal.map(|decimal| {
         let ref_str = exif
             .get_field(Tag::GPSLongitudeRef, In::PRIMARY)
-            .map(|f| f.display_value().to_string())
-            .unwrap_or_default();
+            .map_or_default(|f| f.display_value().to_string());
         if ref_str.to_uppercase().contains('W') {
             -decimal
         } else {

@@ -1,0 +1,10 @@
+{
+    "version": 1,
+    "include": ["/*"],
+    "exclude": [
+        "/_astro/*",
+        "/pagefind/*",
+        "/v/dev/_astro/*",
+        "/v/dev/pagefind/*"
+    ]
+}

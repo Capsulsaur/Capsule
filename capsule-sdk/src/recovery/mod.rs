@@ -373,9 +373,7 @@ impl MintedSecret {
 impl Drop for MintedSecret {
     fn drop(&mut self) {
         // Best-effort zeroization of the recovery secret.
-        for byte in &mut self.seed {
-            *byte = 0;
-        }
+        self.seed.fill(0);
     }
 }
 

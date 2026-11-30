@@ -15,6 +15,8 @@ audit: none
 
 ### 버전
 
+<!-- pre-release-only -->
+
 아직 릴리스가 공개되지 않았으므로 버전 번호로는 빌드를 구별할 수 없습니다. 모든 것이 소스에서
 빌드되므로, 빌드한 커밋을 보고하세요. 체크아웃한 디렉터리에서 `git rev-parse --short HEAD`를
 실행하면 됩니다. CLI에는 버전 플래그가 없으며, `capsule-server --version`은 모든 빌드가 공유하는

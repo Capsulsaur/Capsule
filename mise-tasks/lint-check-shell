@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-#MISE description="Lint the shell scripts (shellcheck) and the GitHub workflows (actionlint)"
+#MISE description="Lint the shell scripts (shellcheck) and the GitHub workflows (actionlint, zizmor)"
 # Usage: mise run lint-check-shell
 #
 # Checks every shell script git tracks or would track (so a new one is checked before its first
 # commit) outside legacy-review/ with shellcheck: each file under mise-tasks/ and scripts/ whose
 # shebang names a POSIX shell or bash, and every `*.sh`. actionlint then reads
 # .github/workflows/, and runs the same shellcheck over each workflow's `run:` blocks.
-# Both are pinned in mise.toml [tools]. Verify-only: neither tool has a fix mode.
+# zizmor audits the workflows and dependabot.yml for security, offline so the result depends on
+# the tree alone (`audit-workflows` adds the online audits). No config
+# file is read, so none can disable an audit. All are pinned in mise.toml [tools]. Verify-only.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -38,3 +40,6 @@ shellcheck "${scripts[@]}"
 
 echo ":: actionlint (.github/workflows/)"
 actionlint
+
+echo ":: zizmor, offline (.github/)"
+zizmor --no-config --offline --strict-collection --no-progress .github

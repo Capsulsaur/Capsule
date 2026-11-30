@@ -224,7 +224,7 @@ export const SUBSYSTEMS = [
         label: 'Client Standards',
         modules: mods(
             'capsule-cli',
-            'cache camera_discovery camera_import camera_pairing cli client_build_wiring_tests cull db demo edit escrow_tests federation federation_report_tests i18n import_report import_run library_info_tests oidc oidc_login_tests peer peering_state reannounce remote repair restore server_info_tests session share show status stdin_secret_tests syncstore tui utils verify',
+            'cache camera_discovery camera_import camera_pairing cli client_build_wiring_tests cull db demo docs edit escrow_tests federation federation_report_tests i18n import_report import_run library_info_tests oidc oidc_login_tests peer peering_state reannounce remote repair restore server_info_tests session share show status stdin_secret_tests syncstore tui utils verify',
         ),
     },
     { id: 'apps/platform', label: 'Platforms', modules: [] },
@@ -269,53 +269,101 @@ export const PAGES = [
 
     page(D('core'), 'core/crypto'),
     page(D('cryptography'), 'core/crypto'),
-    page(D('cryptography/primitives'), 'core/crypto', [
-        'Cryptographic primitives',
-        'Version identifiers',
-    ]),
-    page(D('cryptography/keys'), 'core/crypto', [
-        'Key hierarchy',
-        'Device coordination',
-    ]),
+    page(
+        D('cryptography/primitives'),
+        'core/crypto',
+        ['Cryptographic primitives', 'Version identifiers'],
+        ['design/versioning'],
+    ),
+    page(
+        D('cryptography/keys'),
+        'core/crypto',
+        ['Key hierarchy', 'Device coordination'],
+        ['design/cryptography/primitives', 'design/versioning'],
+    ),
     page(D('cryptography/encryption'), 'core/crypto', [
         'Asset and metadata encryption',
     ]),
-    page(D('cryptography/mls'), 'core/crypto', [
-        'MLS membership',
-        'Ciphersuite binding',
-    ]),
-    page(D('cryptography/provenance'), 'core/crypto', [
-        'Provenance chains',
-        'Signed manifests',
-    ]),
+    page(
+        D('cryptography/mls'),
+        'core/crypto',
+        ['MLS membership', 'Ciphersuite binding'],
+        [
+            'design/cryptography/primitives',
+            'design/cryptography/keys',
+            'design/cryptography/encryption',
+            'design/versioning',
+        ],
+    ),
+    page(
+        D('cryptography/provenance'),
+        'core/crypto',
+        ['Provenance chains', 'Signed manifests'],
+        [
+            'design/cryptography/primitives',
+            'design/cryptography/keys',
+            'design/cryptography/encryption',
+        ],
+    ),
     page(D('core/crypto/owner-group-key'), 'core/crypto', ['Owner group key']),
-    page(D('mls-resilience'), 'core/crypto', ['MLS resilience']),
-    page(D('metadata'), 'core/metadata', [
-        'CRDTs',
-        'Identifiers',
-        'Geolocation',
-        'Sidecar schema',
-    ]),
-    page(D('thumbnails'), 'core/media', [
-        'LQIP',
-        'Thumbnail and preview formats',
-    ]),
+    page(
+        D('mls-resilience'),
+        'core/crypto',
+        ['MLS resilience'],
+        [
+            'design/cryptography/mls',
+            'design/cryptography/keys',
+            'design/versioning',
+        ],
+    ),
+    page(
+        D('metadata'),
+        'core/metadata',
+        ['CRDTs', 'Identifiers', 'Geolocation', 'Sidecar schema'],
+        [
+            'design/versioning',
+            'design/cryptography/primitives',
+            'design/cryptography/keys',
+            'design/cryptography/provenance',
+        ],
+    ),
+    page(
+        D('thumbnails'),
+        'core/media',
+        ['LQIP', 'Thumbnail and preview formats'],
+        [
+            'design/metadata',
+            'design/cryptography/provenance',
+            'design/licensing',
+        ],
+    ),
     page(D('core/media/derivative-versions'), 'core/media', [
         'Derivative generator versions',
         'Re-optimisation policy',
     ]),
     page(D('core/media/jxl-archival-research'), 'core/media', []),
-    page(D('ai'), 'core/intelligence', [
-        'ML pipelines',
-        'Weight registry',
-        'Model identities',
-        'Embedding provenance',
-    ]),
-    page(D('notifications'), 'core/intelligence', [
-        'Alerts',
-        'Delivery',
-        'Wake tier',
-    ]),
+    page(
+        D('ai'),
+        'core/intelligence',
+        [
+            'ML pipelines',
+            'Weight registry',
+            'Model identities',
+            'Embedding provenance',
+        ],
+        [
+            'design/metadata',
+            'design/cryptography/provenance',
+            'design/cryptography/keys',
+            'design/licensing',
+        ],
+    ),
+    page(
+        D('notifications'),
+        'core/intelligence',
+        ['Alerts', 'Delivery', 'Wake tier'],
+        ['design/principles', 'design/i18n'],
+    ),
     page(D('i18n'), 'i18n/catalog', [
         'Catalogs',
         'Locale resolution',

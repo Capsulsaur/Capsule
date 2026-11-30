@@ -340,16 +340,13 @@ impl Workspace {
 
     /// The asset's live regions, by id. Empty for an unknown asset.
     pub fn regions(&self, asset_id: &Uuid) -> Vec<(Uuid, Region)> {
-        self.assets
-            .get(asset_id)
-            .map(|a| {
-                a.sidecar
-                    .regions
-                    .iter()
-                    .filter_map(|(id, reg)| live_region(reg).map(|r| (*id, r.clone())))
-                    .collect()
-            })
-            .unwrap_or_default()
+        self.assets.get(asset_id).map_or_default(|a| {
+            a.sidecar
+                .regions
+                .iter()
+                .filter_map(|(id, reg)| live_region(reg).map(|r| (*id, r.clone())))
+                .collect()
+        })
     }
 
     /// Merge a peer device's region map into the asset's (the CRDT sync-apply path) and emit a

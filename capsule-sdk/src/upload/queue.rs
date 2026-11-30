@@ -453,7 +453,7 @@ impl<J: Clone> UploadQueue<J> {
         for tier in &mut lane.queued {
             tier.clear();
         }
-        let superseded: Vec<InFlight<J>> = lane.in_flight.drain(..).collect();
+        let superseded: Vec<InFlight<J>> = std::mem::take(&mut lane.in_flight);
         lane.last_progress = None;
         for job in jobs {
             lane.queued[tier_slot(job.tier)].push_back(job);
@@ -776,7 +776,7 @@ impl<J: Clone> UploadQueue<J> {
             if !stalled {
                 continue;
             }
-            let flights: Vec<InFlight<J>> = lane.in_flight.drain(..).collect();
+            let flights: Vec<InFlight<J>> = std::mem::take(&mut lane.in_flight);
             // Requeue in reverse so the earliest-granted job ends up at the front again.
             for flight in flights.into_iter().rev() {
                 released += flight.reserved();

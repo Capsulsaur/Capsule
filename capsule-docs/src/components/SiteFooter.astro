@@ -8,11 +8,26 @@ import { footerLinks, REPO } from '../lib/site-nav.mjs';
 // and the commit the site was built from (src/lib/build-commit.mjs).
 declare const __BLOG_IS_LIVE__: boolean;
 declare const __BUILD_COMMIT__: { sha: string; short: string } | null;
+// On a release build, exactly which release. Its own commit is the docs
+// branch's, not the release's, so the footer names the tag instead.
+declare const __DOCS_RELEASE__: string | null;
 
 // On a locale's routes the site links stay in that locale.
 const { locale } = Astro.locals.starlightRoute;
 const links = footerLinks({ blogIsLive: __BLOG_IS_LIVE__, locale });
-const commit = __BUILD_COMMIT__;
+const release = __DOCS_RELEASE__;
+const source =
+    release !== null
+        ? {
+              text: `v${release}`,
+              href: `${REPO}/releases/tag/v${release}`,
+              title: `v${release}`,
+          }
+        : __BUILD_COMMIT__ && {
+              text: __BUILD_COMMIT__.short,
+              href: `${REPO}/commit/${__BUILD_COMMIT__.sha}`,
+              title: __BUILD_COMMIT__.sha,
+          };
 const year = new Date().getFullYear();
 ---
 
@@ -37,19 +52,19 @@ const year = new Date().getFullYear();
     <span aria-hidden="true">·</span>
     <span>Open source and openly developed, licensed AGPL-3.0</span>
     {
-      commit && (
+      source && (
         <>
           <span aria-hidden="true">·</span>
           <span>
             Built from{' '}
             <a
               class="commit"
-              href={`${REPO}/commit/${commit.sha}`}
+              href={source.href}
               target="_blank"
               rel="noopener noreferrer"
-              title={commit.sha}
+              title={source.title}
             >
-              {commit.short}
+              {source.text}
             </a>
           </span>
         </>

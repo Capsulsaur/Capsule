@@ -14,6 +14,8 @@ ein Fehlerbericht braucht.
 
 ### Version
 
+<!-- pre-release-only -->
+
 Es wurde noch kein Release veröffentlicht, daher unterscheidet die Versionsnummer keine Builds.
 Alles wird aus dem Quellcode gebaut, also melden Sie den Commit, aus dem Sie gebaut haben:
 `git rev-parse --short HEAD` in Ihrem Checkout. Die CLI hat kein Versions-Flag, und

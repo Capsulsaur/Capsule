@@ -23,7 +23,7 @@ in a client or server artifact.
 - **Web fonts:** no font package. Upstream Geist 1.9 variable files are vendored in
   `src/assets/fonts/`, so text never waits on a third-party origin; OFL-1.1 (see the
   licensing design doc).
-- **`rehype`:** rebases a release build's links under `/v/X.Y/` after the build
+- **`rehype`:** rebases a versioned build's links under its base after the build
   (`src/lib/base-links.mjs`).
 - **`beautiful-mermaid`:** compiles Mermaid fences to themed SVG at build time, so no diagram
   runtime ships to the browser.
@@ -46,7 +46,7 @@ mise run setup
 mise run dev-docs
 ```
 
-Build the site and serve it with the Pages Functions (`/rustdoc/`, `/v/`), as Cloudflare does:
+Build the site and serve it with the Pages Functions (`/`, `/rustdoc/`, `/v/`), as Cloudflare does:
 
 ```bash
 mise run preview-docs

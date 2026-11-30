@@ -14,7 +14,7 @@ tooling is pinned in `capsule-swift/mise.toml`.
 ## First-time setup
 
 ```bash
-mise install           # pinned tools (hk, convco, cargo-nextest, shellcheck, actionlint, ...)
+mise install           # pinned tools (hk, convco, cargo-nextest, shellcheck, actionlint, zizmor, ...)
 mise run setup         # bun install in capsule-web + capsule-docs
 mise run hooks-install # git hooks (hk)
 rustup toolchain install nightly --profile minimal --component rustfmt # rustfmt, cargo-fuzz
@@ -22,18 +22,20 @@ rustup toolchain install nightly --profile minimal --component rustfmt # rustfmt
 
 ## Gates
 
-| Task                        | Scope                                                                                                                                                          |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `mise run check`            | The full gate: `format-check`, then `lint-check`, then `test`                                                                                                  |
-| `mise run check-rust`       | Rust format, clippy, docs, codegen drift (`i18n`, OpenAPI, READMEs), architecture and licence checks, builds and bindings; sequential under one `target/` lock |
-| `mise run check-web`        | Web format, lint, type check, test, build                                                                                                                      |
-| `mise run check-docs`       | Docs format, lint, Astro build (a broken internal link fails it)                                                                                               |
-| `mise run check-md`         | markdownlint over every `.md`                                                                                                                                  |
-| `mise run check-kotlin`     | Kotlin format and lint                                                                                                                                         |
-| `mise run lint-check-shell` | shellcheck over the shell scripts in `mise-tasks/`, `scripts/` and every `*.sh`, then actionlint over `.github/workflows/`; part of `lint-check` and pre-push  |
+| Task                        | Scope                                                                                                                                                                                              |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `mise run check`            | The full gate: `format-check`, then `lint-check`, then `test`                                                                                                                                      |
+| `mise run check-rust`       | Rust format, clippy, docs, codegen drift (`i18n`, OpenAPI, READMEs), architecture and licence checks, builds and bindings; sequential under one `target/` lock                                     |
+| `mise run check-web`        | Web format, lint, type check, test, build                                                                                                                                                          |
+| `mise run check-docs`       | Docs format, lint, Astro build (a broken internal link fails it)                                                                                                                                   |
+| `mise run check-md`         | markdownlint over every `.md`                                                                                                                                                                      |
+| `mise run check-kotlin`     | Kotlin format and lint                                                                                                                                                                             |
+| `mise run lint-check-shell` | shellcheck over the shell scripts in `mise-tasks/`, `scripts/` and every `*.sh`, then actionlint over `.github/workflows/` and zizmor (offline) over `.github/`; part of `lint-check` and pre-push |
 
 Frequently used tasks:
 
+- `audit-workflows`: zizmor over `.github/` with its online audits; needs `GH_TOKEN`. CI runs it when
+  the workflows change and nightly.
 - `test-rust`: nextest over the workspace, then `capsule-sdk --features ffi`.
 - `test-rust-release`: the `#[cfg(not(debug_assertions))]` tests in `RELEASE_TEST_CRATES`.
 - `test-rust-containers`: see [](#the-container-tiers).
