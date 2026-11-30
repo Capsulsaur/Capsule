@@ -4,6 +4,8 @@ description: 如何开始使用 Capsule
 audit: none
 ---
 
+<!-- pre-release-only -->
+
 Capsule 是一个端到端加密的照片和媒体库。目前尚未发布任何版本，因此现在需要从源代码构建（[](/development/local-development/)）并使用 `capsule` 命令行。借助 CLI，你已经可以：
 
 - 创建本地加密照片库并向其中导入文件，包括 Google 相册导出（[](/guides/google-photos-migration/)）；

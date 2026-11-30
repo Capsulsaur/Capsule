@@ -706,9 +706,9 @@ pub(crate) fn scan_swift(source: &str) -> Result<Vec<Declaration>> {
                 {
                     continue;
                 }
-                declaration.members = body
-                    .map(|range| members_matching(&lines, range, 1, &REQUIREMENT, "func"))
-                    .unwrap_or_default();
+                declaration.members = body.map_or_default(|range| {
+                    members_matching(&lines, range, 1, &REQUIREMENT, "func")
+                });
             }
             "class" => {
                 if let Some(range) = body {
@@ -744,13 +744,11 @@ pub(crate) fn scan_swift(source: &str) -> Result<Vec<Declaration>> {
             }
             "struct" => {
                 declaration.members = body
-                    .map(|range| members_matching(&lines, range, 1, &FIELD, "field"))
-                    .unwrap_or_default();
+                    .map_or_default(|range| members_matching(&lines, range, 1, &FIELD, "field"));
             }
             _ => {
-                declaration.members = body
-                    .map(|range| members_matching(&lines, range, 1, &CASE, "case"))
-                    .unwrap_or_default();
+                declaration.members =
+                    body.map_or_default(|range| members_matching(&lines, range, 1, &CASE, "case"));
             }
         }
         declarations.push(declaration);
@@ -821,9 +819,8 @@ pub(crate) fn scan_kotlin(source: &str) -> Result<Vec<Declaration>> {
                 {
                     continue;
                 }
-                declaration.members = body
-                    .map(|range| members_matching(&lines, range, 1, &FUN, "fun"))
-                    .unwrap_or_default();
+                declaration.members =
+                    body.map_or_default(|range| members_matching(&lines, range, 1, &FUN, "fun"));
             }
             "class" => {
                 if let Some(range) = body {
@@ -867,13 +864,12 @@ pub(crate) fn scan_kotlin(source: &str) -> Result<Vec<Declaration>> {
             }
             "enum class" => {
                 declaration.members = body
-                    .map(|range| members_matching(&lines, range, 1, &ENTRY, "entry"))
-                    .unwrap_or_default();
+                    .map_or_default(|range| members_matching(&lines, range, 1, &ENTRY, "entry"));
             }
             _ => {
-                declaration.members = body
-                    .map(|range| members_matching(&lines, range, 1, &VARIANT, "variant"))
-                    .unwrap_or_default();
+                declaration.members = body.map_or_default(|range| {
+                    members_matching(&lines, range, 1, &VARIANT, "variant")
+                });
             }
         }
         declarations.push(declaration);

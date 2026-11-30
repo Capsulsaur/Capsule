@@ -4,6 +4,8 @@ description: PostgreSQLとファイルシステム上のblobストアでcapsule-
 audit: none
 ---
 
+<!-- pre-release-only -->
+
 まだリリースは公開されていないため、サーバーはソースからビルドします。サーバーが保存するのは暗号文だけで、メディアをデコードすることはありません。処理と暗号化はすべてクライアントが行います。
 
 <a id="what-you-need"></a>

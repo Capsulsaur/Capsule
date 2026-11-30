@@ -13,8 +13,8 @@ import {
 } from './version-menu.mjs';
 
 describe('currentLabel', () => {
-    it('names the latest build and a release', () => {
-        expect(currentLabel('')).toBe('Latest');
+    it('names the unreleased build and a release', () => {
+        expect(currentLabel('')).toBe('Unreleased');
         expect(currentLabel('0.3')).toBe('v0.3');
     });
 });
@@ -25,55 +25,55 @@ describe('menuEntries', () => {
         expect(menuEntries(null, '', '/design/', '/')).toEqual([]);
     });
 
-    it('lists Latest, then each release newest first, the same page in each', () => {
+    it('lists each release newest first, then master, the same page in each', () => {
         expect(
-            menuEntries({ versions: ['0.1', '0.2'] }, '', '/design/sync/', '/'),
+            menuEntries(
+                { versions: ['0.1', '0.2'] },
+                '',
+                '/v/dev/ja/design/',
+                '/v/dev/',
+            ),
         ).toEqual([
             {
-                label: 'Latest',
-                base: '/',
-                href: '/design/sync/',
-                current: true,
-            },
-            {
-                label: 'v0.2',
-                base: '/v/0.2/',
-                href: '/v/0.2/design/sync/',
+                label: 'v0.2 (latest)',
+                base: '/v/0.2/ja/',
+                href: '/v/0.2/ja/design/',
                 current: false,
             },
             {
                 label: 'v0.1',
-                base: '/v/0.1/',
-                href: '/v/0.1/design/sync/',
+                base: '/v/0.1/ja/',
+                href: '/v/0.1/ja/design/',
                 current: false,
+            },
+            {
+                label: 'Unreleased',
+                base: '/v/dev/ja/',
+                href: '/v/dev/ja/design/',
+                current: true,
             },
         ]);
     });
 
-    it('moves a release page out of its own base', () => {
-        const [latest, release] = menuEntries(
-            { versions: ['0.1'] },
-            '0.1',
-            '/v/0.1/design/sync/',
-            '/v/0.1/',
-        );
-        expect(latest).toMatchObject({ href: '/design/sync/', current: false });
-        expect(release).toMatchObject({
-            href: '/v/0.1/design/sync/',
-            current: true,
-        });
-    });
-
-    it('names a release build itself before its release is listed', () => {
+    it('names a release build itself before it is listed, but not as latest', () => {
         expect(
             menuEntries({ versions: ['0.1'] }, '0.2', '/v/0.2/', '/v/0.2/').map(
                 (entry) => [entry.label, entry.current],
             ),
         ).toEqual([
-            ['Latest', false],
             ['v0.2', true],
-            ['v0.1', false],
+            ['v0.1 (latest)', false],
+            ['Unreleased', false],
         ]);
+    });
+
+    it('speaks the page language', () => {
+        const labels = { unreleased: 'U', latest: 'L' };
+        expect(
+            menuEntries({ versions: ['0.1'] }, '', '/', '/', labels).map(
+                ({ label }) => label,
+            ),
+        ).toEqual(['v0.1 (L)', 'U']);
     });
 });
 

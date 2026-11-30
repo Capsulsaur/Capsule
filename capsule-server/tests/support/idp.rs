@@ -751,13 +751,13 @@ async fn serve<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, state: Arc<Stat
 /// A form body, decoded. `Url` decodes form bodies for free; the query-pair parser is the form
 /// parser.
 fn form_of(body: &[u8]) -> BTreeMap<String, String> {
-    reqwest::Url::parse(&format!("http://x/?{}", String::from_utf8_lossy(body)))
-        .map(|url| {
+    reqwest::Url::parse(&format!("http://x/?{}", String::from_utf8_lossy(body))).map_or_default(
+        |url| {
             url.query_pairs()
                 .map(|(k, v)| (k.into_owned(), v.into_owned()))
                 .collect()
-        })
-        .unwrap_or_default()
+        },
+    )
 }
 
 /// The address the mock is bound to, for a case that wants to name it.

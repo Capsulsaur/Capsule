@@ -97,8 +97,7 @@ fn median(mut values: Vec<f64>) -> Option<f64> {
 fn numbers(value: &Value) -> Vec<f64> {
     value
         .as_array()
-        .map(|items| items.iter().filter_map(Value::as_f64).collect())
-        .unwrap_or_default()
+        .map_or_default(|items| items.iter().filter_map(Value::as_f64).collect())
 }
 
 /// Record `value` once; a second test claiming the same client and metric is an error, since
@@ -202,8 +201,7 @@ fn macrobenchmark(report: &Value, device: &str, library_size: u64) -> Result<Res
                     .with_context(|| format!("`{raw}` reports no frameOverrunMs"))?;
                 let frames: Vec<f64> = overrun["runs"]
                     .as_array()
-                    .map(|runs| runs.iter().flat_map(numbers).collect())
-                    .unwrap_or_default();
+                    .map_or_default(|runs| runs.iter().flat_map(numbers).collect());
                 ensure!(!frames.is_empty(), "`{raw}` recorded no frames");
                 let dropped = frames.iter().filter(|&&overrun| overrun > 0.0).count();
                 put(

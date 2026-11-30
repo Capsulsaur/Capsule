@@ -16,8 +16,15 @@ definitions the binary parses with and verified in CI.
 
 ## Install
 
+<!-- pre-release-only -->
+
 No release has been published yet. From a checkout, `cargo run -p capsule-cli --` runs the binary
 against the working tree and `cargo install --path capsule-cli` installs it.
+
+## Documentation for your version
+
+`capsule docs` prints the address of the documentation for the version you run; `--json` prints the
+version and the address as one document. It contacts nothing.
 
 ## The two things it holds
 

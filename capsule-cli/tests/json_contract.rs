@@ -13,8 +13,8 @@
 //! `cache sweep`, `sync`, `sync reannounce`, `share create`, `share revoke`, `auth login`,
 //! `auth logout`, `auth status`, `label add`, `label remove`, `region add`, `region delete`,
 //! `edit capture-time`, `edit location`, `show`, `library list`, `camera import`,
-//! `camera identity`, `federation subscribe`, `federation list`, `federation unsubscribe` and
-//! `server-info`; each has its offline cases
+//! `camera identity`, `federation subscribe`, `federation list`, `federation unsubscribe`,
+//! `server-info` and `docs`; each has its offline cases
 //! here, and every `--json`
 //! subcommand that lands joins this file the same way.
 //! What needs a live server (a push or restore that reaches its assets) is the end-to-end
@@ -65,6 +65,8 @@
 //!   reason on stderr.
 //! - `auth_login_oidc_device_json_without_a_server_prints_nothing_on_stdout` — the same for
 //!   `--oidc --device --json`.
+//! - `docs_json_names_this_version` — exit 0, one JSON document: this build's version and the
+//!   address of its documentation.
 //! - `server_info_json_without_a_server_prints_nothing_on_stdout` — the record cannot be read:
 //!   non-zero exit, empty stdout, the reason on stderr.
 //! - `server_info_json_reports_a_server_that_refuses_passwords`,
@@ -762,6 +764,22 @@ fn serve_server_info(password_disabled: Option<bool>) -> String {
         }
     });
     origin
+}
+
+#[test]
+fn docs_json_names_this_version() {
+    let scratch = Scratch::new();
+    let version = env!("CARGO_PKG_VERSION");
+    // Not a snapshot: the version changes with every release.
+    let out = run(&scratch, &["docs", "--json"]);
+    assert!(
+        out.contains(&format!("\"version\": \"{version}\"")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("https://capsule.justinchung.net/v/{version}/")),
+        "{out}"
+    );
 }
 
 #[test]

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+#MISE description="Audit the GitHub workflows online (zizmor): impostor commits, vulnerable actions"
+# Usage: GH_TOKEN=<token> mise run audit-workflows
+#
+# zizmor's offline audits are part of `lint-check-shell`. This runs all of them, including those
+# that ask GitHub: a pin to a commit its repository does not hold, an action with a published
+# advisory. Online, so it stays out of `lint-check` and the hooks, as `deny-check` does. CI runs
+# it when the workflows change, and nightly, because Dependabot alerts skip actions pinned to a
+# commit. zizmor is pinned in mise.toml [tools].
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+# Either variable would turn the online audits off and leave a pass that proves nothing.
+unset ZIZMOR_OFFLINE ZIZMOR_NO_ONLINE_AUDITS
+
+# Without a token zizmor quietly drops to the offline audits, which would pass vacuously.
+if [ -z "${GH_TOKEN:-}" ]; then
+    echo "audit-workflows: set GH_TOKEN (locally: GH_TOKEN=\$(gh auth token))." >&2
+    exit 1
+fi
+
+echo ":: zizmor, online (.github/)"
+zizmor --no-config --strict-collection --no-progress .github

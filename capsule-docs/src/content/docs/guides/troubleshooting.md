@@ -11,6 +11,8 @@ and the diagnostics in the first section are what a bug report needs.
 
 ### Version
 
+<!-- pre-release-only -->
+
 No release has been published, so the version number does not tell builds apart. Everything is
 built from source, so report the commit you built from: `git rev-parse --short HEAD` in your
 checkout. The CLI has no version flag, and `capsule-server --version` prints only the crate version,

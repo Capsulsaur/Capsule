@@ -93,7 +93,7 @@ pub enum FederationCommandError {
     #[error(transparent)]
     Remote(#[from] RemoteError),
     /// The server refused, with the status and the stable code it answered.
-    #[error("the server refused ({status}{})", code.as_deref().map(|code| format!(", {code}")).unwrap_or_default())]
+    #[error("the server refused ({status}{})", code.as_deref().map_or_default(|code| format!(", {code}")))]
     Refused {
         /// The HTTP status.
         status: u16,

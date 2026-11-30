@@ -4,6 +4,8 @@ description: Cómo empezar a usar Capsule
 audit: none
 ---
 
+<!-- pre-release-only -->
+
 Capsule es una biblioteca de fotos y contenido multimedia con cifrado de extremo a extremo. Todavía no
 se ha publicado ninguna versión, así que hoy se compila desde el código fuente
 ([](/development/local-development/)) y se usa la línea de comandos `capsule`. Con la CLI ya puede:

@@ -4,6 +4,8 @@ description: Capsuleを使い始める方法
 audit: none
 ---
 
+<!-- pre-release-only -->
+
 Capsuleは、エンドツーエンドで暗号化された写真・メディアライブラリです。まだリリースは公開されていないため、現時点ではソースからビルドし（[](/development/local-development/)）、`capsule`コマンドラインを使います。CLIではすでに次のことができます。
 
 - ローカルの暗号化ライブラリを作成し、Googleフォトのエクスポート（[](/guides/google-photos-migration/)）も含めてファイルを取り込む。
