@@ -36,7 +36,7 @@ Every quality metric is reported for **lexical**, **semantic** and **hybrid** ru
 - Means are per query, then per language, then over languages with **equal weight per language**. A pooled mean is never the headline.
 - The 95% interval is a paired bootstrap over queries, 10,000 resamples, recorded seed.
 - Ties break by asset id. A query with no relevant asset enters only the false-result rate.
-- Device metrics come from a Floor and a Standard device. An emulator supplies none.
+- Device metrics come from the real devices at hand, each named in the run. An emulator supplies none.
 
 ## Languages
 
@@ -127,26 +127,26 @@ Crossmodal-3600 has no zh-Hant set and one undivided Portuguese set. Neither loc
 | Latency, index size, memory                 | [](/design/search/#budgets)                      | To measure |
 | Energy, thermal                             | To measure                                       | To measure |
 
-| Gate    | Runs                                                      | Fails when                                                                                                  |
-| ------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Change  | Every pull request touching search                        | A structured or lexical expectation changes                                                                 |
-| Ranking | Any change to fusion, folding or tokenisation             | In any locale, the interval of the paired nDCG@10 or recall@10 difference lies wholly below 0               |
-| Model   | Before a weight release ([](/design/ai/#weight-registry)) | Any locale lacks results, fails the ranking gate, or a device metric exceeds its budget on the Floor device |
-| Device  | Manual, on the bench                                      | p95 exceeds the recorded baseline beyond its run-to-run spread                                              |
+| Gate    | Runs                                                      | Fails when                                                                                                   |
+| ------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Change  | Every pull request touching search                        | A structured or lexical expectation changes                                                                  |
+| Ranking | Any change to fusion, folding or tokenisation             | In any locale, the interval of the paired nDCG@10 or recall@10 difference lies wholly below 0                |
+| Model   | Before a weight release ([](/design/ai/#weight-registry)) | Any locale lacks results, fails the ranking gate, or a device metric exceeds its budget on a measured device |
+| Device  | Manual, on the bench                                      | p95 exceeds the recorded baseline beyond its run-to-run spread                                               |
 
 An average gain never buys a loss in one locale. An accepted loss is an ADR. Baselines change only in a pull request that shows old and new numbers.
 
 ## Brute Force to Approximate
 
-Exact scan is the default. An approximate index is admitted for a device tier only when **all** hold:
+Exact scan is the default. An approximate index is admitted for a device class only when **all** hold:
 
-1. Exact-scan p95 misses the first-page budget of [](/design/search/#budgets) at a library size that tier supports, after vector quantisation was tried.
+1. Exact-scan p95 misses the first-page budget of [](/design/search/#budgets) at a library size that class supports, after vector quantisation was tried.
 2. The approximate index meets that budget with approximate recall@10 ≥ 0.99 and recall@100 ≥ 0.98 in **every** locale.
 3. Filtered queries still rank the exact narrowed set below the crossover size, recorded from the same run ([](/design/ai/#semantic-search)).
 4. Build time, size, memory and energy are reported and within budget.
 5. Rebuilding is deterministic for the same input order.
 
-The switch size is the smallest measured size where 1 holds. It is recorded per tier and never guessed. The index stays derived state and is never synced.
+The switch size is the smallest measured size where 1 holds. It is recorded per measured device and never guessed. The index stays derived state and is never synced.
 
 ## Experiment Log
 
@@ -159,7 +159,7 @@ One JSON document per run, append-only, in the repository. A published compariso
 | `code`       | Commit, build flags                                                            |
 | `system`     | Mode, strategy, weight record, pipeline version, vector form, fusion constants |
 | `data`       | Set name, version, SHA-256, judgment version, licence                          |
-| `device`     | Tier, OS build, power and thermal state at start, execution provider           |
+| `device`     | Model, OS build, power and thermal state at start, execution provider          |
 | `seed`       | Every seed                                                                     |
 | `baseline`   | `run_id`                                                                       |
 | `results`    | Every metric, by mode and locale, with intervals                               |
@@ -178,6 +178,6 @@ A run that failed or lost is kept. A run on the held-out set names the decision 
 ## Open Decisions
 
 - Query count and judge count per locale.
-- Whether transliterated queries become a gate.
-- The approximate-recall floors.
+- Decided: transliterated queries are reported, not gated.
+- Decided: the approximate-recall floors are 0.99 at 10 and 0.98 at 100, in every locale. They are proposals until measured.
 - Whether a minimum nDCG@10 per locale blocks semantic search from that locale.

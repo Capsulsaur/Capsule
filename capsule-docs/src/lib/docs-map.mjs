@@ -772,9 +772,7 @@ export const PAGES = [
     page(D('apps/shared/inspection-tools'), 'apps/shared', [
         'Image inspection tools',
     ]),
-    page(D('apps/shared/client-floor'), 'apps/shared', [
-        'Minimum client specs',
-    ]),
+    page(D('apps/shared/client-floor'), 'apps/shared', ['Client OS floors']),
     page('development/visual-language', 'apps/shared', [
         'Brand and docs-site presentation',
     ]),

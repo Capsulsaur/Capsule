@@ -367,5 +367,5 @@ Removing a function removes its row. A row is never kept for history.
 ## Open Decisions
 
 - Whether the surface check gates on FFI exports alone or on FFI exports and CLI subcommands.
-- Whether tvOS holds device keys or opens share links only.
+- Decided: tvOS opens share links only and holds no device keys.
 - Whether [](/design/clients/#platform-tiers) adopts the release order above.

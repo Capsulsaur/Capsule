@@ -90,7 +90,7 @@ The modified Laplacian follows [Nayar and Nakagawa, 1994](https://doi.org/10.110
 
 ## Budgets
 
-Targets on the floor device ([](/design/apps/shared/client-floor/)), all **to measure**: none is a claim.
+All **to measure**, on whatever device is at hand: none is a claim, and no minimum hardware is set ([](/design/apps/shared/client-floor/)).
 
 | Work                                           | Target                                             | Status     |
 | ---------------------------------------------- | -------------------------------------------------- | ---------- |
@@ -131,7 +131,7 @@ Work runs off the main thread, in rows, and cancels when the asset changes. A pe
 
 ## Open Decisions
 
-- Default target: sRGB, or the display's own primaries.
+- Decided: the default target is sRGB, with Display P3 selectable.
 - HDR false-colour bands.
-- Whether peaking's percentile threshold or a fixed threshold is the default.
-- Whether waveform and vectorscope ship at all.
+- Decided: peaking defaults to the 95th percentile.
+- Decided: waveform and vectorscope come later than v1.

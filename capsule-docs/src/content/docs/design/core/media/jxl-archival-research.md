@@ -32,7 +32,7 @@ A plan to find out whether a JXL could ever stand in for some originals ([#1397]
 | Q3  | Which metric predicts a visible loss, and on which class does it fail?                 | Metric against viewer error rates      |
 | Q4  | What survives: ICC, EXIF, XMP, gain map, depth, motion, maker notes, bit depth, alpha? | A field-by-field matrix                |
 | Q5  | Does an edited or re-encoded JXL lose visibly where the original would not?            | Results after edits and generations    |
-| Q6  | What does encode and decode cost on the Floor device?                                  | Time, memory and energy per megapixel  |
+| Q6  | What does encode and decode cost on a measured device?                                 | Time, memory and energy per megapixel  |
 | Q7  | Is encoding deterministic across platforms and versions?                               | Byte comparison                        |
 | Q8  | What is the best lossless result, as a baseline that risks nothing?                    | Size ratio per class                   |
 
@@ -57,7 +57,7 @@ Each lossy arm runs at efforts 3, 5, 7 and 9. The encoder version and full argum
 | Worst 64 px tile of each                                             | A global score hides a damaged face or text line                                        | Needs its own viewer check                                               |
 | Maximum and p99.9 CIEDE2000                                          | Colour shift in flat areas                                                              | Not a structure metric                                                   |
 | PSNR                                                                 | Sanity check only                                                                       | Never a decision                                                         |
-| Size ratio, encode and decode time, peak memory, energy              | Cost                                                                                    | Floor device and a desktop                                               |
+| Size ratio, encode and decode time, peak memory, energy              | Cost                                                                                    | A phone and a desktop                                                    |
 | Viewer study: flicker and side by side                               | Decides                                                                                 | Small samples; intervals always reported                                 |
 
 Metrics run on linear-light input converted once, with the same profile on both sides. HDR is scored on PQ at its mastering peak and reported apart.

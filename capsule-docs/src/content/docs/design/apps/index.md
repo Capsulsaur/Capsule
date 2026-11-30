@@ -17,7 +17,7 @@ The CLI is the reference client. The apps share its logic through the SDK and di
 | [](/design/clients/)                      | Client validation duties; Sandboxed decoder |
 | [](/design/apps/shared/ui-inventory/)     | UI elements                                 |
 | [](/design/apps/shared/inspection-tools/) | Image inspection tools                      |
-| [](/design/apps/shared/client-floor/)     | Minimum client specs                        |
+| [](/design/apps/shared/client-floor/)     | Client OS floors                            |
 | [](/development/visual-language/)         | Brand and docs-site presentation            |
 
 ## Platforms
