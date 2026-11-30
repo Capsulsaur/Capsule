@@ -5,12 +5,7 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# The Kynos REST/OpenAPI server that replaces the Salvo stack.
-#
-# It is `capsule-server` and not `capsule-api` only because the Salvo `capsule-api` is still a
-# live workspace member while the rebuild reaches parity — retiring it first would leave the tree
-# with no server, no CLI network commands and no end-to-end test for the duration. The rename is
-# a `git mv` in the same change that moves the old tree into `legacy-review/`.
+# The Kynos REST/OpenAPI server.
 #
 # One application, cohesive internal modules — not separate transports or services (see the
 # crate docs in `src/lib.rs`).
@@ -44,7 +39,7 @@ kynos = { workspace = true }
 # `verify_asset` mirrors them, and a second implementation here would be a second answer to a
 # question the threat model allows one answer to. `capsule_core::crypto::hash` comes with it,
 # which is how finalization recomputes the ciphertext hash without this crate picking its own
-# digest crate. A workspace member, already in the lock file through `capsule-api`, so this
+# digest crate. A workspace member, so this
 # adds no external dependency. The `native` default is
 # not optional: `validation` is gated behind it.
 # `default-features = false`: the server needs only `capsule_core::validation` — the pure, key-less
@@ -103,7 +98,7 @@ ring = { workspace = true }
 # Already a workspace dependency.
 base64 = { workspace = true }
 # The buffer type Kynos's `ByteSource` signature is written in, so ranged blob serving can hand
-# back a span without a copy. Already in the lock file through `capsule-sdk` and `capsule-api`;
+# back a span without a copy. Already in the lock file through `capsule-sdk`;
 # no new external dependency and no new domain.
 bytes = { workspace = true }
 # The coded-problem interceptor reads a rendered problem body back before putting it
@@ -114,8 +109,6 @@ http-body-util = { workspace = true }
 # RFC 6238 second-factor codes. `otpauth` for the provisioning URI an
 # authenticator app scans, `gen_secret` for the shared secret this server generates. SHA-1,
 # six digits, 30 s step, one step of drift; replay refusal is the store's compare-and-set.
-# Already in the lock file through the retired
-# `capsule-api/auth`, which is where the four TOTP operations are being ported *from*.
 totp-rs = { workspace = true }
 # The constant-time comparison that check uses; already transitive.
 subtle = { workspace = true }

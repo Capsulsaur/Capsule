@@ -269,7 +269,6 @@ export const PAGES = [
     page('development/components', 'foundations/rules', [
         'Component dependencies',
     ]),
-    page('development/architecture', 'foundations/rules'),
 
     page(D('core'), 'core/crypto'),
     page(D('cryptography'), 'core/crypto'),
@@ -883,6 +882,7 @@ export const REDIRECTS = {
     '/design/dependencies/': '/design/licensing/',
     '/design/cryptography/failure-modes/':
         '/design/backup-recovery/#recovery-paths',
+    '/development/architecture/': '/development/components/',
     '/reference/crates/': '/reference/sdk/rust/',
 };
 

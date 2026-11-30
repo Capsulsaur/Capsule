@@ -83,10 +83,9 @@ describe('checkSourceLinks', () => {
         expect(checked).toBe(1);
     });
 
-    it('skips legacy-review and non-source files', () => {
+    it('skips non-source files', () => {
         const { checked } = checkSourceLinks(
             repo({
-                'legacy-review/old.rs': '// design/missing.md\n',
                 'notes.txt': 'design/missing.md\n',
             }),
         );

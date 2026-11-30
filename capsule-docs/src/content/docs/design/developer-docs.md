@@ -54,8 +54,8 @@ maintained by hand.
   the public items of every crate except the generated migration and entity crates to GitHub Pages
   on each push to master (`mise run doc-publish-rust`). The Rust SDK page stays a Starlight page
   that links into it.
-- **Not reference surfaces:** the retired `capsule.sync.v1` proto, `capsule_sdk::rest` (generated
-  internals; REST is documented once, as its OpenAPI pages), and `legacy-review/`.
+- **Not reference surfaces:** the retired `capsule.sync.v1` proto and `capsule_sdk::rest` (generated
+  internals; REST is documented once, as its OpenAPI pages).
 
 ## Information Architecture
 

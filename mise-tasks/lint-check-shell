@@ -3,7 +3,7 @@
 # Usage: mise run lint-check-shell
 #
 # Checks every shell script git tracks or would track (so a new one is checked before its first
-# commit) outside legacy-review/ with shellcheck: each file under mise-tasks/ and scripts/ whose
+# commit) with shellcheck: each file under mise-tasks/ and scripts/ whose
 # shebang names a POSIX shell or bash, and every `*.sh`. actionlint then reads
 # .github/workflows/, and runs the same shellcheck over each workflow's `run:` blocks.
 # zizmor audits the workflows and dependabot.yml for security, offline so the result depends on
@@ -26,7 +26,7 @@ while IFS= read -r f; do
             fi
             ;;
     esac
-done < <(git ls-files --cached --others --exclude-standard -- 'mise-tasks/*' 'scripts/**' '*.sh' ':!legacy-review')
+done < <(git ls-files --cached --others --exclude-standard -- 'mise-tasks/*' 'scripts/**' '*.sh')
 
 # An empty list would pass vacuously; the task scripts exist, so none found means the
 # discovery above broke.

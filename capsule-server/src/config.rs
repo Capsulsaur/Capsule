@@ -4,8 +4,7 @@
 //!
 //! `--config PATH` is accepted on the command line and **refused**: a configuration-file crate
 //! would be a new dependency in a domain the workspace has no pin for, and the
-//! server this replaces was environment-only plus `dotenvy`
-//! (`legacy-review/server-salvo/environment/`), so an operator loses nothing familiar. The flag
+//! configuration is environment-only. The flag
 //! exists rather than being absent so the refusal is a sentence rather than clap's "unexpected
 //! argument", and so the precedence table below already names the slot a file layer would sit
 //! in.

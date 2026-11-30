@@ -48,9 +48,8 @@ repository = "https://github.com/Capsulsaurus/Capsule"
 argon2 = "0.6.0"
 # RFC 6238 time-based one-time passwords — the second factor of the local auth path
 # (design/authentication.md). `otpauth` emits the `otpauth://` provisioning URI
-# every authenticator app scans; `gen_secret` generates the shared secret. Promoted to a
-# workspace dependency here so the rebuilt server and the retiring `capsule-api/auth` cannot
-# drift to two versions of the same algorithm during the changeover.
+# every authenticator app scans; `gen_secret` generates the shared secret. A
+# workspace dependency, so every crate computes the same algorithm.
 # `migration` (a default) carries 5.x shims; it is off so a 5.x call is a compile error.
 totp-rs = { version = "6.0.0", default-features = false, features = [
     "std",
@@ -61,7 +60,7 @@ totp-rs = { version = "6.0.0", default-features = false, features = [
 # so the one place this codebase compares a secret-derived value byte for byte — the second
 # factor's code check — does not hand-roll the fold the optimizer is free to short-circuit.
 subtle = "2.6.1"
-# Kynos — the REST/OpenAPI server framework the `capsule-api` rebuild targets. Consumed from
+# Kynos — the REST/OpenAPI server framework `capsule-server` is built on. Consumed from
 # crates.io: it published 0.1.0 on 2026-08-29, which discharged the repin-on-publish exit
 # recorded while it was a git dependency. `openapi32` is a strict, purely additive
 # superset of the default `openapi31`, and Capsule emits a 3.2 document. The feature alone does
