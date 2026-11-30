@@ -78,7 +78,7 @@ stateDiagram-v2
     Frozen --> Active: AlbumTombstone commit,<br/>queued v_old writes replayed
 ```
 
-1. **Propose.** One of the album owner's devices sends `UpgradeIntent { from_version, to_version, intent_id, proposer_device, deadline }`, signed by its device key, under the owner's session. `deadline` is a duration of at most 7 days, and the server refuses a longer one. Expiry is measured on the server's clock. Only one intent may be live per album. Any of the owner's devices that holds the live `intent_id` can abort it, so one compromised device cannot hold an album read-only past an abort by another.
+1. **Propose.** One of the album owner's devices sends `UpgradeIntent { album_id, from_version, to_version, intent_id, proposer_device, deadline }`, signed by its device key, under the owner's session. A member and the server each refuse an intent whose `album_id` is not the album it was sent to, or whose proposer is revoked in the device directory; a member also refuses one whose MLS sender leaf is not the proposer's. `deadline` is a duration of at most 7 days, and the server refuses a longer one. Expiry is measured on the server's clock. Only one intent may be live per album. Any of the owner's devices that holds the live `intent_id` can abort it, so one compromised device cannot hold an album read-only past an abort by another.
 2. **Quiesce.** Members queue new writes locally, flagged with the `intent_id`. The server refuses writes that do not name the live `intent_id` (`409 error.upload.album_quiescing`).
 3. **Drain.** The ceremony waits until no upload session against the album is in flight. On expiry it aborts by absence of state, and queued writes return to the old album.
 4. **Tombstone.** The proposing device commits `AlbumTombstone { intent_id, frozen_state_hash }`, a hash over the album's members, accepted manifests and provenance head. Every member recomputes it; a mismatch aborts the upgrade for that member.
@@ -104,3 +104,4 @@ Each invariant above has an automated test at the layer that owns it ([](/develo
 - **V5.** The upgrade ceremony survives a crash after the tombstone without a second fork, and a divergent member aborts it cleanly with no queued write lost.
 - **V6.** A client that sends a date other than the exported constant fails its platform's tests, and CI fails on a protocol-date literal in client source.
 - **V7.** An `UpgradeIntent` whose `deadline` exceeds the bound is refused.
+- **V8.** An `UpgradeIntent` for another album, by a revoked device, or (at a member) from another leaf than the proposer's is refused and leaves the album in normal operation.

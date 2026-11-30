@@ -5558,6 +5558,29 @@ pub(crate) fn signed_directory_with_device(
     dsk: &HybridSigningKey,
     added_at: &str,
 ) -> Vec<u8> {
+    signed_directory_with_entry(ik, version, device_id, dsk, added_at, None)
+}
+
+/// As [`signed_directory_with_device`], with the device revoked.
+pub(crate) fn signed_directory_revoking_device(
+    ik: &HybridSigningKey,
+    version: u64,
+    device_id: Uuid,
+    dsk: &HybridSigningKey,
+    added_at: &str,
+) -> Vec<u8> {
+    let revoked_at = Some("2026-01-02T00:00:00Z".to_owned());
+    signed_directory_with_entry(ik, version, device_id, dsk, added_at, revoked_at)
+}
+
+fn signed_directory_with_entry(
+    ik: &HybridSigningKey,
+    version: u64,
+    device_id: Uuid,
+    dsk: &HybridSigningKey,
+    added_at: &str,
+    revoked_at: Option<String>,
+) -> Vec<u8> {
     use capsule_core::crypto::keys::{DeviceDirectory, DeviceEntry, DirectoryCore};
 
     let directory: DeviceDirectory = DirectoryCore {
@@ -5569,7 +5592,7 @@ pub(crate) fn signed_directory_with_device(
             dsk_public: dsk.verifying_key(),
             dek_public: None,
             added_at: added_at.to_owned(),
-            revoked_at: None,
+            revoked_at,
             unknown: Default::default(),
         }],
         unknown: Default::default(),
@@ -5623,6 +5646,7 @@ pub(crate) fn signed_roster(
 pub(crate) fn signed_upgrade_intent(
     dsk: &HybridSigningKey,
     device_id: Uuid,
+    album_id: &AlbumId,
     intent_id: Uuid,
     to_protocol_version: &str,
     deadline_secs: u64,
@@ -5631,6 +5655,7 @@ pub(crate) fn signed_upgrade_intent(
 
     let intent = UpgradeIntent {
         intent_id,
+        album_id: Uuid::parse_str(album_id.as_str()).expect("the album id is a uuid"),
         from_protocol_version: PROTOCOL_VERSION.to_owned(),
         to_protocol_version: to_protocol_version.to_owned(),
         from_suite_id: capsule_core::crypto::primitives::CRYPTO_SUITE_ID,

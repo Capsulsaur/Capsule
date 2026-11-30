@@ -14,13 +14,13 @@
 mod support;
 
 use capsule_core::crypto::keys::HybridSigningKey;
-use capsule_server::store::Clock as _;
+use capsule_server::store::{AlbumId, Clock as _};
 use jiff::SignedDuration;
 use kynos::http::StatusCode;
 use serde_json::Value;
 use support::{
     Fixture, PROTOCOL_VERSION, album, device, identity_header, identity_key, payload,
-    signed_directory_with_device, signed_upgrade_intent,
+    signed_directory_revoking_device, signed_directory_with_device, signed_upgrade_intent,
 };
 use uuid::Uuid;
 
@@ -66,6 +66,18 @@ async fn propose(
     intent: Uuid,
     deadline_secs: u64,
 ) -> kynos::test::TestResponse {
+    propose_for(fixture, bearer, dsk, &album(), intent, deadline_secs).await
+}
+
+/// Propose, at the seeded album, an intent signed for `signed_for`.
+async fn propose_for(
+    fixture: &Fixture,
+    bearer: &str,
+    dsk: &HybridSigningKey,
+    signed_for: &AlbumId,
+    intent: Uuid,
+    deadline_secs: u64,
+) -> kynos::test::TestResponse {
     fixture
         .client
         .post(&format!("/v1/albums/{}/upgrade", album()))
@@ -73,7 +85,14 @@ async fn propose(
         .header("accept", "application/json")
         .body(
             "application/cbor",
-            signed_upgrade_intent(dsk, device(), intent, "2030-01-01", deadline_secs),
+            signed_upgrade_intent(
+                dsk,
+                device(),
+                signed_for,
+                intent,
+                "2030-01-01",
+                deadline_secs,
+            ),
         )
         .send()
         .await
@@ -271,6 +290,49 @@ async fn an_intent_no_admin_device_signed_is_refused() {
         phase(&fixture, &bearer).await.get("intent_id").is_none(),
         "a refused proposal leaves the album in normal operation"
     );
+}
+
+#[tokio::test]
+async fn an_intent_signed_for_another_album_is_refused() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let ik = identity_key();
+    let dsk = identity_key();
+    anchor(&fixture, &bearer, &ik, &dsk).await;
+    provision(&fixture, &bearer).await;
+
+    let other = AlbumId::new("019a0000-0000-7000-8000-00000000a1b2");
+    let refused = propose_for(&fixture, &bearer, &dsk, &other, intent_id(), 300).await;
+    refused.assert_status(StatusCode::FORBIDDEN);
+    let problem: Value = refused.json();
+    assert_eq!(problem["code"], "error.album.upgrade_proposer");
+    assert!(phase(&fixture, &bearer).await.get("intent_id").is_none());
+}
+
+#[tokio::test]
+async fn an_intent_by_a_revoked_device_is_refused() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let ik = identity_key();
+    let dsk = identity_key();
+    anchor(&fixture, &bearer, &ik, &dsk).await;
+    provision(&fixture, &bearer).await;
+    fixture
+        .client
+        .post("/v1/auth/devices/directory")
+        .header("authorization", &bearer)
+        .header("x-capsule-identity-key", &identity_header(&ik))
+        .body(
+            "application/cbor",
+            signed_directory_revoking_device(&ik, 2, device(), &dsk, "1970-01-01T00:00:00Z"),
+        )
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+
+    let refused = propose(&fixture, &bearer, &dsk, intent_id(), 300).await;
+    refused.assert_status(StatusCode::FORBIDDEN);
+    assert!(phase(&fixture, &bearer).await.get("intent_id").is_none());
 }
 
 #[tokio::test]

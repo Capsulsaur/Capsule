@@ -22,11 +22,13 @@
 //! group.
 
 use openmls::group::CommitMessageBundle;
-use openmls::prelude::{LeafNodeParameters, MlsMessageIn, MlsMessageOut, ProcessedMessageContent};
+use openmls::prelude::{
+    LeafNodeParameters, MlsMessageIn, MlsMessageOut, ProcessedMessageContent, Sender,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::identity::{LeafBinding, LeafBindingCore};
+use super::identity::{LeafBinding, LeafBindingCore, verify_leaf_binding};
 use super::messages::MlsAppPayload;
 use super::{
     CommitAad, OpenMlsAuthority, OpenMlsAuthorityError, Result, WriteTierIngest, describe_content,
@@ -132,6 +134,7 @@ impl OpenMlsAuthority {
         let deadline_secs = u64::try_from(deadline.as_secs().max(0)).unwrap_or(0);
         let intent = UpgradeIntent {
             intent_id: ids.uuid_v7(),
+            album_id: self.album_id,
             from_protocol_version: from_protocol_version.into(),
             to_protocol_version: to_protocol_version.into(),
             from_suite_id,
@@ -155,7 +158,8 @@ impl OpenMlsAuthority {
     }
 
     /// **Step 1/2 (member).** Process a broadcast [`UpgradeIntent`]: verify the proposer's DSK
-    /// hybrid signature against `directory`, then enter quiescence. Rejects a *different* intent
+    /// hybrid signature against `directory`, that the intent is for this album, and that the
+    /// message came from the proposer's own leaf, then enter quiescence. Rejects a *different* intent
     /// while one is already in flight (only one upgrade per album); a re-receipt of the same intent
     /// is idempotent. Returns the verified signed intent.
     #[tracing::instrument(skip_all, fields(album_id = %self.album_id))]
@@ -169,6 +173,7 @@ impl OpenMlsAuthority {
             .group
             .process_message(&self.identity.provider, protocol)
             .map_err(|e| OpenMlsAuthorityError::ProcessMessage(format!("{e:?}")))?;
+        let sender = processed.sender().clone();
         let signed = match processed.into_content() {
             ProcessedMessageContent::ApplicationMessage(app) => {
                 match MlsAppPayload::from_bytes(&app.into_bytes())? {
@@ -187,7 +192,8 @@ impl OpenMlsAuthority {
                 )));
             }
         };
-        signed.verify(directory)?;
+        signed.verify(directory, self.album_id)?;
+        self.require_sent_by_proposer(&sender, &signed.intent, directory)?;
         if let Some(q) = &self.quiescence {
             if q.intent_id != signed.intent.intent_id {
                 return Err(OpenMlsAuthorityError::Upgrade(format!(
@@ -409,6 +415,31 @@ impl OpenMlsAuthority {
             .collect::<Result<_>>()?;
         members.sort_by_key(|m| (m.user_id, m.device_id));
         Ok(members)
+    }
+
+    /// Refuse an intent relayed by anyone but its proposer: the sender's current leaf must be
+    /// bound, under `directory`, to the proposing device.
+    fn require_sent_by_proposer(
+        &self,
+        sender: &Sender,
+        intent: &UpgradeIntent,
+        directory: &DeviceDirectory,
+    ) -> Result<()> {
+        let leaf = match sender {
+            Sender::Member(index) => self.group.member_at(*index),
+            _ => None,
+        }
+        .ok_or_else(|| {
+            OpenMlsAuthorityError::Upgrade("the upgrade intent's sender is not a member".into())
+        })?;
+        let sent_by = verify_leaf_binding(&leaf.credential, &leaf.signature_key, directory)?;
+        if sent_by != (intent.proposer_user, intent.proposer_device) {
+            tracing::warn!(album_id = %self.album_id, intent_id = %intent.intent_id, "upgrade intent sent by another leaf than its proposer's; refused");
+            return Err(OpenMlsAuthorityError::Upgrade(
+                "the upgrade intent was not sent by its proposer's leaf".into(),
+            ));
+        }
+        Ok(())
     }
 
     fn enter_quiescence(&mut self, intent: &UpgradeIntent) {

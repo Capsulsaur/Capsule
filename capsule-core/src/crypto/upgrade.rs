@@ -49,6 +49,14 @@ pub enum UpgradeError {
     /// The signature did not verify, or the proposer is not a device of the named account.
     #[error("the upgrade intent's proposer signature did not verify: {0}")]
     Proposer(&'static str),
+    /// The intent names another album than the one it was presented for.
+    #[error("the upgrade intent is for album {found}, not {expected}")]
+    Album {
+        /// The album it was presented for.
+        expected: Uuid,
+        /// The album it names.
+        found: Uuid,
+    },
 }
 
 /// The default upgrade deadline (7 days), as a [`jiff::SignedDuration`] the caller can pass to
@@ -62,6 +70,8 @@ pub struct UpgradeIntent {
     /// UUIDv7 idempotency key for the whole ceremony — a duplicate/contradictory proposal under a
     /// *different* id is rejected while one is in flight; a *replayed* one is a no-op.
     pub intent_id: Uuid,
+    /// The album this upgrade freezes. An intent is valid for this album only.
+    pub album_id: Uuid,
     /// The album's current (immutable) `protocol_version`.
     pub from_protocol_version: String,
     /// The target `protocol_version` the fork is pinned to.
@@ -115,13 +125,22 @@ pub struct SignedUpgradeIntent {
 
 impl SignedUpgradeIntent {
     /// Verify the proposer's DSK hybrid signature (Ed25519 **and** ML-DSA) against the device
-    /// directory — the same trust resolution `verify_leaf_binding` uses. A stale, forged, or
-    /// wrong-device signature is rejected before any quiescence state is entered.
+    /// directory — the same trust resolution `verify_leaf_binding` uses — and that the intent is for
+    /// `album_id`. A stale, forged, or wrong-device signature, a revoked proposer and an intent
+    /// for another album are rejected before any quiescence state is entered.
+    ///
     /// # Errors
     ///
-    /// Returns [`UpgradeError::Proposer`] when the directory names a different account, does not
-    /// hold the proposing device, or the signature does not verify under its DSK.
-    pub fn verify(&self, directory: &DeviceDirectory) -> Result<(), UpgradeError> {
+    /// Returns [`UpgradeError::Album`] when the intent names another album, and
+    /// [`UpgradeError::Proposer`] when the directory names a different account, does not hold the
+    /// proposing device or has revoked it, or the signature does not verify under its DSK.
+    pub fn verify(&self, directory: &DeviceDirectory, album_id: Uuid) -> Result<(), UpgradeError> {
+        if self.intent.album_id != album_id {
+            return Err(UpgradeError::Album {
+                expected: album_id,
+                found: self.intent.album_id,
+            });
+        }
         if directory.core.user_id != self.intent.proposer_user {
             return Err(UpgradeError::Proposer(
                 "the intent's proposer_user is not this directory's account",
@@ -133,6 +152,9 @@ impl SignedUpgradeIntent {
                 .ok_or(UpgradeError::Proposer(
                     "the proposing device is not in the directory",
                 ))?;
+        if entry.revoked_at.is_some() {
+            return Err(UpgradeError::Proposer("the proposing device is revoked"));
+        }
         if !entry
             .dsk_public
             .verify(&self.intent.signing_bytes()?, &self.proposer_sig)
