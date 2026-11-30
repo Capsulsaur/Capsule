@@ -89,7 +89,7 @@ The README says Capsule organizes millions of photos. That claim MUST be backed 
   3. **Search**: a fixed query set over the text grammar ([](/design/search/)), cold and warm.
   4. **Places clustering**: clusters at every zoom level over the whole library ([](/design/places/)).
   5. **Sync**: a fresh device catching up the library's metadata, and an enrolled device applying a 10,000-change delta.
-- **Hardware profiles.** A reference desktop and server for import and sync, and the parity bench devices for scroll, search and places.
+- **Hardware profiles.** A reference desktop and server for import and sync, and the bench device each run names for scroll, search and places.
 
 ## Measurement Policy
 
@@ -118,22 +118,22 @@ Not adopted. The server's per-chunk cost is one `fsync` and one SHA-256 pass ([]
 
 ## Scale Targets
 
-Status is **unmeasured** for every row until the named benchmark fills it. Targets are p95 unless stated.
+Status is **unmeasured** for every row until the named benchmark fills it. Targets are p95 unless stated. No device is designated: a target names the device its run used.
 
 | Target                                                                  | Library  | Profile                       | Benchmark         | Status                    |
 | ----------------------------------------------------------------------- | -------- | ----------------------------- | ----------------- | ------------------------- |
 | Import throughput ≥ 1,000 assets/min (JPEG/HEIC), sealed and in custody | 1M       | Reference desktop, LAN server | Scale: import     | Unmeasured                |
-| `t_first_local_thumbnail` < 500 ms for the first asset of a run         | any      | Parity phone                  | Upload-to-preview | Unmeasured                |
-| `t_sealed` < 1 s for a 25 MB still                                      | any      | Parity phone                  | Upload-to-preview | Unmeasured                |
-| Cold start to first thumbnail no worse than the platform photo app      | 100k, 1M | Parity phone                  | Parity            | Unmeasured                |
-| First 100 thumbnails drawn < 100 ms from warm open                      | 1M       | Parity phone                  | Parity            | Unmeasured                |
-| Full-resolution open < 500 ms (RAW < 2 s)                               | any      | Parity phone                  | Parity            | Unmeasured                |
-| Scroll: no dropped frames beyond the baseline tolerance during a fling  | 1M, 5M   | Parity phone                  | Scale: scroll     | Unmeasured                |
-| Search < 200 ms, first results                                          | 1M, 5M   | Parity phone                  | Scale: search     | Unmeasured                |
-| Places clusters for any viewport < 100 ms                               | 5M       | Parity phone                  | Scale: places     | Unmeasured                |
-| Fresh-device metadata catch-up                                          | 1M       | Parity phone, LAN             | Scale: sync       | Unmeasured, no target yet |
+| `t_first_local_thumbnail` < 500 ms for the first asset of a run         | any      | The run's phone               | Upload-to-preview | Unmeasured                |
+| `t_sealed` < 1 s for a 25 MB still                                      | any      | The run's phone               | Upload-to-preview | Unmeasured                |
+| Cold start to first thumbnail no worse than the platform photo app      | 100k, 1M | The run's phone               | Parity            | Unmeasured                |
+| First 100 thumbnails drawn < 100 ms from warm open                      | 1M       | The run's phone               | Parity            | Unmeasured                |
+| Full-resolution open < 500 ms (RAW < 2 s)                               | any      | The run's phone               | Parity            | Unmeasured                |
+| Scroll: no dropped frames beyond the baseline tolerance during a fling  | 1M, 5M   | The run's phone               | Scale: scroll     | Unmeasured                |
+| Search < 200 ms, first results                                          | 1M, 5M   | The run's phone               | Scale: search     | Unmeasured                |
+| Places clusters for any viewport < 100 ms                               | 5M       | The run's phone               | Scale: places     | Unmeasured                |
+| Fresh-device metadata catch-up                                          | 1M       | The run's phone, LAN          | Scale: sync       | Unmeasured, no target yet |
 | CRDT merge of one asset's concurrent edits < 100 ms                     | n/a      | Reference desktop             | divan             | Unmeasured                |
-| Client peak RSS < 500 MB during import                                  | 1M       | Parity phone                  | Upload-to-preview | Unmeasured                |
+| Client peak RSS < 500 MB during import                                  | 1M       | The run's phone               | Upload-to-preview | Unmeasured                |
 | Server steady-state RSS flat over a 24 h soak                           | n/a      | Staging cluster               | Server soak       | Unmeasured                |
 
 ### Goals From the Owner's Notes

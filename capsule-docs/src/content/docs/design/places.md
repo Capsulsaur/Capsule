@@ -77,7 +77,7 @@ audit: none
 
 ### Budgets
 
-- **B1.** The scale benchmark ([](/development/performance/)) measures these on the parity phone. They are unmeasured targets until it runs.
+- **B1.** The scale benchmark ([](/development/performance/)) measures these on the device each run names. They are unmeasured targets until it runs.
 
 | Measure                                           | 1,000,000 geotagged assets  | 5,000,000 geotagged assets |
 | ------------------------------------------------- | --------------------------- | -------------------------- |
@@ -128,7 +128,7 @@ audit: none
 ### Geocoded per Cell, Not per Asset
 
 - **N1.** Names are resolved **per level-16 cell** (about 611 m across at the equator), not per asset. A library of 100,000 geotagged photos typically occupies a few thousand such cells.
-- **N2.** Per-cell resolution gives every photo in a cell the same name.
+- **N2.** Every photo in a uniform cell (N3) gets the same name.
 - **N3.** The geocoder answers a cell query with either **uniform** (one place at each admin level covers the whole cell) or **straddles** (the deepest level at which a boundary crosses it).
 - **N4.** A straddling cell is resolved again at levels 17 and 18, and a straddling leaf is resolved **per asset** at its exact location.
 - **N5.** A border town is therefore named correctly per photo, and an open field costs one lookup.
@@ -214,4 +214,4 @@ audit: none
 - **V3. Clusters (golden).** A synthetic multi-city library gives the same clusters at three zooms on every target; a pan never changes a block it keeps; a viewport across ±180° returns both sides.
 - **V4. Scope (unit).** Hidden and trashed assets never appear in clusters, counts or place lists.
 - **V5. Place names (golden, smoke).** A per-cell pass over a fixture library matches per-asset lookups everywhere except where documented straddles resolve per asset; a crash mid-pass resumes without duplicate work; no name reaches a sidecar, a sync payload or a backup.
-- **V6. Privacy (smoke).** No places code path opens a network connection.
+- **V6. Privacy (smoke).** No indexing, clustering or place-name lookup opens a network connection. Dataset packs ([](#the-geocoder)) and the renderer's tiles are the only downloads.

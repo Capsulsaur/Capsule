@@ -20,9 +20,7 @@ Shipped:
 - the events/hour and bytes/hour budgets with the serving-side probation tier;
 - the operator commands that pin, block, unblock and show a peer (`capsule-server peer …`);
 - the egress pull worker ([](#egress-pull-worker)): the job schedule and lease, hint scheduling and the signed hint channel ([](#pull-hints)) that feeds it, the error budget and circuit breaker, CPU/hour, the receiving-side probation budgets, local album subscriptions (at most 1,000 per account), the pull itself over the server's HTTP client with re-validation of pulled data, and the worker running in `serve`;
-- the per-`(receiving_user, source_peer)` caching budget on what a pull holds, the rejected-hash table a pull records each refused stale revival in, and the breadcrumb index read from what a pull committed.
-
-Open: counting pulled blobs in the receiver's `quota_used`.
+- the per-`(receiving_user, source_peer)` caching budget on what a pull holds, its charge in the receiver's `quota_used` ([](/design/quota/#federated-blobs)), the rejected-hash table a pull records each refused stale revival in, and the breadcrumb index read from what a pull committed.
 
 - **ST5.** A peer whose key no operator has pinned can present no capability (`401`) and file no report or hint (`403 error.federation.peer_unknown`).
 - **ST6. Before federation is enabled in a real deployment**, every MUST in this document holds, including re-validation of pulled data at the boundary ([](#validation-at-the-boundary)) and the per-peer limits ([](#per-peer-compartmentalization)).
@@ -272,7 +270,7 @@ The receiver verifies a hint exactly as it verifies a report ([](/design/moderat
 4. **PH11.** The signature. A hint addressed elsewhere, stale, failing verification, or reusing a nonce this peer used within **10 minutes** is `401 error.federation.hint_unsigned`. Nothing is charged before the signature verifies.
 5. **PH12.** The per-peer hint budget ([](/design/authorization/#rate-limits); `429 error.federation.hint_rate_limited`; a full limiter is `429 error.federation.hint_at_capacity`). Only then is its nonce spent.
 
-- **PH13.** A verified, admitted hint is answered `202 { received_at }` whether it moved a job, found it already due, named a job the receiver does not hold, or came from a peer on probation. A held job and one that is not cost the same store work, so neither the answer nor its timing tells them apart: a hint is never a way to learn which albums a server pulls. Only a store that cannot answer differs (`500 error.federation.unavailable`).
+- **PH13.** A verified, admitted hint is answered `202 { received_at }` whether it moved a job, found it already due, named a job the receiver does not hold, or came from a peer on probation. A held job and one that is not cost the same store work, so neither the answer nor its timing tells them apart: a hint is never a way to learn which albums a server pulls. Only a store that cannot answer differs (`503 error.federation.unavailable`, [](/design/authorization/#when-the-counter-store-fails)).
 - **PH14.** A refused or lost hint costs at most the album's own interval.
 
 ## Stale-Revival Defense
@@ -333,6 +331,7 @@ The receiver verifies a hint exactly as it verifies a report ([](/design/moderat
 ## Known Gaps
 
 - The attestation-key record carries no succession signature, and a client appends any new key that extends its pin on sight.
+- A federation store that cannot answer is `500` today, not `503` with `Retry-After`.
 
 ## Validation
 

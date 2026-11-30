@@ -11,7 +11,7 @@ audit: none
 - **P1. Determinism and idempotency.** Raw original data is the source of truth. Every process is repeatable from its inputs.
 - **P2. 4 KiB alignment.** Data crossing disk or memory boundaries is processed and written 4 KiB-aligned unless a concrete case demands otherwise.
 - **P3. Forward and backward compatibility.** Old clients ignore new fields and new clients tolerate missing ones, subject to the asymmetry below ([](#postels-law-asymmetric)).
-- **P4. Data integrity.** Capsule never deletes data unexpectedly. It acts only in strict scenarios and otherwise crashes early. Server data is assumed durable; client data is assumed losable.
+- **P4. Data integrity.** Capsule never deletes data unexpectedly. It acts only in strict scenarios and otherwise crashes early. Client data is assumed losable, and server durability is checked before a client relies on it ([](/design/transfer/durability/#verify-before-destroy)).
 - **P5. Ephemeral derived data.** Anything that is not an original asset is rebuildable and treated as such.
 - **P6. Encryption and compartmentalization.** Metadata is encrypted alongside data. Every boundary (album, peer, event, user, version) is a failure-containment boundary.
 - **P7. Offline/online divide.** A feature works either solely online or solely offline, never differently by connectivity.
@@ -98,7 +98,7 @@ audit: none
 
 - **D1.** Design docs are not templated, but each must answer four questions: **where it lives** (crate or module), **what its public surface is** (schema, wire format, trait, error domain), **what it defers to** (owner-doc links) and **how it is validated** (a tier from [](#validation-tiers), where non-obvious).
 - **D2.** The code is the source of truth for module layout.
-- **D3.** Docs state contracts, not restated code.
+- **D3.** Docs state contracts, not restated code. A reason is at most one sentence, and only where the rule is unusable without it ([ADR-0034](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0034-design-pages-state-contracts-and-blog-posts-tell-the-story.md)).
 
 ### Implementation Status
 

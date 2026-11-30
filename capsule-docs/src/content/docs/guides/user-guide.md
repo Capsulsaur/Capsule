@@ -40,8 +40,8 @@ you import.
   verified. Do not delete source files before then. `import --move --push` deletes each source only
   after its asset is verified. Without `--push`, `--move` keeps every source and says so, and a
   later `import --move --push` over the same files releases them.
-- `capsule restore` _(planned)_ downloads originals and checks them byte for byte against what
-  was signed at import.
+- `capsule restore` downloads originals and checks them byte for byte against what was signed at
+  import.
 
 ## Organize
 

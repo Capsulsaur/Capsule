@@ -16,13 +16,14 @@ audit: none
 
 - **T1.** Every native client is meant to end up fully featured and platform-integrated; tiers are an ordering, not a hierarchy.
 
-| Tier                | Platforms              | Meaning                                     |
-| ------------------- | ---------------------- | ------------------------------------------- |
-| 1 — stabilizing now | iOS, Android (phone)   | Every feature lands here first.             |
-| 2 — next            | iPadOS, Android tablet | Large-screen adaptations of tier 1.         |
-| 3 — after           | macOS                  | Shares its views with iPadOS.               |
-| Deferred            | Windows, Linux         | Real targets, not started.                  |
-| Not on the ladder   | Web                    | Permanently read-only; see [](#web-client). |
+| Tier           | Platforms               | Meaning                                                                           |
+| -------------- | ----------------------- | --------------------------------------------------------------------------------- |
+| 1              | CLI and TUI             | The reference client: every feature lands here first.                             |
+| 2              | macOS                   | The first app. Shares its views with iPadOS.                                      |
+| 3              | iOS, iPadOS             | iPadOS is the large-screen adaptation.                                            |
+| 4              | Android (phone, tablet) | The tablet is the large-screen adaptation.                                        |
+| Limited subset | Web, tvOS               | Core viewing and sharing only. Web is permanently read-only; see [](#web-client). |
+| Deferred       | Windows, Linux apps     | Real targets, not started.                                                        |
 
 ### What Clients Share
 
@@ -42,10 +43,10 @@ audit: none
 
 - **J1.** Capsule MUST feel at least as fast as the platform's own photo app (Photos on Apple, the Gallery or Google Photos app on Android) on the same device, at every library size.
 - **J2. Instant on press.** Every input produces a visible response in the next frame (≤16 ms at 60 Hz): a pressed state, the destination screen, or an in-place change. Nothing waits for a spinner first.
-- **J3. Local first.** Navigation and edits (labels, albums, favourites, time and location fixes) apply optimistically from local state within 100 ms. The network write follows and never blocks the screen, and a rejected write rolls back visibly with the reason.
+- **J3. Local first.** Navigation and edits (labels, albums, ratings, time and location fixes) apply optimistically from local state within 100 ms. The network write follows and never blocks the screen, and a rejected write rolls back visibly with the reason.
 - **J4. No press waits on the network.** Work that needs the server (restore, share, sync) starts immediately with visible progress and can be left; the UI never blocks on a request.
 - **J5. The main thread is for drawing.** Decoding, hashing, crypto and database queries run off the UI thread, and a frame never waits on them.
-- **J6. Measured, not asserted.** A parity benchmark runs each tier-1 client and the platform photo app on a 100,000-asset library on the same physical device. It measures cold start to first thumbnail, scroll frame rate and dropped frames, full-resolution open time, and input-to-frame latency.
+- **J6. Measured, not asserted.** A parity benchmark runs the iOS and Android clients, each against its platform photo app, on a 100,000-asset library on the same physical device. It measures cold start to first thumbnail, scroll frame rate and dropped frames, full-resolution open time, and input-to-frame latency.
 - **J7.** The parity benchmark times both apps by the same harness calls. Input-to-frame latency is the exception: a harness outside the app cannot see its frames, so the client marks each tap itself, from delivery until the answering frame is drawn. The platform app marks nothing, so that measure is reported as not compared.
 - **J8.** Each device has a recorded baseline of the client's own numbers. A regression past it fails the run, and a baselined measure that stops being reported counts as a regression. Parity with the platform app is reported beside it rather than gating.
 - **J9.** Results recorded on another device, platform or library size are refused, not compared. Emulators and simulators never stand in for a bench device.
@@ -137,7 +138,7 @@ audit: none
 ### Platform Parity
 
 - **Y1. A feature on one phone and not the other is a plan bug.**
-- **Y2.** A feature lands in the CLI first ([](/development/testing/)), then on iOS and Android in the same plan.
+- **Y2.** A feature lands in the CLI first ([](/development/testing/)), then in the order of [](#platform-tiers).
 - **Y3.** A plan that schedules one phone files the other phone's work with it.
 - **Y4.** A justified divergence is recorded on the feature's issue, with the platform reason that justifies it ([](#what-clients-share)).
 - **Y5.** Each feature is checked against this list on both phones:

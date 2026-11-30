@@ -36,7 +36,7 @@ Endpoint shapes are in [](/reference/api/moderation/). Code: `capsule-server::mo
 
 - **R1.** A report against `alice@other.tld` goes to her home server, the only party that can act on her account.
 - **R2.** Intake is `POST /v1/federation/reports`, gated with the rest of federation ([](/design/federation/#status)).
-- **R3. Authentication.** A report MUST be signed by the reporting server's operational key ([](/design/federation/#server-identity-and-key-rotation)) and verified **before** any budget is charged; unsigned or invalid reports are dropped.
+- **R3. Authentication.** A report MUST be signed by the reporting server's operational key ([](/design/federation/#server-identity-and-key-rotation)) and verified **before** any budget is charged; an unsigned or invalid report is refused `401 error.moderation.report_unsigned` and never filed.
 - **R4.** Peer keys are operator-pinned with `capsule-server peer pin`, and a peer with none answers `403 error.federation.peer_unknown`.
 - **R5.** The server never fetches a key on first report (TOFU at intake is rejected).
 - **R6. Rate limits.** Per `(reporting_server, reported_user)`, per peer across all accounts (the peer chooses `reported_user`), and per peer on total intake. Every one is charged to the verified peer, so nobody can spend a peer's allowance in its name. The budgets are in [](/design/authorization/#rate-limits).
@@ -107,7 +107,7 @@ Endpoint shapes are in [](/reference/api/moderation/). Code: `capsule-server::mo
 
 ## Validation
 
-- **V1. Report intake (unit):** valid signature filed; unsigned or invalid dropped; rate limit applies backpressure; unknown account answered like acceptance.
+- **V1. Report intake (unit):** valid signature filed; unsigned or invalid refused `401`; rate limit applies backpressure; unknown account answered like acceptance.
 - **V2. Blocklist (smoke):** a blocked peer's pulls and refreshes are refused.
 - **V3. Suspension (unit):** upload session creation refused with the suspension code; session revocation still works.
 - **V4. Takedown (smoke):** fetch gives `410`; blob preserved; storage verification reports not retrievable; the moderation-record entry is visible and verifies.

@@ -130,7 +130,7 @@ The blob root is a POSIX filesystem because the commit protocol is built from tw
   - no `delete` at or before that checkpoint still has an open retention window, since the record is the server's rebuttal in a proof-of-loss dispute until the window closes ([](/design/transfer/durability/#proof-of-loss)).
 - **UB7.** A client SHOULD checkpoint a chain once it holds more than 64 superseded records.
 - **UB8.** Until checkpoints exist, the superseded chain is bounded only by the asset's edit count, which is a known gap.
-- **UB9.** The blob read route serves each superseded record as a provenance blob of the asset that holds it ([](/reference/api/sync/)): byte for byte as uploaded, under the read authority of the live record, with the same refusals (a deleted or held asset's records are `410`).
+- **UB9.** The blob read route serves each superseded record as a provenance blob of the asset that holds it ([](/reference/api/sync/)): byte for byte as uploaded, under the read authority of the live record, with the same refusals (an asset past its window or held: its records are `410`).
 - **UB10.** A device that first sees an asset past its `create` fetches the record each `prior_provenance_hash` names back to the create, verifies the chain in order, and holds the asset from its start. The sidecar comes from the asset's live metadata blob, since a superseded metadata blob is collected.
 
 ## Recovering the Index from Blobs Alone
@@ -144,7 +144,7 @@ The blob root is a POSIX filesystem because the commit protocol is built from tw
 
 **Entries.**
 
-- **OL2.** One entry per accepted manifest, per device-directory version and per lifecycle action: `sync_seq`, the manifest's content hash, `upload_user_id`, uploader device, `received_at` and the custody receipt. The ledger is where a receipt's bytes are kept; PostgreSQL only indexes them ([](/design/transfer/durability/#custody-receipts)).
+- **OL2.** Each finalization appends a custody and an indexed entry (OL10), each device-directory version and lifecycle action one, and a retention purge two ([](#purges)). Together they carry `sync_seq`, the manifest's content hash, `upload_user_id`, uploader device, `received_at` and the custody receipt. The ledger is where a receipt's bytes are kept; PostgreSQL only indexes them ([](/design/transfer/durability/#custody-receipts)).
 - **OL3.** Each entry carries its owner, its position (`seq`, from 1, contiguous) and its predecessor's hash. Edits, removals, a dropped head and a torn tail are detected from the chain alone.
 - **OL4.** A tail cut exactly at an entry boundary is detected only against the anchor ([](#anchor)).
 - **OL5. Signed checkpoints.** The attestation key signs a **checkpoint** entry naming the head it covers, not each entry: the hash chain already binds every entry to its successors, so one signature over a head authenticates the whole prefix. The appender writes a checkpoint at most one second after an unsigned entry was appended, after every 64 entries, and before a clean shutdown.

@@ -77,7 +77,7 @@ Scope {
 
 - **W1.** Views are computed client-side from the local index ([](/design/filesystem/client/#local-index-staleness)). A view is **not** an MLS group, holds **no** AMK, owns no assets and is **not** a sharing boundary.
 - **W2.** The aggregated federated album ([](/design/federation/#federated-shared-albums-aggregated-albums)) is a view.
-- **W3.** **System albums** are **All** (every visible asset; [](#the-default-album) says why one is needed) and Trash ([](#recycling)).
+- **W3.** **System albums** are **All** (every visible asset) and Trash ([](#recycling)).
 - **W4.** **Smart albums** are user-defined predicates over sidecar and AI fields. Membership is **computed, never stored**, so editing a definition or asset moves and re-encrypts nothing.
 - **W5.** Definitions are carried in the library-settings document ([](/design/metadata/#the-library-settings-document)); this doc owns their shape.
 - **W6. A saved search is a smart album.** The search grammar compiles into this predicate tree ([](/design/search/#compiling-to-a-predicate)), so saving a search stores the predicate the live search ran, and opening a smart album in search shows it as the same chips.

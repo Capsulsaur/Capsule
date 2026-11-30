@@ -56,7 +56,7 @@ Enforced inside the critical section that mints the sequence number, for lifecyc
 ### On the sync feed, directory publish, and federated reports
 
 - **22.** `sync_cursor` carries a server-only MAC; a forged cursor → `400`. Clients separately enforce `sync_seq` monotonicity ([](/design/sync/#discovering-what-changed)).
-- **23.** `DeviceDirectory` publish: `directory_version` strictly increases (else `409`) and the master signature verifies under the account's **identity anchor**, the immutable identity key from its first publish (`X-Capsule-Identity-Key`) → else `403` ([](/design/cryptography/keys/#device-directory)).
+- **23.** `DeviceDirectory` publish: `directory_version` strictly increases (else `409`) and the master signature verifies under the account's **identity anchor** ([](/design/authentication/#the-identity-anchor)), the key the request names in `X-Capsule-Identity-Key` → else `403` ([](/design/cryptography/keys/#device-directory)).
 - **24.** Federated report: signature verifies under the peer's pinned key **before** its budget is charged; unpinned peer → `403` ([](/design/moderation/#federated-reporting)).
 
 ### On `PUT /v1/albums/{album_id}/roster` (album roster publish)
@@ -99,7 +99,7 @@ Run before applying any received data; skipping one makes a client _faulty_.
 - **C5.** Keep `latest_provenance_hash` per asset; refuse and surface a manifest behind it.
 - **C6.** Persisted sidecar MUST equal the decrypted blob byte-for-byte, blob hash = `metadata_blob_hash`; else quarantine ([](/design/metadata/#local-and-server-metadata-equivalence)).
 - **C7.** Verify and keep every upload's `CustodyReceipt` ([](/design/transfer/durability/#custody-receipts)); failure → write unconfirmed.
-- **C8.** Discarding the only copy of irreplaceable bytes requires a verified receipt, a `durable` verdict ([](/design/transfer/durability/#verify-before-destroy)), and a `verify_asset` accept. User deletes are not gated.
+- **C8.** Discarding the only copy of irreplaceable bytes requires every condition of [](/design/transfer/durability/#verify-before-destroy). User deletes are not gated.
 - **C9.** Keep a per-user `directory_version` high-water mark; refuse and surface a regression.
 - **C10.** Refuse an OR-set remove of an unobserved `add_id`.
 - **C11.** Refuse a `revoke_all_sessions` without master-key proof.

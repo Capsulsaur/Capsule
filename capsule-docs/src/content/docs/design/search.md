@@ -64,7 +64,7 @@ audit: none
 
 ### Budgets
 
-- **B1.** The scale benchmark ([](/development/performance/)) measures these on the parity phone. They are unmeasured targets until it runs.
+- **B1.** The scale benchmark ([](/development/performance/)) measures these on the device each run names. They are unmeasured targets until it runs.
 
 | Measure                                                   | 1,000,000 assets | 5,000,000 assets |
 | --------------------------------------------------------- | ---------------- | ---------------- |
@@ -108,6 +108,7 @@ audit: none
 | Location                 | effective `gps`                                                                                          | the location index ([](/design/places/#the-location-index)) |
 
 - **X2.** Camera and lens become searchable only once the sidecar carries them ([](#known-gaps)).
+- **X3.** The location index holds neither hidden nor trashed assets, so inside the Hidden view and Trash ([](#what-search-sees)) a location term is evaluated on each asset.
 
 ## Query Grammar
 

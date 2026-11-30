@@ -16,7 +16,7 @@ Peering connects **one user's own devices** directly; server-to-server sharing i
 
 ## Payloads
 
-- **P1.** Peering adds no payload format and no sync engine. It owns only discovery, the channel and the hand-off rules below.
+- **P1.** Peering adds no sync engine, and no payload format beyond the delegation container ([](#the-bundle-file)). It owns only discovery, the channel and the hand-off rules below.
 - **P2. Sync** moves a delta-scoped backup artifact ([](/design/backup-recovery/#backup-artifact)), ingested through the backup restore path.
 - **P3. Delegation** moves upload bundles exactly as the transfer protocol defines them ([](/design/transfer/upload/#what-gets-uploaded)): ciphertext blobs plus the signed manifest, sealed and signed by the originating device before they leave it.
 
