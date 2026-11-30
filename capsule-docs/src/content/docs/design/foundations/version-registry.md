@@ -58,7 +58,7 @@ One row per scheme a user, a peer or stored data depends on. Not listed: peering
 | Storage attestation | Verdict              | `capsule-core::crypto::storage_attestation`                | `storage-attestation/v1` | Non-additive change             | R     | Unit              |
 | Owner ledger        | Ledger entry         | `capsule-server::ledger`                                   | `owner-ledger/v1`        | New kind or field               | R     | Conformance       |
 | Directory copy      | Ledger attachment    | `capsule-server::ledger::directory`                        | 1                        | Encoding change                 | R     | Unit              |
-| Backup artifact     | Portable archive     | `capsule-core::backup`                                     | 2                        | Required entry or crypto change | R     | Unit              |
+| Backup artifact     | Portable archive     | `capsule-core::backup`                                     | 3                        | Required entry or crypto change | R     | Unit              |
 | Device cohort       | Cohort hash          | `capsule-core::cohort`                                     | `/v1`                    | Input change                    | —     | None for the bump |
 
 ## Local Storage

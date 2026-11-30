@@ -468,9 +468,11 @@ fn parse_version(blob: &[u8]) -> Result<([u8; 32], Argon2Params), BackupError> {
         std::str::from_utf8(blob).map_err(|_| BackupError::Format("VERSION not utf8".into()))?;
     let mut salt = None;
     let (mut mem, mut t, mut p) = (None, None, None);
+    let mut format = None;
     for line in text.lines() {
         if let Some((k, v)) = line.split_once('=') {
             match k {
+                "artifact_format" => format = v.parse::<u16>().ok(),
                 "wrap_salt" => {
                     salt = Hash32::from_hex(v).ok().map(|h| h.0);
                 }
@@ -480,6 +482,19 @@ fn parse_version(blob: &[u8]) -> Result<([u8; 32], Argon2Params), BackupError> {
                 _ => {}
             }
         }
+    }
+    // Not authenticated yet, so it only ever refuses: the keys of another format are derived
+    // differently, and a refusal by name beats a MAC that cannot match.
+    if format != Some(ARTIFACT_FORMAT_VERSION) {
+        let found = format.map_or_else(|| "unnamed".to_owned(), |found| found.to_string());
+        let side = if format > Some(ARTIFACT_FORMAT_VERSION) {
+            "newer"
+        } else {
+            "older"
+        };
+        return Err(BackupError::Format(format!(
+            "artifact format {found} is {side} than the one this build supports ({ARTIFACT_FORMAT_VERSION})"
+        )));
     }
     Ok((
         salt.ok_or(BackupError::Format("VERSION missing wrap_salt".into()))?,

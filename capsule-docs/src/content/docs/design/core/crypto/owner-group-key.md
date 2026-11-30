@@ -89,11 +89,11 @@ Any future design MUST:
 
 ## Validation
 
-| Property                                              | Tier | Today                                |
-| ----------------------------------------------------- | ---- | ------------------------------------ |
-| No v1 module declares an OGK type, label or slot      | Unit | Planned                              |
-| A blob sealed for one slot kind is refused in another | Unit | Runs for identity and album slots    |
-| Unknown directory and asset-manifest keys survive     | Unit | Runs; derivative manifests drop them |
+| Property                                              | Tier | Today                             |
+| ----------------------------------------------------- | ---- | --------------------------------- |
+| No v1 module declares an OGK type, label or slot      | Unit | Planned                           |
+| A blob sealed for one slot kind is refused in another | Unit | Runs for identity and album slots |
+| Unknown directory and asset-manifest keys survive     | Unit | Runs                              |
 
 ## Open Decisions
 
