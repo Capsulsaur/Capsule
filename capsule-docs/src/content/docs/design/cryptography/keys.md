@@ -145,7 +145,7 @@ EncryptWithLabel(leaf_encryption_key, "capsule write-tier v1", album_id || amk_v
 - **W3. Epoch-bound write proof.** Every manifest carries a DSK signature, which proves _which device_ produced the asset, **and** a write-tier signature for its `amk_version` epoch, which proves it was _authorized to write_ at that epoch. The write-tier signature is verified against the write-tier public key the authority ([](#write-authority-interface)) attests for that epoch. A server assertion is never sufficient.
 - **W4. Epoch ceiling is MLS-attested.** The client's monotonic `amk_version` ceiling comes from the admin-signed MLS commit chain ([](/design/cryptography/mls/#membership-operations)), never from the server's counter. A new client learns it from its Welcome ([](/design/cryptography/mls/#history-delivery-for-new-joiners)). The server's own monotonicity check ([](/design/threat-model/validation/#server-side-validation-invariants)) is only a backstop against clients skipping epochs.
 - **W5.** An asset written by a writer later removed is accepted, because it was valid when written. One signed at an epoch where the signer was not a writer is rejected.
-- **W6. Backdating buys nothing.** Authorization and ordering ride the epoch and provenance chain. A removed writer holds no write-tier key for any later epoch, and old epochs fail the monotonic `amk_version` and chain-head checks.
+- **W6. Ordering rides the epoch and the chain.** A removed writer holds no write-tier key for any later epoch, and a replace or lifecycle action at an old epoch fails the chain-head check. A create at a closed epoch is judged by what that epoch admitted ([ADR-0036](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0036-closing-an-epoch-fixes-what-it-admitted.md), proposed and not built).
 - **W7. Downgrade-resistant.** Both signatures cover `crypto_suite_id`, `protocol_version` and `prior_provenance_hash`.
 - **W8.** `verify_asset` takes the ciphertext hash the streaming path computed and never buffers a file.
 - **W9.** `verify_asset` has three outcomes:
@@ -356,6 +356,7 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths). Rejected man
 
 ## Known Gaps
 
+- What a closed epoch admitted is not fixed, and no digest commits to the key history ([#1505](https://github.com/Capsulsaurus/Capsule/issues/1505)).
 - Key-delivery sender checks are not enforced: `OpenMlsAuthority::process_key_delivery` applies any member's message, and a joiner adopts the first write-tier key or history entry it sees (`capsule-core/src/crypto/authority/openmls_authority/mod.rs`).
 - The write-tier private half rides the group channel to every member, because the writer filter returns all members.
 - Core has no roles model, so neither the committer-role check nor the role map in the group context exists ([#1476](https://github.com/Capsulsaurus/Capsule/issues/1476)).
