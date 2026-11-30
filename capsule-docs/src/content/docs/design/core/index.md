@@ -12,16 +12,20 @@ audit: none
 
 **Modules:** `capsule-core/crypto`, `capsule-core/cbor`, `capsule-core/ambient`, `capsule-core/constants`, `capsule-core/enrollment`, `capsule-core/cohort`, `capsule-core/drop`, `capsule-core/sharing`, `capsule-core/federation`, `capsule-core/backup`
 
-| Page                                     | Owns                                                         |
-| ---------------------------------------- | ------------------------------------------------------------ |
-| [](/design/cryptography/)                | Overview                                                     |
-| [](/design/cryptography/primitives/)     | Cryptographic primitives; Constructions; Version identifiers |
-| [](/design/cryptography/keys/)           | Key hierarchy; Device coordination                           |
-| [](/design/cryptography/encryption/)     | Asset and metadata encryption                                |
-| [](/design/cryptography/mls/)            | MLS membership; Ciphersuite binding                          |
-| [](/design/cryptography/provenance/)     | Provenance chains; Signed manifests                          |
-| [](/design/core/crypto/owner-group-key/) | Owner group key                                              |
-| [](/design/mls-resilience/)              | MLS resilience                                               |
+| Page                                            | Owns                                                         |
+| ----------------------------------------------- | ------------------------------------------------------------ |
+| [](/design/cryptography/)                       | Overview                                                     |
+| [](/design/cryptography/primitives/)            | Cryptographic primitives; Constructions; Version identifiers |
+| [](/design/cryptography/keys/)                  | Key hierarchy; Device coordination                           |
+| [](/design/cryptography/encryption/)            | Asset and metadata encryption                                |
+| [](/design/cryptography/mls/)                   | MLS membership; Ciphersuite binding                          |
+| [](/design/cryptography/provenance/)            | Provenance chains; Signed manifests                          |
+| [](/design/core/crypto/streaming-encryption/)   | Streaming payloads                                           |
+| [](/design/core/crypto/single-shot-encryption/) | Single-shot payloads                                         |
+| [](/design/core/crypto/envelopes/)              | Key envelopes                                                |
+| [](/design/core/crypto/signature-coverage/)     | Signature coverage                                           |
+| [](/design/core/crypto/owner-group-key/)        | Owner group key                                              |
+| [](/design/mls-resilience/)                     | MLS resilience                                               |
 
 ## Metadata
 
