@@ -13,8 +13,8 @@ Capsule converted EXIF GPS by hand: it summed degrees, minutes and seconds, took
 whether the Ref text contained an `S` or a `W`, and checked neither range nor finiteness. It read
 nothing but latitude and longitude, and tagged every fix WGS-84 whatever `GPSMapDatum` said. The
 2026-08-21 gates decision kept a BD-09 → GCJ-02 fold in-house, and nothing outside tests called it.
-#325 had asked for datum conversion to live in a separate, validated library. geocoordinates now
-ships an EXIF tag adapter and the China datums with tested bounds.
+Issue #325 had asked for datum conversion to live in a separate, validated library. geocoordinates
+now ships an EXIF tag adapter and the China datums with tested bounds.
 
 A sidecar that drops altitude, accuracy, GPS time and direction at import cannot recover them
 without the original, so the stored format had to grow before the freeze.
