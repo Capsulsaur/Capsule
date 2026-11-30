@@ -14,7 +14,8 @@
 //!   region versions) is emptied; only each register's current value leaves. A caption the
 //!   user rewrote to remove a name must not reach the recipient in its old form.
 //! - **GPS**: the as-imported `gps` and every value in the user's `gps_user` register,
-//!   superseded ones included when the history is kept, is rounded to 2 decimal places (≈1 km).
+//!   superseded ones included when the history is kept, is rounded to 2 decimal places (≈1 km),
+//!   and `gps_capture` (altitude, accuracy, GPS time, direction) is removed whole.
 //! - **Personal contact tags and image regions**: a face is matched to a person only as a
 //!   labelled region, so `regions` is removed whole, and that one strip covers both rows.
 //!
@@ -38,7 +39,8 @@ use crate::metadata::crdt::{AddId, Lww, OrSet};
 pub struct ExportPrivacy {
     /// Keep image regions and their labels, the personal contact tags among them.
     pub retain_regions: bool,
-    /// Keep GPS coordinates at full precision instead of rounding them to 2 decimal places.
+    /// Keep GPS coordinates at full precision instead of rounding them to 2 decimal places, and
+    /// keep the fix's capture metadata (`gps_capture`).
     pub retain_full_gps: bool,
     /// Keep the camera serial number.
     pub retain_camera_serial: bool,
@@ -210,6 +212,12 @@ pub fn sidecar_for_export(sidecar: &SidecarV1, privacy: ExportPrivacy) -> Sideca
         let rounded = round_every_fix(&mut out);
         if rounded > 0 {
             tracing::debug!(rounded, "export: GPS coordinates rounded");
+            stripped = true;
+        }
+        // Altitude, accuracy, GPS time and direction locate the capture more precisely than
+        // the rounded fix does, so they leave only with full GPS.
+        if out.gps_capture.take().is_some() {
+            tracing::debug!("export: GPS capture metadata stripped");
             stripped = true;
         }
     }

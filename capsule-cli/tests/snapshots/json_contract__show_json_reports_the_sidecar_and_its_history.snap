@@ -36,6 +36,7 @@ status: 0
   "location": null,
   "location_edited": false,
   "location_imported": null,
+  "location_imported_capture": null,
   "lqip": false,
   "rating": null,
   "stack": null,

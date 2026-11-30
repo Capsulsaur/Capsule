@@ -1,4 +1,5 @@
 use capsule_core::crypto::verify_asset::VerifyOutcome;
+use capsule_core::domain::{BD09_FOLD_BOUND_METRES, GpsDatum};
 use capsule_core::ml::{CANONICAL_PARTITION, FixtureRunner, TaskKind};
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use tempfile::TempDir;
@@ -367,6 +368,45 @@ fn set_location_records_a_manual_fix_beside_the_imported_one() {
         ws.clear_location(&unknown),
         Err(LifecycleError::NotFound(_))
     ));
+}
+
+/// BD-09 is accepted on entry but never stored: a BD-09 edit is folded and lands as a `gcj02`
+/// fix within the documented sub-metre bound of the point it names, under the signature.
+#[test]
+fn a_bd09_location_edit_is_stored_as_gcj02() {
+    const METRES_PER_DEGREE: f64 = 111_320.0;
+    /// Baidu's coordinates for the GCJ-02 point below.
+    const BD09: (f64, f64) = (39.915_033_233_576_175, 116.403_823_024_761_45);
+    const GCJ02_TRUTH: (f64, f64) = (39.90869, 116.39745);
+
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (mut ws, id) = workspace_with(&lib, &src, b"\xFF\xD8\xFF bd09 edit bytes");
+    let before = chain_len(&ws, &id);
+
+    ws.set_location(&id, BD09.0, BD09.1, EntryDatum::Bd09)
+        .unwrap();
+    let fix = ws
+        .asset(&id)
+        .unwrap()
+        .sidecar
+        .effective_gps()
+        .cloned()
+        .expect("the edit is effective");
+    assert_eq!(fix.datum, GpsDatum::Gcj02);
+    assert_eq!(fix.source, GpsSource::Manual);
+    let d_lat = (fix.lat - GCJ02_TRUTH.0) * METRES_PER_DEGREE;
+    let d_lon = (fix.lon - GCJ02_TRUTH.1) * METRES_PER_DEGREE * fix.lat.to_radians().cos();
+    assert!(d_lat.hypot(d_lon) < BD09_FOLD_BOUND_METRES);
+    assert_eq!(chain_len(&ws, &id), before + 1);
+    assert_eq!(ws.verify(&id).unwrap(), VerifyOutcome::Accept);
+
+    // An out-of-range BD-09 entry is refused like any other, and nothing is written.
+    assert!(matches!(
+        ws.set_location(&id, 90.5, 0.0, EntryDatum::Bd09),
+        Err(LifecycleError::InvalidLocation { .. })
+    ));
+    assert_eq!(chain_len(&ws, &id), before + 1);
 }
 
 /// The caption and the effective location are projected onto the index row by the same signed

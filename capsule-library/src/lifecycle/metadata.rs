@@ -6,7 +6,7 @@
 //! recursive; the trait inverts that edge without moving any behaviour.
 
 use capsule_core::crypto::provenance::Action;
-use capsule_core::domain::GpsDatum;
+use capsule_core::domain::EntryDatum;
 use capsule_core::metadata::crdt::AddId;
 use capsule_core::ml::{AiTagSink, AssetSource, ModelId, Registry};
 use capsule_core::sidecar::{AiTag, Gps, GpsSource, normalize_label};
@@ -167,23 +167,26 @@ impl Workspace {
         Ok(())
     }
 
-    /// Record the user's location for the asset: a [`GpsSource::Manual`] fix in `datum`, written
-    /// to the `gps_user` LWW register as one signed `metadata-update`, stamped with this device
-    /// id and now so concurrent edits converge under the `(ts, device_id)` rule.
+    /// Record the user's location for the asset: a [`GpsSource::Manual`] fix entered in `datum`,
+    /// written to the `gps_user` LWW register as one signed `metadata-update`, stamped with this
+    /// device id and now so concurrent edits converge under the `(ts, device_id)` rule.
     ///
     /// The as-imported `gps` is never overwritten; the effective location
     /// ([`SidecarV1::effective_gps`](capsule_core::sidecar::SidecarV1::effective_gps)) is this edit.
-    /// The coordinate is stored verbatim in `datum`, never converted. A latitude outside
-    /// `[-90, 90]`, a longitude outside `[-180, 180]`, or a non-finite value is
-    /// [`LifecycleError::InvalidLocation`] and nothing is appended.
-    #[tracing::instrument(skip(self), fields(asset_id = %asset_id, ?datum))]
+    /// A WGS-84 or GCJ-02 coordinate is stored verbatim, never converted; a BD-09 coordinate is
+    /// not storable, so it is folded to GCJ-02 within the documented sub-metre bound
+    /// ([`EntryDatum::to_storable`]) and stored as `gcj02`. A latitude outside `[-90, 90]`, a
+    /// longitude outside `[-180, 180]`, a non-finite value, or a BD-09 point the fold cannot
+    /// certify is [`LifecycleError::InvalidLocation`] and nothing is appended.
+    #[tracing::instrument(skip(self, datum), fields(asset_id = %asset_id))]
     pub fn set_location(
         &mut self,
         asset_id: &Uuid,
         lat: f64,
         lon: f64,
-        datum: GpsDatum,
+        datum: impl Into<EntryDatum>,
     ) -> Result<()> {
+        let datum = datum.into();
         let valid = lat.is_finite()
             && lon.is_finite()
             && (-90.0..=90.0).contains(&lat)
@@ -192,13 +195,24 @@ impl Workspace {
             tracing::debug!(asset_id = %asset_id, "location edit refused: out of range");
             return Err(LifecycleError::InvalidLocation { lat, lon });
         }
+        let fix = datum.to_storable(lat, lon).map_err(|error| {
+            tracing::warn!(asset_id = %asset_id, ?datum, %error, "location edit refused: not storable");
+            LifecycleError::InvalidLocation { lat, lon }
+        })?;
+        tracing::debug!(
+            asset_id = %asset_id,
+            entered = ?datum,
+            stored = ?fix.datum,
+            max_error_m = fix.max_error_m,
+            "location edit made storable"
+        );
         self.write_location(
             asset_id,
             Some(Gps {
-                lat,
-                lon,
+                lat: fix.lat,
+                lon: fix.lon,
                 source: GpsSource::Manual,
-                datum,
+                datum: fix.datum,
             }),
         )
     }

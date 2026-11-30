@@ -39,7 +39,10 @@ use std::fmt::Write as _;
 
 use capsule_core::crypto::provenance::Action as ProvenanceAction;
 use capsule_core::domain::GpsDatum;
-use capsule_core::sidecar::{CullFlag, Gps, GpsSource, StackRole};
+use capsule_core::sidecar::gps_capture::{
+    AccuracyKind, DatumAmbiguity, HeightReference, NorthReference,
+};
+use capsule_core::sidecar::{CullFlag, Gps, GpsCapture, GpsSource, StackRole};
 use capsule_library::lifecycle::{AssetState, Workspace};
 use colored::Colorize as _;
 use serde::Serialize;
@@ -139,6 +142,9 @@ pub struct AssetView {
     pub location_edited: bool,
     /// The as-imported fix, when any.
     pub gps_imported: Option<Fix>,
+    /// What the camera recorded about the as-imported fix (altitude, accuracy, GPS time,
+    /// direction, datum ambiguity), when it recorded any.
+    pub gps_capture: Option<GpsCapture>,
     /// The culling flag (a never-written register reads as `Neutral`).
     pub cull: CullFlag,
     /// Whether the asset is hidden from default views.
@@ -251,6 +257,7 @@ pub fn collect(ws: &Workspace, asset_id: &Uuid) -> Option<AssetView> {
         gps: sidecar.effective_gps().map(Fix::from),
         location_edited: sidecar.gps_user.get().is_some(),
         gps_imported: sidecar.gps.as_ref().map(Fix::from),
+        gps_capture: sidecar.gps_capture.clone(),
         cull: sidecar.cull.get().copied().unwrap_or_default(),
         hidden: sidecar.hidden.get().copied().unwrap_or(false),
         in_trash: ws.is_trashed(asset_id),
@@ -323,6 +330,61 @@ pub struct DimensionsReport {
     pub height: u32,
 }
 
+/// The as-imported fix's capture metadata as `--json` prints it; a value the camera did not
+/// record is `null`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GpsCaptureReport {
+    /// Altitude in metres, above (positive) or below its reference surface.
+    pub altitude_m: Option<f64>,
+    /// `MSL` (mean sea level) or `ellipsoid`.
+    pub altitude_ref: Option<&'static str>,
+    /// Horizontal accuracy radius in metres.
+    pub accuracy_m: Option<f64>,
+    /// What the radius means: `bound`, `one-sigma`, `cep50` or `unspecified`.
+    pub accuracy_kind: Option<&'static str>,
+    /// The GPS receiver's UTC time of the fix, RFC 3339.
+    pub gps_time: Option<String>,
+    /// The direction the camera faced, degrees clockwise from north.
+    pub direction_deg: Option<f64>,
+    /// `true` or `magnetic` north; `null` when the camera did not say.
+    pub direction_ref: Option<&'static str>,
+    /// The file named no datum and the fix lies inside China, so the pin may be offset (it
+    /// may be GCJ-02 stored as WGS-84).
+    pub datum_approximate: bool,
+}
+
+impl From<&GpsCapture> for GpsCaptureReport {
+    fn from(capture: &GpsCapture) -> Self {
+        Self {
+            altitude_m: capture.alt.map(|a| a.m),
+            altitude_ref: capture.alt.map(|a| match a.reference {
+                HeightReference::Msl => "MSL",
+                HeightReference::Ellipsoid => "ellipsoid",
+            }),
+            accuracy_m: capture.accuracy.map(|a| a.m),
+            accuracy_kind: capture.accuracy.map(|a| match a.kind {
+                AccuracyKind::Bound => "bound",
+                AccuracyKind::OneSigma => "one-sigma",
+                AccuracyKind::Cep50 => "cep50",
+                AccuracyKind::Unspecified => "unspecified",
+            }),
+            gps_time: capture.gps_time.clone(),
+            direction_deg: capture.direction.map(|d| d.deg),
+            direction_ref: capture
+                .direction
+                .and_then(|d| d.reference)
+                .map(|north| match north {
+                    NorthReference::True => "true",
+                    NorthReference::Magnetic => "magnetic",
+                }),
+            datum_approximate: matches!(
+                capture.datum_ambiguity,
+                Some(DatumAmbiguity::PossiblyGcj02)
+            ),
+        }
+    }
+}
+
 /// A stack placement as `--json` prints it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct StackReport {
@@ -376,6 +438,10 @@ pub struct ShowReport {
     pub location_edited: bool,
     /// The as-imported location, which an edit never overwrites.
     pub location_imported: Option<FixReport>,
+    /// What the camera recorded about `location_imported` beyond its position. It qualifies the
+    /// as-imported fix only: `location` too while no user edit is recorded, never a pin the user
+    /// set or cleared.
+    pub location_imported_capture: Option<GpsCaptureReport>,
     /// `pick`, `neutral` or `reject`.
     pub cull: &'static str,
     /// Hidden from default views.
@@ -412,6 +478,7 @@ impl ShowReport {
             location: view.gps.map(FixReport::from),
             location_edited: view.location_edited,
             location_imported: view.gps_imported.map(FixReport::from),
+            location_imported_capture: view.gps_capture.as_ref().map(GpsCaptureReport::from),
             cull: cull_name(view.cull),
             hidden: view.hidden,
             in_trash: view.in_trash,
@@ -545,6 +612,48 @@ pub fn rows(view: &AssetView) -> Vec<(&'static str, String)> {
     let original_gps = view
         .location_edited
         .then(|| ("Orig. GPS:", fix(view.gps_imported)));
+    // What the camera recorded about the as-imported fix: one row per value it recorded, so an
+    // asset without any prints exactly the rows it always did. They follow the row of the fix they
+    // qualify, and beside a user edit that is "Orig. GPS:", so their labels say "Orig." too.
+    let report = view.gps_capture.as_ref().map(GpsCaptureReport::from);
+    let capture = report.as_ref();
+    let label = |current: &'static str, original: &'static str| {
+        if view.location_edited {
+            original
+        } else {
+            current
+        }
+    };
+    let altitude = capture.and_then(|c| {
+        Some((
+            label("GPS altitude:", "Orig. altitude:"),
+            format!("{:.1} m ({})", c.altitude_m?, c.altitude_ref?),
+        ))
+    });
+    let accuracy = capture.and_then(|c| {
+        Some((
+            label("GPS accuracy:", "Orig. accuracy:"),
+            format!("±{:.1} m ({})", c.accuracy_m?, c.accuracy_kind?),
+        ))
+    });
+    let gps_time =
+        capture.and_then(|c| Some((label("GPS time:", "Orig. GPS time:"), c.gps_time.clone()?)));
+    let direction = capture.and_then(|c| {
+        let degrees = c.direction_deg?;
+        Some((
+            label("GPS direction:", "Orig. direction:"),
+            match c.direction_ref {
+                Some(north) => format!("{degrees:.1}° ({north} north)"),
+                None => format!("{degrees:.1}°"),
+            },
+        ))
+    });
+    let approximate = capture.filter(|c| c.datum_approximate).map(|_| {
+        (
+            label("GPS datum:", "Orig. datum:"),
+            "possibly GCJ-02 (pin approximate)".to_owned(),
+        )
+    });
     [
         Some(("Album:", view.album_id.to_string())),
         Some(("Content type:", view.content_type.clone())),
@@ -559,6 +668,11 @@ pub fn rows(view: &AssetView) -> Vec<(&'static str, String)> {
         Some(("AI tags:", list(&view.tags_ai))),
         Some(("GPS:", gps)),
         original_gps,
+        altitude,
+        accuracy,
+        gps_time,
+        direction,
+        approximate,
     ]
     .into_iter()
     .flatten()

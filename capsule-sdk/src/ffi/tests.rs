@@ -373,6 +373,7 @@ fn sidecar_with_capture(corrected: Option<&str>) -> capsule_core::sidecar::Sidec
         device_id: uuid::Uuid::from_u128(0xD1),
         session_id: uuid::Uuid::from_u128(0x5E),
         gps: None,
+        gps_capture: None,
         gps_user: Lww::new(),
         provenance_chain_hash: None,
         unknown: std::collections::BTreeMap::new(),

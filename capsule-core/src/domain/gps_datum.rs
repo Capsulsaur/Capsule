@@ -1,4 +1,4 @@
-//! The coordinate datum a GPS fix is stored in, plus the input-edge BD-09 fold
+//! The coordinate datum a GPS fix is stored in, and how an entered coordinate reaches it
 //! (SSoT: [Metadata — Geolocation] and [Metadata — Closed Enum Value Sets]).
 //!
 //! GPS is stored **verbatim in the datum the source supplied** — never converted at rest
@@ -7,18 +7,19 @@
 //! `protocol_version`.
 //!
 //! **BD-09 is never a storable datum.** Baidu's BD-09 (a second obfuscation layer over
-//! GCJ-02) exists only at the input edge: it is folded to GCJ-02 on entry and stored as
-//! `datum = gcj02`. Only the **forward** GCJ-02 → BD-09 direction is closed-form, so the
-//! fold is the **error-bounded iterative inverse** of that forward transform, held to a
-//! sub-metre bound (decision 2026-07-12, amending the earlier "closed-form and exact"
-//! claim; implemented in-house per the 2026-08-21 gates decision — no crate is adopted).
-//! See [`fold_bd09_to_gcj02`].
+//! GCJ-02) exists only at the input edge: [`EntryDatum::to_storable`] folds it to GCJ-02 on
+//! entry and it is stored as `datum = gcj02`. Only the forward GCJ-02 → BD-09 direction is
+//! closed-form, so the fold is an error-bounded iterative inverse, held to a sub-metre bound.
+//! The conversion is `geocoordinates`' (`geocoordinates::china`), which ships it with tested
+//! bounds (ADR-0037).
 //!
 //! [Metadata — Geolocation]: https://docs/design/metadata/#geolocation
 //! [Metadata — Closed Enum Value Sets]: https://docs/design/metadata/#closed-enum-value-sets
 
+use geocoordinates::china::Bd09;
+use geocoordinates::{Coordinate, Crs};
 use serde::{Deserialize, Serialize};
-use tracing::{trace, warn};
+use tracing::{debug, trace, warn};
 
 /// The coordinate datum a stored GPS fix is expressed in (closed enum per
 /// `protocol_version`; the code mirror of the [Closed Enum Value Sets] catalog).
@@ -50,172 +51,156 @@ impl GpsDatum {
     }
 }
 
-/// A raw BD-09 coordinate presented at the **input edge**. BD-09 is never a storable
-/// [`GpsDatum`] (metadata doc, Closed Enum Value Sets): it must be folded to GCJ-02 by
-/// [`fold_bd09_to_gcj02`] before it can enter a sidecar, and is stored as
-/// [`GpsDatum::Gcj02`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Bd09Coord {
-    /// Latitude in the BD-09 datum.
-    pub lat: f64,
-    /// Longitude in the BD-09 datum.
-    pub lon: f64,
+/// The datum a coordinate is **entered** in: the closed set of datums a user's location edit
+/// may name.
+///
+/// Distinct from [`GpsDatum`], the set a sidecar *stores*: [`Bd09`](EntryDatum::Bd09) is
+/// accepted on entry but is never storable, so [`EntryDatum::to_storable`] folds it to GCJ-02.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum EntryDatum {
+    /// WGS-84, stored verbatim.
+    Wgs84,
+    /// GCJ-02, stored verbatim.
+    Gcj02,
+    /// Baidu's BD-09, folded to GCJ-02 on entry and stored as [`GpsDatum::Gcj02`].
+    Bd09,
 }
 
-/// The documented accuracy bound on the BD-09 → GCJ-02 fold, in metres: a successful
-/// [`fold_bd09_to_gcj02`] is **sub-metre**, far below consumer-GPS noise, which is why the
-/// bounded inverse is accepted rather than refusing BD-09 input at the edge.
-///
-/// This is the *contract* ceiling. The tolerance actually enforced
-/// ([`BD09_FOLD_TOLERANCE_DEGREES`]) is roughly four orders of magnitude tighter, so the
-/// bound holds with enormous margin.
-pub const BD09_FOLD_BOUND_METRES: f64 = 1.0;
-
-/// The residual the refinement must reach, in degrees, before a fold is accepted.
-///
-/// `1e-9°` is ≈ 0.11 mm of latitude — five orders of magnitude above the `f64` resolution
-/// floor at geographic magnitudes, so it is always reachable, and four orders below
-/// [`BD09_FOLD_BOUND_METRES`].
-pub const BD09_FOLD_TOLERANCE_DEGREES: f64 = 1e-9;
-
-/// Iteration cap for the refinement. The iteration contracts by ≈ 0.02 per step at
-/// geographic magnitudes (≈ 1.7 decimal digits gained per step, from a ≈ 2e-5° seed error),
-/// so it reaches [`BD09_FOLD_TOLERANCE_DEGREES`] in single-digit steps; the cap exists only
-/// so a pathological input terminates instead of spinning.
-const BD09_FOLD_MAX_REFINEMENTS: usize = 24;
-
-/// Metres per degree of latitude on the WGS-84 mean meridian — used only to express the
-/// fold's residual as a distance for the [`BD09_FOLD_BOUND_METRES`] contract.
-const METRES_PER_DEGREE_LATITUDE: f64 = 111_320.0;
-
-/// Baidu's magic constant: π scaled by 3000/180.
-const BD09_X_PI: f64 = std::f64::consts::PI * 3000.0 / 180.0;
-/// The BD-09 latitude offset applied by the forward transform.
-const BD09_LAT_OFFSET: f64 = 0.006;
-/// The BD-09 longitude offset applied by the forward transform.
-const BD09_LON_OFFSET: f64 = 0.0065;
-/// Amplitude of the forward transform's radial wobble.
-const BD09_RADIAL_AMPLITUDE: f64 = 0.000_02;
-/// Amplitude of the forward transform's angular wobble.
-const BD09_ANGULAR_AMPLITUDE: f64 = 0.000_003;
-
-/// Error folding a BD-09 input coordinate to GCJ-02 at the input edge.
-///
-/// BD-09 is not a storable [`GpsDatum`], so a fold that cannot be certified is a hard
-/// refusal: the coordinate can neither be stored verbatim nor approximated past the bound.
-#[derive(Debug, Clone, Copy, thiserror::Error, PartialEq)]
-pub enum DatumFoldError {
-    /// The input coordinate was not a finite number, so no fold is defined for it.
-    #[error("BD-09 input coordinate is not finite (lat={lat}, lon={lon})")]
-    NonFinite {
-        /// The offending latitude.
-        lat: f64,
-        /// The offending longitude.
-        lon: f64,
-    },
-    /// The refinement did not reach [`BD09_FOLD_TOLERANCE_DEGREES`] within the iteration
-    /// cap, so the result cannot be certified inside [`BD09_FOLD_BOUND_METRES`]. The fold
-    /// refuses rather than returning an uncertified approximation.
-    #[error(
-        "BD-09 → GCJ-02 refinement did not converge: residual {residual_degrees}° exceeds \
-         the fold tolerance after {BD09_FOLD_MAX_REFINEMENTS} steps"
-    )]
-    DidNotConverge {
-        /// The residual left when the iteration cap was hit, in degrees.
-        residual_degrees: f64,
-    },
-}
-
-/// The **closed-form** GCJ-02 → BD-09 transform: Baidu's published forward direction, and
-/// the only direction of this pair that has a closed form.
-///
-/// [`fold_bd09_to_gcj02`] inverts *this* function numerically.
-fn gcj02_to_bd09(lat: f64, lon: f64) -> (f64, f64) {
-    let z = lon.hypot(lat) + BD09_RADIAL_AMPLITUDE * (lat * BD09_X_PI).sin();
-    let theta = lat.atan2(lon) + BD09_ANGULAR_AMPLITUDE * (lon * BD09_X_PI).cos();
-    (
-        z * theta.sin() + BD09_LAT_OFFSET,
-        z * theta.cos() + BD09_LON_OFFSET,
-    )
-}
-
-/// Fold a BD-09 input coordinate to GCJ-02 at the input edge, returning the `(lat, lon)`
-/// to store under [`GpsDatum::Gcj02`].
-///
-/// Only `gcj02_to_bd09` — the *forward* direction — is closed-form, so this is the
-/// **error-bounded iterative inverse** of it: seed with the offset-removed coordinate, then
-/// repeatedly push the estimate forward, measure the residual against the input, and
-/// correct by it. The forward map is the identity plus a small perturbation, so the
-/// iteration contracts sharply and reaches [`BD09_FOLD_TOLERANCE_DEGREES`] in a handful of
-/// steps.
-///
-/// The result is **certified before it is returned**: the accepted estimate is pushed
-/// forward one last time and must land on the input within tolerance, so a successful fold
-/// is always inside [`BD09_FOLD_BOUND_METRES`]. It is **deterministic** — pure `f64`
-/// arithmetic on a fixed schedule, so the same input yields bit-identical output on every
-/// run.
-///
-/// BD-09 **MUST NOT** be stored verbatim — it is not a storable [`GpsDatum`]. Callers store
-/// the result as `datum = gcj02`.
-pub fn fold_bd09_to_gcj02(input: Bd09Coord) -> Result<(f64, f64), DatumFoldError> {
-    if !input.lat.is_finite() || !input.lon.is_finite() {
-        warn!(
-            lat = input.lat,
-            lon = input.lon,
-            "refusing BD-09 fold: input coordinate is not finite"
-        );
-        return Err(DatumFoldError::NonFinite {
-            lat: input.lat,
-            lon: input.lon,
-        });
+impl EntryDatum {
+    /// The storable fix for a coordinate entered in this datum.
+    ///
+    /// WGS-84 and GCJ-02 are stored verbatim, bit for bit; BD-09 is folded to GCJ-02 within
+    /// [`BD09_FOLD_BOUND_METRES`]. Deterministic: the same input yields bit-identical output.
+    ///
+    /// # Errors
+    ///
+    /// [`DatumFoldError::Invalid`] for a non-finite or out-of-range coordinate, or a BD-09
+    /// point past the fold's domain; [`DatumFoldError::OutsideBound`] for a BD-09 fold that
+    /// cannot be certified inside [`BD09_FOLD_BOUND_METRES`].
+    pub fn to_storable(self, lat: f64, lon: f64) -> Result<StorableFix, DatumFoldError> {
+        let crs = match self {
+            EntryDatum::Wgs84 => Crs::Wgs84,
+            EntryDatum::Gcj02 => Crs::Gcj02,
+            EntryDatum::Bd09 => Crs::Bd09,
+        };
+        let coord = Coordinate::new(lat, lon, crs).map_err(|source| {
+            debug!(lat, lon, datum = ?self, %source, "entered coordinate refused");
+            DatumFoldError::Invalid { source }
+        })?;
+        storable(coord)
     }
+}
 
-    // Seed: strip the forward transform's constant offsets. That leaves only its sinusoidal
-    // wobble as error (~2e-5°), which the refinement below drives down to the tolerance.
-    let mut lat = input.lat - BD09_LAT_OFFSET;
-    let mut lon = input.lon - BD09_LON_OFFSET;
-
-    for step in 0..BD09_FOLD_MAX_REFINEMENTS {
-        let (probe_lat, probe_lon) = gcj02_to_bd09(lat, lon);
-        let delta_lat = input.lat - probe_lat;
-        let delta_lon = input.lon - probe_lon;
-        lat += delta_lat;
-        lon += delta_lon;
-        let residual = delta_lat.abs().max(delta_lon.abs());
-        trace!(
-            step,
-            residual_degrees = residual,
-            "BD-09 fold refinement step"
-        );
-        if residual <= BD09_FOLD_TOLERANCE_DEGREES {
-            break;
+/// Every storable datum is also an entry datum, stored verbatim.
+impl From<GpsDatum> for EntryDatum {
+    fn from(datum: GpsDatum) -> Self {
+        match datum {
+            GpsDatum::Wgs84 => EntryDatum::Wgs84,
+            GpsDatum::Gcj02 => EntryDatum::Gcj02,
         }
     }
+}
 
-    // Certify the value we are about to return, not the one before the last correction.
-    let (probe_lat, probe_lon) = gcj02_to_bd09(lat, lon);
-    let residual_degrees = (input.lat - probe_lat)
-        .abs()
-        .max((input.lon - probe_lon).abs());
-    if residual_degrees.is_nan() || residual_degrees > BD09_FOLD_TOLERANCE_DEGREES {
-        warn!(
-            lat = input.lat,
-            lon = input.lon,
-            residual_degrees,
-            "refusing BD-09 fold: refinement did not reach the documented bound"
-        );
-        return Err(DatumFoldError::DidNotConverge { residual_degrees });
-    }
+/// A coordinate in a storable [`GpsDatum`], with the bound the entry conversion introduced.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StorableFix {
+    /// Latitude, in [`datum`](StorableFix::datum).
+    pub lat: f64,
+    /// Longitude, in [`datum`](StorableFix::datum).
+    pub lon: f64,
+    /// The datum to store `lat`/`lon` under.
+    pub datum: GpsDatum,
+    /// The worst-case horizontal error the conversion added, in metres: `0` when the input was
+    /// stored verbatim.
+    pub max_error_m: f64,
+}
 
+/// The documented accuracy bound on the BD-09 → GCJ-02 fold, in metres: a successful fold is
+/// **sub-metre**, far below consumer-GPS noise, which is why the bounded inverse is accepted
+/// rather than refusing BD-09 input at the edge. A fold whose reported bound exceeds it is
+/// refused ([`DatumFoldError::OutsideBound`]).
+pub const BD09_FOLD_BOUND_METRES: f64 = 1.0;
+
+/// Error converting an entered coordinate to a storable datum.
+///
+/// A conversion that cannot be certified is a hard refusal: the coordinate can neither be
+/// stored verbatim nor approximated past its bound.
+#[derive(Debug, Clone, thiserror::Error, PartialEq)]
+pub enum DatumFoldError {
+    /// The coordinate is not a valid position (non-finite, out of range), or its datum shift
+    /// left the transform's domain.
+    #[error("coordinate cannot be stored: {source}")]
+    Invalid {
+        /// The geocoordinates error naming what was wrong.
+        source: geocoordinates::Error,
+    },
+    /// The BD-09 fold's reported bound exceeds [`BD09_FOLD_BOUND_METRES`].
+    #[error(
+        "BD-09 → GCJ-02 fold bound {max_error_m} m exceeds the {BD09_FOLD_BOUND_METRES} m contract"
+    )]
+    OutsideBound {
+        /// The bound geocoordinates reported, in metres.
+        max_error_m: f64,
+    },
+}
+
+/// The storable fix for a horizontal position in any datum geocoordinates models.
+///
+/// - WGS-84 and GCJ-02 are stored verbatim.
+/// - BD-09 is folded to GCJ-02 (`Bd09::try_to_gcj02_refined`), refused past
+///   [`BD09_FOLD_BOUND_METRES`].
+/// - A classic datum (Tokyo, NAD27, Pulkovo-1942; EXIF can name only Tokyo) has no storable
+///   [`GpsDatum`], so it is shifted to WGS-84 with its published Helmert accuracy as the
+///   bound, never stored under a datum it is not in.
+///
+/// Any height is dropped first. A sidecar stores height beside the fix rather than in it, and
+/// geocoordinates refuses a Helmert shift of a coordinate with an orthometric height
+/// (justin13888/geocoordinates-rs#381), which a horizontal shift does not need.
+pub(crate) fn storable(coord: Coordinate) -> Result<StorableFix, DatumFoldError> {
+    let invalid = |source| DatumFoldError::Invalid { source };
+    let horizontal = Coordinate::new(coord.lat(), coord.lon(), coord.crs()).map_err(invalid)?;
+    let (converted, max_error_m) = match horizontal.crs() {
+        Crs::Wgs84 | Crs::Gcj02 => (horizontal, 0.0),
+        Crs::Bd09 => {
+            let folded = Bd09::try_from_coordinate(horizontal)
+                .and_then(Bd09::try_to_gcj02_refined)
+                .map_err(invalid)?;
+            let bound = folded.max_error().meters();
+            if bound.is_nan() || bound > BD09_FOLD_BOUND_METRES {
+                warn!(
+                    lat = coord.lat(),
+                    lon = coord.lon(),
+                    max_error_m = bound,
+                    "refusing BD-09 fold: bound exceeds the documented contract"
+                );
+                return Err(DatumFoldError::OutsideBound { max_error_m: bound });
+            }
+            (folded.into_inner().to_coordinate(), bound)
+        }
+        Crs::Tokyo | Crs::Nad27 | Crs::Pulkovo42 => {
+            let shifted = horizontal.try_to_crs(Crs::Wgs84).map_err(invalid)?;
+            let bound = shifted.max_error().meters();
+            (shifted.into_inner(), bound)
+        }
+    };
+    let datum = if converted.crs() == Crs::Gcj02 {
+        GpsDatum::Gcj02
+    } else {
+        GpsDatum::Wgs84
+    };
+    let fix = StorableFix {
+        lat: converted.lat(),
+        lon: converted.lon(),
+        datum,
+        max_error_m,
+    };
     trace!(
-        bd09_lat = input.lat,
-        bd09_lon = input.lon,
-        gcj02_lat = lat,
-        gcj02_lon = lon,
-        residual_metres = residual_degrees * METRES_PER_DEGREE_LATITUDE,
-        "folded BD-09 input to GCJ-02"
+        from = ?coord.crs(),
+        to = ?fix.datum,
+        max_error_m,
+        "entered coordinate made storable"
     );
-    Ok((lat, lon))
+    Ok(fix)
 }
 
 #[cfg(test)]

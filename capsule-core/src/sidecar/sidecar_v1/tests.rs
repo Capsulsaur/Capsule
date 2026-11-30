@@ -36,6 +36,7 @@ fn minimal() -> SidecarV1 {
             source: GpsSource::Exif,
             datum: GpsDatum::Wgs84,
         }),
+        gps_capture: None,
         gps_user: Lww::new(),
         provenance_chain_hash: Some(Hash32([0xCC; 32])),
         unknown: BTreeMap::new(),
@@ -607,18 +608,23 @@ fn gcj02_datum_round_trips_unconverted_and_survives_signing() {
 /// anchor.
 #[test]
 fn bd09_input_is_folded_to_gcj02_within_bound_and_deterministically() {
-    use crate::domain::{BD09_FOLD_BOUND_METRES, Bd09Coord, fold_bd09_to_gcj02};
+    use crate::domain::{BD09_FOLD_BOUND_METRES, EntryDatum};
 
     /// The GCJ-02 point the BD-09 input below is the forward image of.
     const GCJ02_TRUTH: (f64, f64) = (39.90869, 116.39745);
-    const BD09_INPUT: Bd09Coord = Bd09Coord {
-        lat: 39.915_033_233_576_175,
-        lon: 116.403_823_024_761_45,
-    };
+    /// `(lat, lon)` in BD-09.
+    const BD09_INPUT: (f64, f64) = (39.915_033_233_576_175, 116.403_823_024_761_45);
     /// Metres per degree of latitude, for expressing the residual as a distance.
     const METRES_PER_DEGREE: f64 = 111_320.0;
 
-    let (lat, lon) = fold_bd09_to_gcj02(BD09_INPUT).unwrap();
+    let fold = || {
+        let fix = EntryDatum::Bd09
+            .to_storable(BD09_INPUT.0, BD09_INPUT.1)
+            .unwrap();
+        assert_eq!(fix.datum, GpsDatum::Gcj02);
+        (fix.lat, fix.lon)
+    };
+    let (lat, lon) = fold();
 
     // Within the documented sub-metre bound of the true GCJ-02 point.
     let d_lat = (lat - GCJ02_TRUTH.0) * METRES_PER_DEGREE;
@@ -651,20 +657,154 @@ fn bd09_input_is_folded_to_gcj02_within_bound_and_deterministically() {
     );
     assert_ne!(
         gps.lat.to_bits(),
-        BD09_INPUT.lat.to_bits(),
+        BD09_INPUT.0.to_bits(),
         "BD-09 must never be stored verbatim"
     );
     assert_ne!(
         gps.lon.to_bits(),
-        BD09_INPUT.lon.to_bits(),
+        BD09_INPUT.1.to_bits(),
         "BD-09 must never be stored verbatim"
     );
 
     // Deterministic: an independent fold of the same input encodes byte-identically.
-    let (again_lat, again_lon) = fold_bd09_to_gcj02(BD09_INPUT).unwrap();
+    let (again_lat, again_lon) = fold();
     assert_eq!(
         bytes,
         stored(again_lat, again_lon).to_canonical_vec(),
         "same BD-09 input must yield a byte-identical sidecar"
     );
+}
+
+fn with_capture() -> SidecarV1 {
+    use crate::sidecar::gps_capture::{
+        AccuracyKind, Altitude, Bearing, DatumAmbiguity, GpsAccuracy, HeightReference,
+        NorthReference,
+    };
+    let mut s = minimal();
+    s.gps_capture = Some(GpsCapture {
+        alt: Some(Altitude {
+            m: 111.26,
+            reference: HeightReference::Msl,
+        }),
+        accuracy: Some(GpsAccuracy {
+            m: 4.8,
+            kind: AccuracyKind::Bound,
+        }),
+        gps_time: Some("2024-05-01T03:04:05.25Z".into()),
+        direction: Some(Bearing {
+            deg: 23.25,
+            reference: Some(NorthReference::True),
+        }),
+        datum_ambiguity: Some(DatumAmbiguity::PossiblyGcj02),
+    });
+    s
+}
+
+/// A sidecar without capture metadata carries no `gps_capture` key: every sidecar written
+/// before the key existed encodes byte-identically.
+#[test]
+fn absent_gps_capture_is_wire_absent_and_byte_stable() {
+    let s = minimal();
+    let bytes = s.to_canonical_vec();
+    let needle = b"gps_capture".as_slice();
+    assert!(!bytes.windows(needle.len()).any(|w| w == needle));
+    let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
+    assert_eq!(back.gps_capture, None);
+    assert_eq!(back.to_canonical_vec(), bytes);
+}
+
+/// Every field round-trips, and so does a partial capture, each under the signature.
+#[test]
+fn gps_capture_round_trips_and_survives_signing() {
+    let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    let partial = {
+        let mut s = minimal();
+        s.gps_capture = Some(GpsCapture {
+            gps_time: Some("2014-10-31T13:32:37Z".into()),
+            ..GpsCapture::default()
+        });
+        s
+    };
+    for mut s in [with_capture(), partial] {
+        s.sign(&ik);
+        let bytes = s.to_canonical_vec();
+        let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
+        assert_eq!(back, s);
+        assert!(back.verify(&ik.verifying_key()));
+        assert_eq!(back.to_canonical_vec(), bytes, "re-emits byte for byte");
+        let mut stripped = back;
+        stripped.gps_capture = None;
+        assert!(!stripped.verify(&ik.verifying_key()));
+    }
+}
+
+/// System Invariant 2 for the new key: a client that predates `gps_capture` holds it as an
+/// unknown key, re-signs after an edit of its own, and a current client reads the capture
+/// back intact. This is why the key is top-level: inside `gps` an old decoder would have
+/// dropped it.
+#[test]
+fn an_old_client_preserves_gps_capture_as_an_unknown_key_through_a_re_sign() {
+    let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    let mut current = with_capture();
+    current.sign(&ik);
+    let bytes = current.to_canonical_vec();
+
+    // What a pre-`gps_capture` decoder holds: the same record with the key unknown.
+    let mut old = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).unwrap();
+    let raw = to_value(old.gps_capture.as_ref().unwrap());
+    old.gps_capture = None;
+    old.unknown.insert("gps_capture".into(), raw);
+    assert_eq!(
+        old.to_canonical_vec(),
+        bytes,
+        "an unknown-key gps_capture entry encodes byte-identically"
+    );
+    assert!(old.verify(&ik.verifying_key()));
+
+    old.caption.set(
+        "seen by an old client".into(),
+        "2026-06-01T00:00:00Z",
+        Uuid::from_u128(0xD2),
+    );
+    old.sign(&ik);
+
+    let back = SidecarV1::from_canonical_slice(&old.to_canonical_vec(), SIDECAR_SCHEMA_V1).unwrap();
+    assert!(back.verify(&ik.verifying_key()));
+    assert_eq!(back.gps_capture, current.gps_capture);
+    assert!(back.unknown.is_empty());
+}
+
+/// The capture metadata belongs to the as-imported fix: a user's location edit leaves it in
+/// place, beside the edited location.
+#[test]
+fn a_location_edit_leaves_the_capture_metadata_untouched() {
+    let mut s = with_capture();
+    s.gps_user.set(
+        Some(Gps {
+            lat: 1.0,
+            lon: 2.0,
+            source: GpsSource::Manual,
+            datum: GpsDatum::Wgs84,
+        }),
+        "2026-06-01T00:00:00Z",
+        Uuid::from_u128(0xD2),
+    );
+    let back = SidecarV1::from_canonical_slice(&s.to_canonical_vec(), SIDECAR_SCHEMA_V1).unwrap();
+    assert_eq!(back.gps_capture, with_capture().gps_capture);
+    assert_eq!(back.effective_gps().map(|g| g.lat), Some(1.0));
+}
+
+/// A closed-set value this reader does not know is a refusal to decode, never a silent
+/// rewrite (System Invariant 3: never write what you do not understand).
+#[test]
+fn an_unknown_gps_capture_value_is_refused() {
+    let mut s = minimal();
+    s.unknown.insert(
+        "gps_capture".into(),
+        Value::Map(vec![(
+            Value::Text("datum_ambiguity".into()),
+            Value::Text("possibly-bd09".into()),
+        )]),
+    );
+    assert!(SidecarV1::from_canonical_slice(&s.to_canonical_vec(), SIDECAR_SCHEMA_V1).is_err());
 }

@@ -1023,6 +1023,7 @@ impl Workspace {
             device_id: head.core.created_by_device,
             session_id: Uuid::now_v7(),
             gps: None,
+            gps_capture: None,
             gps_user: Lww::new(),
             // Mirror the head manifest's prior (the sealing invariant for its action).
             provenance_chain_hash: head.core.prior_provenance_hash,

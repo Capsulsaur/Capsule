@@ -31,7 +31,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use capsule_core::domain::{DetectionMethod, MemberRole, StackType};
+use capsule_core::domain::{DetectionMethod, GpsDatum, MemberRole, StackType};
 use capsule_core::import::group;
 use capsule_core::import::scan::ImportCandidate;
 use capsule_core::metadata::AssetType;
@@ -197,10 +197,22 @@ fn fold(
         (None, FoldSource::Absent)
     };
 
-    // GPS: embedded EXIF fix wins; else the exporter's coordinates.
-    let (gps, gps_source) = match (exif.gps_lat, exif.gps_lon) {
-        (Some(lat), Some(lon)) => (Some(GeoPoint { lat, lon }), FoldSource::Embedded),
-        _ => match sidecar.and_then(TakeoutSidecar::gps) {
+    // GPS: embedded EXIF fix wins; else the exporter's coordinates. A `GeoPoint` is WGS-84, so
+    // an embedded fix in another datum (GCJ-02) is not one: the exporter's WGS-84 record stands
+    // in for it here, and the import's own EXIF scan still stores the embedded fix in its datum.
+    let embedded = exif
+        .gps
+        .as_ref()
+        .filter(|location| location.datum == GpsDatum::Wgs84);
+    let (gps, gps_source) = match embedded {
+        Some(location) => (
+            Some(GeoPoint {
+                lat: location.lat,
+                lon: location.lon,
+            }),
+            FoldSource::Embedded,
+        ),
+        None => match sidecar.and_then(TakeoutSidecar::gps) {
             Some(p) => (Some(p), FoldSource::Exporter),
             None => (None, FoldSource::Absent),
         },

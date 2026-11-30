@@ -254,12 +254,143 @@ fn sample_view() -> AssetView {
             source: GpsSource::Exif,
             datum: GpsDatum::Wgs84,
         }),
+        gps_capture: None,
         cull: CullFlag::Neutral,
         hidden: false,
         in_trash: false,
         stack: None,
         lqip: false,
         provenance_records: 1,
+    }
+}
+
+/// What the camera recorded beside the fix prints one row per value, after the GPS rows, and
+/// `--json` carries every value under `location_imported_capture`.
+#[test]
+fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
+    use capsule_core::sidecar::GpsCapture;
+    use capsule_core::sidecar::gps_capture::{
+        AccuracyKind, Altitude, Bearing, DatumAmbiguity, GpsAccuracy, HeightReference,
+        NorthReference,
+    };
+    let view = AssetView {
+        gps_capture: Some(GpsCapture {
+            alt: Some(Altitude {
+                m: -12.5,
+                reference: HeightReference::Msl,
+            }),
+            accuracy: Some(GpsAccuracy {
+                m: 4.8,
+                kind: AccuracyKind::Bound,
+            }),
+            gps_time: Some("2021-06-07T14:03:09Z".into()),
+            direction: Some(Bearing {
+                deg: 271.25,
+                reference: Some(NorthReference::Magnetic),
+            }),
+            datum_ambiguity: Some(DatumAmbiguity::PossiblyGcj02),
+        }),
+        ..sample_view()
+    };
+    let page = render(&view);
+    assert!(
+        page.contains(
+            "  GPS:             10.000000, 20.000000 (WGS-84, EXIF)\n  \
+             GPS altitude:    -12.5 m (MSL)\n  \
+             GPS accuracy:    ±4.8 m (bound)\n  \
+             GPS time:        2021-06-07T14:03:09Z\n  \
+             GPS direction:   271.2° (magnetic north)\n  \
+             GPS datum:       possibly GCJ-02 (pin approximate)\n"
+        ),
+        "{page}"
+    );
+    assert_eq!(page.lines().count(), 23, "five more rows:\n{page}");
+
+    let json = serde_json::to_value(ShowReport::new(&view, vec![])).unwrap();
+    assert_eq!(
+        json["location_imported_capture"],
+        serde_json::json!({
+            "altitude_m": -12.5,
+            "altitude_ref": "MSL",
+            "accuracy_m": 4.8,
+            "accuracy_kind": "bound",
+            "gps_time": "2021-06-07T14:03:09Z",
+            "direction_deg": 271.25,
+            "direction_ref": "magnetic",
+            "datum_approximate": true,
+        })
+    );
+
+    // A partial capture prints only what was recorded.
+    let partial = AssetView {
+        gps_capture: Some(GpsCapture {
+            direction: Some(Bearing {
+                deg: 90.0,
+                reference: None,
+            }),
+            ..GpsCapture::default()
+        }),
+        ..sample_view()
+    };
+    let page = render(&partial);
+    assert!(page.contains("  GPS direction:   90.0°\n"), "{page}");
+    assert_eq!(page.lines().count(), 19, "one more row:\n{page}");
+    let json = serde_json::to_value(ShowReport::new(&partial, vec![])).unwrap();
+    assert_eq!(
+        json["location_imported_capture"]["altitude_m"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        json["location_imported_capture"]["datum_approximate"],
+        false
+    );
+}
+
+/// Once the user sets or clears the location, the as-imported fix's capture metadata stays
+/// reachable but is attached to that fix: its rows follow "Orig. GPS:" with "Orig." labels, and
+/// `--json` keeps it under `location_imported_capture`, never beside `location` (a "pin
+/// approximate" flag must not read as qualifying the user's own pin).
+#[test]
+fn capture_metadata_follows_the_imported_fix_beside_a_user_location() {
+    use capsule_core::sidecar::GpsCapture;
+    use capsule_core::sidecar::gps_capture::DatumAmbiguity;
+    let capture = GpsCapture {
+        gps_time: Some("2021-06-07T14:03:09Z".into()),
+        datum_ambiguity: Some(DatumAmbiguity::PossiblyGcj02),
+        ..GpsCapture::default()
+    };
+    for gps in [
+        None,
+        Some(Fix {
+            lat: 34.27,
+            lon: 108.95,
+            source: GpsSource::Manual,
+            datum: GpsDatum::Wgs84,
+        }),
+    ] {
+        let view = AssetView {
+            gps,
+            location_edited: true,
+            gps_capture: Some(capture.clone()),
+            ..sample_view()
+        };
+        let page = render(&view);
+        assert!(
+            page.contains(
+                "  Orig. GPS:       10.000000, 20.000000 (WGS-84, EXIF)\n  \
+                 Orig. GPS time:  2021-06-07T14:03:09Z\n  \
+                 Orig. datum:     possibly GCJ-02 (pin approximate)\n"
+            ),
+            "{page}"
+        );
+        assert!(!page.contains("  GPS time:"), "{page}");
+        assert!(!page.contains("  GPS datum:"), "{page}");
+        let json = serde_json::to_value(ShowReport::new(&view, vec![])).unwrap();
+        assert_eq!(
+            json["location_imported_capture"]["gps_time"], "2021-06-07T14:03:09Z",
+            "{json}"
+        );
+        assert!(json.get("location_capture").is_none(), "{json}");
     }
 }
 

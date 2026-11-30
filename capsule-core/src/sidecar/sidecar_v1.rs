@@ -14,6 +14,7 @@ use ciborium::value::Value;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::gps_capture::GpsCapture;
 use super::region::Regions;
 use crate::cbor;
 use crate::crypto::hash::Hash32;
@@ -207,6 +208,12 @@ pub struct SidecarV1 {
     /// it; it lands in [`gps_user`](Self::gps_user), and
     /// [`effective_gps`](Self::effective_gps) is the location the asset is placed at.
     pub gps: Option<Gps>,
+    /// What the camera recorded about the as-imported [`gps`](Self::gps) fix beyond its
+    /// position — altitude, accuracy, GPS time, direction, datum ambiguity. Written once at
+    /// import; a top-level key (not inside `gps`) so a reader that predates it keeps it as an
+    /// unknown key and re-signs it intact. Wire-absent when `None` (stripped on export unless
+    /// full GPS is retained).
+    pub gps_capture: Option<GpsCapture>,
     /// The user's location edit: an LWW register over `Option<Gps>`, written by
     /// `Workspace::set_location` with [`GpsSource::Manual`]. A stamped `None` is an explicit
     /// "no location", which hides an as-imported fix without erasing it. Wire-absent when never
@@ -296,6 +303,9 @@ impl SidecarV1 {
         put!("device_id", self.device_id);
         put!("session_id", self.session_id);
         put_opt!("gps", self.gps);
+        // Encoded exactly as held, so a decoded record re-emits byte for byte; the importer is
+        // what keeps an empty capture `None`.
+        put_opt!("gps_capture", self.gps_capture);
         if self.gps_user != Lww::default() {
             put!("gps_user", self.gps_user);
         }
@@ -455,6 +465,7 @@ impl SidecarV1 {
         let device_id = req!("device_id", Uuid);
         let session_id = req!("session_id", Uuid);
         let gps = opt!("gps", Gps);
+        let gps_capture = opt!("gps_capture", GpsCapture);
         let gps_user = match text.remove("gps_user") {
             None | Some(Value::Null) => Lww::new(),
             Some(v) => from_value::<Lww<Option<Gps>>>(v)?,
@@ -485,6 +496,7 @@ impl SidecarV1 {
             device_id,
             session_id,
             gps,
+            gps_capture,
             gps_user,
             provenance_chain_hash,
             unknown: text, // whatever remains is unknown — preserved verbatim

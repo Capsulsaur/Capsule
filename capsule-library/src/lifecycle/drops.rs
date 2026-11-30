@@ -396,6 +396,7 @@ impl capsule_core::drop::DropAdopter for Workspace {
             device_id: self.account.device.device_id,
             session_id: Uuid::now_v7(),
             gps: None,
+            gps_capture: None,
             gps_user: Lww::new(),
             provenance_chain_hash: None,
             unknown: BTreeMap::new(),

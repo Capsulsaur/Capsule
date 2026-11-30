@@ -50,11 +50,7 @@ fn taken_time_absent_when_neither_side_has_it() {
 
 #[test]
 fn gps_prefers_embedded_exif_over_exporter() {
-    let exif = ExifExtract {
-        gps_lat: Some(48.8584),
-        gps_lon: Some(2.2945),
-        ..Default::default()
-    };
+    let exif = exif_at(48.8584, 2.2945, GpsDatum::Wgs84);
     let sc = sidecar_json(r#"{"geoData":{"latitude":40.0,"longitude":-70.0}}"#);
     let m = fold(&exif, Some(&sc), vec![]);
     assert_eq!(m.gps_source, FoldSource::Embedded);
@@ -65,6 +61,38 @@ fn gps_prefers_embedded_exif_over_exporter() {
             lon: 2.2945
         }
     );
+}
+
+fn exif_at(lat: f64, lon: f64, datum: GpsDatum) -> ExifExtract {
+    ExifExtract {
+        gps: Some(capsule_core::exif::ExifLocation {
+            lat,
+            lon,
+            datum,
+            capture: None,
+        }),
+        ..Default::default()
+    }
+}
+
+/// A `GeoPoint` is WGS-84, so an embedded GCJ-02 fix is never passed off as one: the
+/// exporter's WGS-84 record stands in, and nothing is mislabelled.
+#[test]
+fn an_embedded_gcj02_fix_is_not_folded_as_a_wgs84_point() {
+    let exif = exif_at(39.9087, 116.3975, GpsDatum::Gcj02);
+    let sc = sidecar_json(r#"{"geoData":{"latitude":39.9073,"longitude":116.3912}}"#);
+    let m = fold(&exif, Some(&sc), vec![]);
+    assert_eq!(m.gps_source, FoldSource::Exporter);
+    assert_eq!(
+        m.gps.unwrap(),
+        GeoPoint {
+            lat: 39.9073,
+            lon: 116.3912
+        }
+    );
+    let alone = fold(&exif, None, vec![]);
+    assert_eq!(alone.gps_source, FoldSource::Absent);
+    assert_eq!(alone.gps, None);
 }
 
 #[test]

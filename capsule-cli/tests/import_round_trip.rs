@@ -408,6 +408,33 @@ fn an_import_is_reconstructed_by_a_later_process_from_disk_alone() {
         (gps.lat - EXIF_LAT).abs() < 1e-6 && (gps.lon - EXIF_LON).abs() < 1e-6,
         "the EXIF GPS rationals must survive as the sidecar fix, got {gps:?}"
     );
+    // The altitude beside the fix survives into the signed sidecar's `gps_capture` (#986).
+    let altitude = sidecar
+        .gps_capture
+        .as_ref()
+        .and_then(|capture| capture.alt)
+        .expect("the EXIF altitude");
+    assert_eq!(altitude.m, 35.25);
+    assert_eq!(
+        altitude.reference,
+        capsule_core::sidecar::gps_capture::HeightReference::Msl
+    );
+    // ... and the reference client reports it: `capsule show --json` carries it beside the fix.
+    let shown = fx.run(
+        &[
+            "show",
+            &asset_id.to_string(),
+            "--library",
+            path(&fx.library),
+            "--passphrase-stdin",
+            "--json",
+        ],
+        true,
+    );
+    assert!(
+        shown.contains("\"altitude_m\": 35.25") && shown.contains("\"altitude_ref\": \"MSL\""),
+        "show --json must report the imported altitude:\n{shown}"
+    );
 
     // The bucket is not an arbitrary directory: it is the one `media_dir` derives from this
     // asset's own capture timestamp, which is what makes the layout reconstructible.
@@ -615,12 +642,14 @@ fn synthetic_jpeg() -> Vec<u8> {
     const DATE_TIME_ORIGINAL: &[u8] = b"2019:03:04 05:06:07\0";
     const OFFSET_TIME_ORIGINAL: &[u8] = b"+00:00\0";
 
-    // Each IFD here holds four entries: 2 count bytes + 4×12 entry bytes + 4 next-IFD bytes.
+    // IFD0 and the Exif SubIFD hold four entries each, the GPS IFD six: 2 count bytes + 12
+    // bytes an entry + 4 next-IFD bytes.
     const IFD_LEN: u32 = 2 + 4 * 12 + 4;
+    const GPS_IFD_LEN: u32 = 2 + 6 * 12 + 4;
     const IFD0_AT: u32 = 8; // immediately after the 8-byte TIFF header
     const EXIF_IFD_AT: u32 = IFD0_AT + IFD_LEN;
     const GPS_IFD_AT: u32 = EXIF_IFD_AT + IFD_LEN;
-    const DATA_AT: u32 = GPS_IFD_AT + IFD_LEN;
+    const DATA_AT: u32 = GPS_IFD_AT + GPS_IFD_LEN;
     const MAKE_AT: u32 = DATA_AT;
     const MODEL_AT: u32 = MAKE_AT + MAKE.len() as u32;
     const DTO_AT: u32 = MODEL_AT + MODEL.len() as u32;
@@ -628,6 +657,8 @@ fn synthetic_jpeg() -> Vec<u8> {
     // Rationals are 4-byte quantities; one pad byte keeps them aligned.
     const LAT_AT: u32 = OTO_AT + OFFSET_TIME_ORIGINAL.len() as u32 + 1;
     const LON_AT: u32 = LAT_AT + 24;
+    const ALT_AT: u32 = LON_AT + 24;
+    const BYTE: u16 = 1;
 
     /// One 12-byte IFD entry whose value is an offset into the TIFF block.
     fn at(tag: u16, kind: u16, count: u32, offset: u32) -> Vec<u8> {
@@ -677,12 +708,14 @@ fn synthetic_jpeg() -> Vec<u8> {
     tiff.extend(inline(0xA003, LONG, 1, 8u32.to_be_bytes()));
     tiff.extend_from_slice(&0u32.to_be_bytes());
 
-    // GPS IFD: 48°51'29.6"N, 2°17'40.2"W.
-    tiff.extend_from_slice(&4u16.to_be_bytes());
+    // GPS IFD: 48°51'29.6"N, 2°17'40.2"W, 35.25 m above sea level.
+    tiff.extend_from_slice(&6u16.to_be_bytes());
     tiff.extend(inline(0x0001, ASCII, 2, *b"N\0\0\0"));
     tiff.extend(at(0x0002, RATIONAL, 3, LAT_AT));
     tiff.extend(inline(0x0003, ASCII, 2, *b"W\0\0\0"));
     tiff.extend(at(0x0004, RATIONAL, 3, LON_AT));
+    tiff.extend(inline(0x0005, BYTE, 1, [0, 0, 0, 0])); // GPSAltitudeRef: above sea level
+    tiff.extend(at(0x0006, RATIONAL, 1, ALT_AT));
     tiff.extend_from_slice(&0u32.to_be_bytes());
 
     // The out-of-line values, in the order the offsets above declare.
@@ -691,12 +724,20 @@ fn synthetic_jpeg() -> Vec<u8> {
     tiff.extend_from_slice(DATE_TIME_ORIGINAL);
     tiff.extend_from_slice(OFFSET_TIME_ORIGINAL);
     tiff.push(0); // alignment pad
-    for (numerator, denominator) in [(48, 1), (51, 1), (296, 10), (2, 1), (17, 1), (402, 10)] {
+    for (numerator, denominator) in [
+        (48, 1),
+        (51, 1),
+        (296, 10),
+        (2, 1),
+        (17, 1),
+        (402, 10),
+        (3525, 100),
+    ] {
         tiff.extend(rational(numerator, denominator));
     }
     assert_eq!(
         tiff.len() as u32,
-        LON_AT + 24,
+        ALT_AT + 8,
         "the TIFF block must be exactly as long as its own offsets claim"
     );
 
