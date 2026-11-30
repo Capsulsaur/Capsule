@@ -25,7 +25,7 @@ A device's commit never reaches the server.
 
 ### Concurrent commits with the wrong ordering
 
-- **O1.** When two admins rotate in the same epoch, MLS ordering decides the winner, and the loser is **automatically re-proposed** against the resulting epoch, without a prompt.
+- **O1.** When two members commit in the same epoch, MLS ordering decides the winner, and the loser is **automatically re-proposed** against the resulting epoch, without a prompt.
 - **O2.** Invariant: one write-tier key per epoch.
 
 ### Group re-keying ceremony
@@ -34,7 +34,7 @@ A device's commit never reaches the server.
 - **K2.** It runs as quiesce → commit chain → resume, on the crash-resumable, `intent_id`-keyed machinery of the album upgrade ceremony ([](/design/versioning/#album-upgrade-ceremony)).
 - **K3.** The album stays on the prior epoch until the ceremony completes, so two write-tier keys are never live at once.
 - **K4. Triggers:** admin, suspected compromise, or scheduled policy.
-- **K5. Stalled run:** any owner-set member recovers the AMK lineage from its account's album key escrow ([](/design/backup-recovery/#album-key-escrow)), which holds every escrowed epoch's AMK and the album's write-tier and admin seeds, and drives a clean epoch. OGKs, which would hold the lineage for the owner set as a whole, are post-v1 ([](/design/cryptography/keys/#owner-group-keys-ogks)).
+- **K5. Stalled run:** any of the album owner's devices recovers the AMK lineage from the account's album key escrow ([](/design/backup-recovery/#album-key-escrow)), which holds every escrowed epoch's AMK and the album's write-tier and admin seeds, and drives a clean epoch. OGKs, which would hold the lineage for the owner set as a whole, are post-v1 ([](/design/cryptography/keys/#owner-group-keys-ogks)).
 
 ## Recovery Posture
 

@@ -8,18 +8,18 @@ audit: none
 
 ## Primitives Inventory
 
-| Primitive                                  | Choice                                                                           | Used for                               |
-| ------------------------------------------ | -------------------------------------------------------------------------------- | -------------------------------------- |
-| [](#cryptographic-hash)                    | SHA-256                                                                          | Content addressing, integrity          |
-| [](#key-derivation)                        | HKDF-SHA512                                                                      | Per-file, per-blob, per-album keys     |
-| [](#password-based-kdf)                    | Argon2id, device-tier parameters                                                 | Escrow and backup unwrap               |
-| [](#bulk-aead)                             | AES-256-GCM (+ STREAM, [](/design/cryptography/encryption/#stream-construction)) | Asset and metadata ciphertext          |
-| [](#mls-control-aead)                      | ChaCha20-Poly1305                                                                | MLS's own messages                     |
-| [](#signature-scheme)                      | Hybrid Ed25519 + ML-DSA-65                                                       | Identity, device, manifest, write tier |
-| [](#kem)                                   | X-Wing (X25519 + ML-KEM-768)                                                     | MLS HPKE                               |
-| [](#mls-ciphersuite)                       | `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519` (`0x004D`)                       | Group key management                   |
-| [](#randomness)                            | OS CSPRNG (`getrandom`)                                                          | All keys, salts, nonces                |
-| [](/design/networking/#transport-security) | TLS 1.3, hybrid X25519+ML-KEM                                                    | Client–server, server–server           |
+| Primitive                                  | Choice                                                                                                                    | Used for                                                  |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| [](#cryptographic-hash)                    | SHA-256                                                                                                                   | Content addressing, integrity                             |
+| [](#key-derivation)                        | HKDF-SHA512                                                                                                               | Per-file, per-blob, per-album keys                        |
+| [](#password-based-kdf)                    | Argon2id, device-tier parameters                                                                                          | Escrow and backup unwrap, share-link and drop passphrases |
+| [](#bulk-aead)                             | AES-256-GCM (+ STREAM, [](/design/cryptography/encryption/#stream-construction))                                          | Asset and metadata ciphertext                             |
+| [](#mls-control-aead)                      | ChaCha20-Poly1305                                                                                                         | MLS's own messages                                        |
+| [](#signature-scheme)                      | Hybrid Ed25519 + ML-DSA-65; ECDSA P-256 for Ed25519 in a hardware device key ([](/design/cryptography/keys/#device-keys)) | Identity, device, manifest, write tier                    |
+| [](#kem)                                   | X-Wing (X25519 + ML-KEM-768); P-256 for X25519 in a hardware DEK ([](/design/cryptography/keys/#device-keys))             | MLS HPKE, DEKs, Drop Keys                                 |
+| [](#mls-ciphersuite)                       | `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519` (`0x004D`)                                                                | Group key management                                      |
+| [](#randomness)                            | OS CSPRNG (`getrandom`)                                                                                                   | All keys, salts, nonces                                   |
+| [](/design/networking/#transport-security) | TLS 1.3, hybrid X25519+ML-KEM                                                                                             | Client–server, server–server                              |
 
 ## Versioning Identifiers
 
@@ -51,7 +51,7 @@ audit: none
 
 ### Password-based KDF
 
-- **P1.** Argon2id with a 32-byte random salt, for recovery and bootstrap only.
+- **P1.** Argon2id with a 32-byte random salt, for secrets a person types: the recovery secret, and share-link and drop passphrases ([](/design/share-links/), [](/design/web-upload/)).
 - **P2.** Cost is chosen by device tier at **wrap** time (`DeviceTier::params`), stored in-band, and honoured at unwrap on any device **within fixed bounds**:
 
 | Parameter       | Floor                       | Ceiling |
@@ -88,7 +88,7 @@ The boundary is signature **lifetime**, not signer:
 
 ### KEM
 
-- **E1.** Defined by the MLS ciphersuite.
+- **E1.** X-Wing is defined by the MLS ciphersuite. The hardware DEK's P-256 variant: [](/design/cryptography/keys/#device-keys).
 
 ### MLS Ciphersuite
 

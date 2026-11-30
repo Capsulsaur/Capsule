@@ -152,6 +152,7 @@ The cross-module upload→verify path is in the [E2E case index](https://github.
 
 ## Known Gaps
 
+- **Client ids outside the grammar.** A producer that injects no id emits `capsule-core` (`CORE_CLIENT_ID` in `capsule-core/src/client_build.rs`), and that file's comments also name `capsule-desktop`; B1 lists neither.
 - **The checkpoint record has no format.** [](/design/filesystem/server/#uniform-opaque-blobs) releases superseded records against it, so until these are fixed no superseded record is compacted:
   - **Form.** Whether it is a new `action` in the closed set ([](/design/authorization/#the-closed-action-set)) or a new `ProvenanceRecord` `version`, and how a reader that does not implement it keeps it quarantined without stalling the chain.
   - **What it attests.** The hash and chain position of the record it covers, plus the state a device that first sees the asset needs without the walk: the `create` record's signer and `timestamp`, the newest `metadata_blob_hash` and `metadata_key_commitment`, the original's `ciphertext_hash` and `key_commitment`, and any open `retention_until`.

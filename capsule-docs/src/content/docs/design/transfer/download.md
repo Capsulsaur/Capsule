@@ -75,9 +75,9 @@ The server-to-client half of the [](/design/transfer/), bound by its invariants 
 - **V4.** Before extending a partial, the client re-checks the held prefix. A client holding the key verifies it chunk by chunk against the STREAM tags and truncates at the first chunk that fails, treating that chunk as corrupt at rest, as any ranged tag failure is until the whole blob is checked ([](/design/cryptography/encryption/#reading-a-blob)). A keyless holder relies on the final address check ([](/design/transfer/#failure-model)).
 - **V5.** A download is written to a temporary file and appears under its final name only by an atomic rename after its content address verifies, so a partial or unverified file is never read as the blob.
 - **V6.** A blob's address is its content and its `ETag`, so two ranges of one address can never splice two different objects.
-- **V7.** The client recomputes the ciphertext content hash against the requested address. A mismatch discards the bytes and is retried as transient.
+- **V7.** The client recomputes the ciphertext content hash against the requested address. A mismatch discards the bytes and is retried once from the same server, then handled as _corrupt_ ([](/design/cryptography/encryption/#reading-a-blob)), except that bytes in an address disagreement ([](/design/cryptography/encryption/#reading-a-blob)) are kept.
 - **V8.** The client then checks the header and decrypts, relying on STREAM's authentication tags to detect truncation, reordering or deletion. A blob that will not open is classified into exactly one state (corrupt, unsupported, key not held, wrong key, or sealed bad at source), each with its own action ([](/design/cryptography/encryption/#reading-a-blob)); a fetch never reports one undifferentiated failure.
-- **V9.** A derivative sealed bad at source is discarded and **not** re-fetched; the client regenerates it from the original ([](/design/thumbnails/)).
+- **V9.** A derivative sealed bad at source is discarded and **not** re-fetched; the client regenerates it from the original with a `derivative-replace` ([](/design/thumbnails/)).
 - **V10. Decryption is one pass.** Where the client wants plaintext (opening an original, export, restore), it hashes the ciphertext and decrypts it in the same streaming read, writing plaintext to a temporary file that is renamed into place only after the final STREAM tag and the content address both verify. The ciphertext is not staged on disk and read a second time.
 - **V11.** A restore interrupted mid-blob resumes by re-sealing the held plaintext prefix, which reproduces the ciphertext prefix exactly and so restores the hash state, or else starts the blob again.
 - **V12.** A write that fails for lack of space keeps the partial and pauses the fetch's class rather than retrying it ([](/design/transfer/#failure-model)).
@@ -86,13 +86,13 @@ The server-to-client half of the [](/design/transfer/), bound by its invariants 
 ## Prefetch and Frugality
 
 - **P1.** Prefetch is bounded and predictive (thumbnails just beyond the viewport, the likely-next preview) and is cancelled when focus moves ([](#transfer-scheduler)).
-- **P2.** Prefetch and above-tier fetches obey the synchronization criteria ([](/design/sync/#synchronization-criteria)): on a metered connection the client fetches only what the user explicitly opens.
+- **P2.** What prefetch and every other fetch may do on a metered or constrained connection is the admission policy's ([](/design/networking/#admission-and-priority)).
 - **P3.** Fetched-but-unpinned blobs are cache, evicted per [](/design/filesystem/client/#automatic-cache-management) and re-fetched on demand.
 
 ## Transfer Scheduler
 
 - **S1.** One `TransferScheduler` per client process, in Rust core and shared by every app through the FFI, admits **every** blob transfer in both directions: fetches, upload sessions from every lane ([](/design/transfer/upload/#queueing-across-servers)) and delegated hand-offs. It decides order, deduplication and cancellation, and stamps each request with its class.
-- **S2.** _Whether_ a class may send at all on the current path (allow, ask or deny; metering, power, heat) is decided per request by the admission layer at Spargen's transport seam ([](/design/networking/#admission-and-priority)). No scheduling or metering ever lives in the HTTP backend ([](/design/networking/#one-http-stack)).
+- **S2.** _Whether_ a class may send at all on the current path (allow, ask or deny; metering, power, heat) is decided per request by the admission layer at Spargen's transport seam ([](/design/networking/#admission-and-priority)). The priority class orders work and does not decide admission: a feed page or index-tier record in `sync` is admitted under that policy's own row. No scheduling or metering ever lives in the HTTP backend ([](/design/networking/#one-http-stack)).
 
 **Priority classes**, highest first:
 
@@ -109,8 +109,8 @@ The server-to-client half of the [](/design/transfer/), bound by its invariants 
 - **S4. One request per address.** A representation wanted by two classes is one transfer at the higher class; a lower-class request for it joins the transfer already admitted.
 - **S5. Held content is skipped.** The scheduler checks the local cache by content hash when work is enqueued and again when it is dispatched, so nothing already on disk is fetched (the eager-scope planner does the same, `capsule-sdk::fetch`).
 - **S6. Viewport hints.** Native code pushes a hint whenever a scrolling surface settles or a surface gains or loses focus: the surface, the assets visible in display order, the lookahead in scroll direction, and a hint generation. A newer hint replaces the older for its surface. Assets that leave the visible set drop to `near_view` or `prefetch`, and assets that leave the lookahead are dequeued.
-- **S7. Cancel on focus change.** When a surface loses focus, its `visible` and `near_view` work that has not started is dropped, and work in flight is cancelled at its next window boundary. A cancel costs at most one window, and a later hint for the same asset resumes it from the persisted partial.
-- **S8. Path changes win.** A new path generation cancels what the new plan forbids, whatever its class ([](/design/networking/#path-snapshot)). A class the plan holds back stays queued in order and is not re-ranked.
+- **S7. Cancel on focus change.** When a surface loses focus, its `visible` and `near_view` work that has not started is dropped, and work in flight is cancelled at once ([](/design/networking/#admission-and-priority) AD7). A later hint for the same asset resumes it from the persisted partial.
+- **S8. Path changes win.** A new path generation pauses or cancels work, whatever its class, as [](/design/networking/#path-snapshot) specifies. A class the plan holds back stays queued in order and is not re-ranked.
 - **S9. Disk floor.** The client keeps a free-space floor on the library's volume. Below it only `visible` runs, a cache sweep runs first, and every other class waits for space ([](/design/transfer/#failure-model)).
 - **S10. Observable.** Queue depth per class, admissions, cancellations and the time from enqueue to first byte are emitted as typed progress events.
 - **S11.** The scheduler is policy and holds no durable state: every queue it orders is rebuilt from the local index and server truth, so dropping it loses no work.

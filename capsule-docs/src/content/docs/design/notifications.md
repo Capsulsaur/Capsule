@@ -58,7 +58,6 @@ This page owns alert delivery and the vocabulary.
 | iOS      | `UNUserNotificationCenter` (calendar triggers at an absolute UTC instant, one request identifier per class)                   | Yes                        |
 | Android  | `NotificationManager` from an `AlarmManager.setAndAllowWhileIdle` alarm, one `PendingIntent` per class, re-armed after reboot | Yes                        |
 | Desktop  | Native OS notifications                                                                                                       | While running              |
-| Web      | Service-worker `Notification`                                                                                                 | Best-effort                |
 | CLI      | Exit codes and stderr                                                                                                         | n/a                        |
 
 - **D1.** Permission is requested the first time a class has something to say, never at first launch: the first refresh that has a timer to arm asks, once.
@@ -67,7 +66,7 @@ This page owns alert delivery and the vocabulary.
 ### Shared Alert Mechanics
 
 - **S1. Snooze is bounded, then becomes a badge** that never escalates back to an alert. A snooze lasts a day and defers the class's timer to its end. After three consecutive snoozes the class is badge-only until its condition clears, which restores the budget.
-- **S2.** The recovery check is snoozed by its own cadence scheduler, which owns that budget.
+- **S2.** The recovery check is snoozed by its own cadence scheduler, which owns its snooze lengths and budget ([](/design/backup-recovery/#schedule-and-triggers)).
 - **S3. Disabling suppresses the warning, never the behavior** it reports on.
 - **S4. No alert ever blocks** any flow.
 - **S5. Permission denial is not an error.** Every class degrades to its in-app badge, with no retry and no nag.
@@ -92,7 +91,7 @@ This page owns alert delivery and the vocabulary.
 
 | Transport                                                                                                                  | Credential                     | Platforms        |
 | -------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | ---------------- |
-| Web Push ([RFC 8030](https://www.rfc-editor.org/rfc/rfc8030)) + VAPID ([RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)) | Operator-generated keypair     | Web, desktop     |
+| Web Push ([RFC 8030](https://www.rfc-editor.org/rfc/rfc8030)) + VAPID ([RFC 8292](https://www.rfc-editor.org/rfc/rfc8292)) | Operator-generated keypair     | Desktop          |
 | UnifiedPush                                                                                                                | A distributor the user chooses | Android, desktop |
 | `none` (**default**)                                                                                                       | —                              | All              |
 
@@ -110,6 +109,7 @@ Server-composed or rich notifications; APNs, FCM or relays; comment and reaction
 
 ## Known Gaps
 
+- `recovery_claim` and `album_activity` are not implemented: `AlertClass` (`capsule-core::notify`) has neither;
 - the Apple mock lane arms into an in-memory scheduler rather than `UNUserNotificationCenter` until the Rust-backed adapter is composed;
 - the Android app has no flow yet that records the facts the predicate reads;
 - the pre-armed delivery smoke has not run on a device.

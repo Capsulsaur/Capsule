@@ -17,7 +17,7 @@ This page is the single source of truth for the LQIP scheme and the derivative f
 
 ## Thumbnail and Preview Formats
 
-- **F1.** The table is a contract: a receiver, including a federated peer, MUST reject a `DerivativeManifest.format` value not listed here.
+- **F1.** The table is a contract: a receiver, including a federated peer, MUST reject a `thumbnail` or `preview` manifest whose `format` is neither listed here nor the `original` sentinel (F3).
 
 | Tier                            | Photo format                   | Video format                    | Notes                                      |
 | ------------------------------- | ------------------------------ | ------------------------------- | ------------------------------------------ |
@@ -86,7 +86,7 @@ An embedded preview is the camera-rendered JPEG in a RAW file that Rawshift extr
 
 ## LQIP
 
-- **L1.** Capsule imports Chromahash **0.7.1** directly, never through Rawshift; the pin lives in the root `Cargo.toml`. ThumbHash is retired (ADR-0003).
+- **L1.** Capsule imports Chromahash directly, never through Rawshift; the version is pinned in `capsule-core/Cargo.toml`. ThumbHash is retired (ADR-0003).
 - **L2.** The chromahash, its format version and a `dominant_color` fallback form the `lqip` sidecar field ([](/design/metadata/#sidecar-schema-v1)) inside the encrypted metadata blob ([](/design/cryptography/encryption/#metadata-encryption)). The placeholder arrives with metadata sync, before any thumbnail, and never reaches the server.
 - **L3.** A decoder that does not recognise the format version, or bytes `from_bytes` rejects, MUST fall back to the solid `dominant_color` fill.
 - **L4.** Changing the encoding requires a new format version: `lqip` is signed, and byte length alone cannot discriminate encodings.
@@ -106,7 +106,7 @@ An embedded preview is the camera-rendered JPEG in a RAW file that Rawshift extr
 
 - **D1.** Derivatives are regenerable but not unowned: adding or replacing one is a signed lifecycle action, so a client cannot silently swap a thumbnail.
 - **D2.** A receiver MUST NOT schedule regeneration for a tier the sidecar's `dimensions` show the original already satisfies; the `original` sentinel is local and never shipped.
-- **D3.** A derivative whose manifest fails verification is discarded (not quarantined) and regenerated from the original, appending a new `derivative-replace` record.
+- **D3.** A derivative whose manifest fails verification is quarantined and never applied, and the derivative it would displace is kept ([](/design/cryptography/provenance/#derivative-provenance)). One whose blob is sealed bad at source is discarded and regenerated from the original, appending a new `derivative-replace` record.
 
 ## Known Gaps
 
@@ -127,7 +127,7 @@ An embedded preview is the camera-rendered JPEG in a RAW file that Rawshift extr
 - **T1. Format detection / closed enum (unit).** Each table row is identified correctly; malformed AVIF and `format = "image/future-codec"` are rejected.
 - **T2. Delivery fallback (unit).** No JXL decoder → AVIF; no AVIF → WebP.
 - **T3. LQIP (unit).** Payload is 32 bytes; `decode_capped` honours the bound; unknown version or invalid bytes → `dominant_color`.
-- **T4. Manifest verification (smoke).** Corrupted derivative is discarded, regenerated, and a `derivative-replace` record appended.
+- **T4. Manifest verification (smoke).** A derivative whose manifest fails is quarantined; one sealed bad at source is discarded, regenerated, and a `derivative-replace` record appended.
 - **T5. Original fallback (unit).** A small original yields `format = "original"`, not a redundant derivative.
 
 The end-to-end case is in the [E2E case index](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-e2e/src/lib.rs).
