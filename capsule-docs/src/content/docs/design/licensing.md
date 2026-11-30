@@ -65,7 +65,7 @@ The planned `capsule-core::media::video` seam ([](/design/thumbnails/#video-prev
 
 Open gaps:
 
-- **E4. No CLA signature record** (PR checkbox only). A CLA bot is a prerequisite for outside contributions.
-- **E5. No AGPL §13 source link** in `capsule-web`; self-hosters carry that obligation.
-- **E6. No SBOM.** `NOTICE`'s third-party section is maintained by hand.
-- **E7. Weight and dataset licences are checked by review only.** No gate reads the weight registry yet.
+- **E4. No CLA signature record** (PR checkbox only). A CLA bot is a prerequisite for outside contributions ([#1450](https://github.com/Capsulsaurus/Capsule/issues/1450)).
+- **E5. No AGPL §13 source link** in `capsule-web`; self-hosters carry that obligation ([#1451](https://github.com/Capsulsaurus/Capsule/issues/1451)).
+- **E6. No SBOM.** `NOTICE`'s third-party section is maintained by hand ([#1452](https://github.com/Capsulsaurus/Capsule/issues/1452)).
+- **E7. Weight and dataset licences are checked by review only.** No gate reads the weight registry yet ([#1453](https://github.com/Capsulsaurus/Capsule/issues/1453)).

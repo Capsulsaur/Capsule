@@ -267,10 +267,10 @@ The user-invoked mechanisms among the recovery paths ([](#recovery-paths)).
 
 ## Known Gaps
 
-- Restore resolves no exporter from the directory: the caller passes the verifying key.
+- Restore resolves no exporter from the directory: the caller passes the verifying key ([#1443](https://github.com/Capsulsaurus/Capsule/issues/1443)).
 - Restore reads the whole artifact into memory before verifying it, so it does not yet stream.
-- Escrow writes are gated by an access token alone, with no signature, generation or time lock.
-- There is no `capsule backup` command; only `capsule demo` exports an artifact.
+- Escrow writes are gated by an access token alone, with no signature, generation or time lock ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)).
+- There is no `capsule backup` command; only `capsule demo` exports an artifact ([#1445](https://github.com/Capsulsaurus/Capsule/issues/1445)).
 - Trusted-contact recovery is not implemented: no enrollment, claim, veto or release route exists.
 
 ## Validation

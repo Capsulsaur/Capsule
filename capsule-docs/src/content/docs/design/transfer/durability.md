@@ -108,4 +108,4 @@ Scope and timing:
 
 - **One receipt chain per server.** `receipt_seq` counts the server's whole chain (`capsule-server/src/attestation/mod.rs:279`), position allocation holds `LOCK TABLE custody_receipts` for every finalization (`capsule-server/src/attestation/postgres.rs:127`), and `CustodyReceiptCore` carries no owner (`capsule-core/src/crypto/receipts.rs`).
 - **The release gate does not require `deep`.** `ReleaseGate::may_release` (`capsule-library/src/library/storage_verify.rs:167`) asks for the structural verdict and a receipt, never `deep = intact`, and it checks no open-after-seal record ([](/design/cryptography/encryption/#known-gaps)).
-- **The deep-verify budget counts requests** ([](/design/authorization/#known-gaps)).
+- **The deep-verify budget counts requests** ([](/design/authorization/#known-gaps)) ([#1442](https://github.com/Capsulsaurus/Capsule/issues/1442)).

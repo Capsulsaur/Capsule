@@ -221,11 +221,11 @@ phrase    = '"' { char | '\"' } '"'
 ## Known Gaps
 
 - No Rust search exists; the Swift screen filters in memory and Android has no search.
-- Camera and lens are not indexed until import fills `camera_id` and `capture_settings`.
+- Camera and lens are not indexed until import fills `camera_id` and `capture_settings` ([#1447](https://github.com/Capsulsaurus/Capsule/issues/1447)).
 - People are searchable only as region labels until people clusters ship ([](/design/people/)).
 - Semantic ranking waits on the first real model runner.
 - Recognised text is not indexed; text recognition does not exist yet.
-- The budgets are unmeasured targets.
+- The budgets are unmeasured targets ([#1465](https://github.com/Capsulsaurus/Capsule/issues/1465)).
 
 ## Validation
 

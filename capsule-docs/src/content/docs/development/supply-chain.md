@@ -147,14 +147,13 @@ change.
 
 ## Known Gaps
 
-- dependable is not yet wired into CI, the pre-push hook or `mise.toml`.
-- Actions are pinned by tag, not by SHA, in every workflow.
-- Neither CI nor the release workflow passes `--locked` to `cargo`.
-- There is no Gradle verification metadata, and the wrapper has no `distributionSha256Sum`.
+- dependable is not yet wired into CI, the pre-push hook or `mise.toml` ([#1488](https://github.com/Capsulsaurus/Capsule/issues/1488)).
+- Neither CI nor the release workflow passes `--locked` to `cargo` ([#1489](https://github.com/Capsulsaurus/Capsule/issues/1489)).
+- There is no Gradle verification metadata, and the wrapper has no `distributionSha256Sum` ([#1489](https://github.com/Capsulsaurus/Capsule/issues/1489)).
 - `capsule-core-kotlin/build.gradle.kts` declares its dependencies as literal coordinates outside
-  the catalog, so dependable cannot read them.
-- `Package.resolved` is gitignored under `capsule-swift/`.
-- The release workflow holds `contents: write` for every job, and publishes no checksums, SBOM or
-  build provenance for its binaries.
+  the catalog, so dependable cannot read them ([#1488](https://github.com/Capsulsaurus/Capsule/issues/1488)).
+- `Package.resolved` is gitignored under `capsule-swift/` ([#1488](https://github.com/Capsulsaurus/Capsule/issues/1488)).
+- The release workflow publishes no checksums, SBOM or
+  build provenance for its binaries ([#1452](https://github.com/Capsulsaurus/Capsule/issues/1452)).
 - No record of third-party code review (such as cargo-vet audits) exists; admission rests on the
-  gates above.
+  gates above ([#1490](https://github.com/Capsulsaurus/Capsule/issues/1490)).

@@ -111,9 +111,9 @@ The server, in order:
 ## Known Gaps
 
 - An album link seals the album's AMKs, one per epoch, instead of per-asset file keys.
-- Share serving has request budgets only, with no byte budget.
+- Share serving has request budgets only, with no byte budget ([#1442](https://github.com/Capsulsaurus/Capsule/issues/1442)).
 - The share serve path consults no serving hold.
-- Native clients do not yet claim share links, and no release publishes a web-bundle hash.
+- Native clients do not yet claim share links, and no release publishes a web-bundle hash ([#1469](https://github.com/Capsulsaurus/Capsule/issues/1469)) ([#1470](https://github.com/Capsulsaurus/Capsule/issues/1470)).
 
 ## Validation
 

@@ -184,15 +184,15 @@ Consumers: [](/design/sync/#synchronization-criteria), [](/design/transfer/uploa
 ## Known Gaps
 
 - **No native shell reports the path.** Neither app calls `FfiSession::set_path`, and a session starts from the desktop default, so phones plan every transfer as `unmetered` on cellular. The unreported-is-metered default is not implemented either.
-- **Two class sources.** The cache budget samples its own connection-class port (`capsule-sdk::cache_budget`) beside the session's path monitor (`capsule-sdk::net::path`).
-- **No admission layer.** Classes, the allow/ask/deny policy, `ApprovalRequired` and the two connection pools do not exist. The reconciliation gate refuses even metadata-only sync off `unmetered`, against the defaults table.
-- **Hand-written wire.**
-  - The four `application/cbor` operations are omitted from generation (`capsule-sdk/build.rs`), waiting on the generator's CBOR byte bodies.
-  - The chunked upload protocol and its session listing are hand-written (`capsule-sdk::upload`), as is the ranged blob read (`capsule-sdk::fetch`), which buffers each window whole.
-  - Album provisioning (`capsule-sdk::albums`) and storage verification (`capsule-sdk::verify`) are hand-written JSON calls with no exemption.
-  - The SDK names reqwest well beyond the backend adapter: negotiation, refresh, the HTTP/3 router and every hand-written path.
-  - The web client calls the API with hand-written `fetch` (`capsule-web/src/lib/api.ts`) rather than the generated client built for wasm.
-- **Nothing is compressed.** Neither the server's Kynos features nor the SDK's reqwest features enable a content coding. No response body is capped after decoding.
+- **Two class sources.** The cache budget samples its own connection-class port (`capsule-sdk::cache_budget`) beside the session's path monitor (`capsule-sdk::net::path`) ([#1458](https://github.com/Capsulsaurus/Capsule/issues/1458)).
+- **No admission layer.** Classes, the allow/ask/deny policy, `ApprovalRequired` and the two connection pools do not exist. The reconciliation gate refuses even metadata-only sync off `unmetered`, against the defaults table ([#1458](https://github.com/Capsulsaurus/Capsule/issues/1458)).
+- **Hand-written wire.** ([#1459](https://github.com/Capsulsaurus/Capsule/issues/1459)) ([#1460](https://github.com/Capsulsaurus/Capsule/issues/1460))
+  - The four `application/cbor` operations are omitted from generation (`capsule-sdk/build.rs`), waiting on the generator's CBOR byte bodies ([#1459](https://github.com/Capsulsaurus/Capsule/issues/1459)).
+  - The chunked upload protocol and its session listing are hand-written (`capsule-sdk::upload`), as is the ranged blob read (`capsule-sdk::fetch`), which buffers each window whole ([#1459](https://github.com/Capsulsaurus/Capsule/issues/1459)).
+  - Album provisioning (`capsule-sdk::albums`) and storage verification (`capsule-sdk::verify`) are hand-written JSON calls with no exemption ([#1459](https://github.com/Capsulsaurus/Capsule/issues/1459)).
+  - The SDK names reqwest well beyond the backend adapter: negotiation, refresh, the HTTP/3 router and every hand-written path ([#1459](https://github.com/Capsulsaurus/Capsule/issues/1459)).
+  - The web client calls the API with hand-written `fetch` (`capsule-web/src/lib/api.ts`) rather than the generated client built for wasm ([#1460](https://github.com/Capsulsaurus/Capsule/issues/1460)).
+- **Nothing is compressed.** Neither the server's Kynos features nor the SDK's reqwest features enable a content coding. No response body is capped after decoding ([#1461](https://github.com/Capsulsaurus/Capsule/issues/1461)).
 
 ## Validation
 

@@ -91,9 +91,9 @@ This page owns the accounting model, the thresholds and the enforcement points; 
 
 ## Known Gaps
 
-- Limits are not yet configurable: every deployment runs the unlimited default, so neither the open-registration refusal nor a per-account override exists.
-- The blob root has no free-space reserve; `ENOSPC` is answered `507` wherever it strikes, finalization included.
-- A deduped session whose charge is refused after a reservation transfer is still discarded as the uniform `404`.
+- Limits are not yet configurable: every deployment runs the unlimited default, so neither the open-registration refusal nor a per-account override exists ([#1466](https://github.com/Capsulsaurus/Capsule/issues/1466)).
+- The blob root has no free-space reserve; `ENOSPC` is answered `507` wherever it strikes, finalization included ([#1467](https://github.com/Capsulsaurus/Capsule/issues/1467)).
+- A deduped session whose charge is refused after a reservation transfer is still discarded as the uniform `404` ([#1468](https://github.com/Capsulsaurus/Capsule/issues/1468)).
 
 ## Validation
 

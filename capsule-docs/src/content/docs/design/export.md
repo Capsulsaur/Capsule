@@ -224,9 +224,9 @@ capsule export cancel JOB [--json]
 ## Known Gaps
 
 - `capsule-library::export` does not exist, and no client has export UI. Today `capsule restore` writes decrypted originals named by asset id to a directory, and the only archive is the backup artifact.
-- Import does not write `original_filename` ([](/design/metadata/#original-file-name)), so the `original` name scheme falls back to capture time.
+- Import does not write `original_filename` ([](/design/metadata/#original-file-name)), so the `original` name scheme falls back to capture time ([#1447](https://github.com/Capsulsaurus/Capsule/issues/1447)).
 - The privacy strip rounds coordinates to two decimal places, which is not a stated precision, and there are no exclusion zones.
-- The Takeout importer needs the archive extracted first.
+- The Takeout importer needs the archive extracted first ([#1449](https://github.com/Capsulsaurus/Capsule/issues/1449)).
 
 ## Validation
 

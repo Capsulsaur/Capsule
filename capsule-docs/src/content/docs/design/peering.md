@@ -204,7 +204,7 @@ Edge cases:
 - **E11.** The delegate follows the same battery, metering and scheduling policy as its own uploads ([](/design/sync/#auto-syncing)).
 - **E12.** The origin shows each delegated asset as "handed to {device}, awaiting server" until the receipt arrives, and "hand-off overdue" once the server reports it forfeited.
 
-**Known gaps.** The server has no hand-off registration yet: the origin judges the hand-off only by its own monotonic deadline (24 h by default), so a late or stalled courier is never refused and the origin cannot tell a courier that is uploading from one that is not. A hand-off is held whole in memory while it is encoded, checked and sent, and its container does not yet carry a hand-off id.
+**Known gaps.** The server has no hand-off registration yet: the origin judges the hand-off only by its own monotonic deadline (24 h by default), so a late or stalled courier is never refused and the origin cannot tell a courier that is uploading from one that is not. A hand-off is held whole in memory while it is encoded, checked and sent, and its container does not yet carry a hand-off id ([#1481](https://github.com/Capsulsaurus/Capsule/issues/1481)).
 
 ## Robustness
 

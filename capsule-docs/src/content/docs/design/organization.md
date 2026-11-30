@@ -334,7 +334,7 @@ stateDiagram-v2
 ## Known Gaps
 
 - Auto-detection covers only RAW+JPEG; Live Photo, motion-photo and edited-copy detection are not implemented, and the edited-copy stack type does not exist.
-- Near-duplicate review and import rules are not implemented; both wait on synced embeddings, and rules on the library-settings document.
+- Near-duplicate review and import rules are not implemented; both wait on synced embeddings, and rules on the library-settings document ([#1454](https://github.com/Capsulsaurus/Capsule/issues/1454)).
 
 ## Validation
 

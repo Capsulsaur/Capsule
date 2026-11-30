@@ -370,7 +370,7 @@ HKDF-SHA512(ikm = settings_key, salt = settings_doc_id || nonce, info = "library
 - `edits` and the batch time corrections are not implemented.
 - Registers order writes by `(ts, device_id)` (`capsule-core/src/metadata/crdt/lww.rs`), not by chain position (L2, [](/design/threat-model/risks/)).
 - Undecided: the label and salt that derive `settings_key`, and how library settings survive a master-key rotation, which changes it.
-- Import fills neither `capture_settings` nor `camera_id` today: `camera_id` is written as `None` (`capsule-library/src/lifecycle/import.rs:1057`), and the extractor reads only Make and Model (`capsule-core/src/exif/extract.rs`).
+- Import fills neither `capture_settings` nor `camera_id` today: `camera_id` is written as `None` (`capsule-library/src/lifecycle/import.rs:1057`), and the extractor reads only Make and Model (`capsule-core/src/exif/extract.rs`) ([#1447](https://github.com/Capsulsaurus/Capsule/issues/1447)).
 
 ## Validation
 

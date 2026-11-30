@@ -109,4 +109,4 @@ The boundary is signature **lifetime**, not signer:
 
 ## Known Gaps
 
-The Argon2id bounds are not enforced: `capsule-core/src/crypto/pwkdf.rs` runs whatever parameters a wrapped secret declares, and wrap accepts any.
+The Argon2id bounds are not enforced: `capsule-core/src/crypto/pwkdf.rs` runs whatever parameters a wrapped secret declares, and wrap accepts any ([#1478](https://github.com/Capsulsaurus/Capsule/issues/1478)).

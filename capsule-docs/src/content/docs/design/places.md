@@ -205,7 +205,7 @@ audit: none
 - The geocoordinates release Capsule needs is not yet published.
 - The geocoder project does not exist yet; until it ships, no client shows place names.
 - The Swift viewer still links the opt-in `CLGeocoder` resolver, which this page retires.
-- The budgets are unmeasured targets.
+- The budgets are unmeasured targets ([#1465](https://github.com/Capsulsaurus/Capsule/issues/1465)).
 
 ## Validation
 

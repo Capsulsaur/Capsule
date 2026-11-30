@@ -317,11 +317,11 @@ cohort_hash = SHA-256( canonical-CBOR([ "capsule-device-cohort/v1", user_id, pla
 ## Known Gaps
 
 - The server still locks an account after repeated failed sign-ins: `AccountLocked` answers `423` (`capsule-server/src/routes/auth.rs:436`), charged against the per-account `LOGIN_ATTEMPTS` budget of 5 failures in 15 minutes (`capsule-server/src/counter/budgets.rs:21`). The per-address delay and the sign-in device token that replace it are not implemented.
-- Refresh rotation detects no reuse: no lineage claim or reuse check exists in `capsule-server/src`, so a replayed refresh token is not caught and no lineage is revoked ([](#token-lineage-and-reuse)).
-- An unreadable session ledger is not answered `503` with `Retry-After`; the server answers `500` or `401` today ([](/design/authorization/#when-the-counter-store-fails)).
+- Refresh rotation detects no reuse: no lineage claim or reuse check exists in `capsule-server/src`, so a replayed refresh token is not caught and no lineage is revoked ([](#token-lineage-and-reuse)) ([#1438](https://github.com/Capsulsaurus/Capsule/issues/1438)).
+- An unreadable session ledger is not answered `503` with `Retry-After`; the server answers `500` or `401` today ([](/design/authorization/#when-the-counter-store-fails)) ([#1439](https://github.com/Capsulsaurus/Capsule/issues/1439)).
 - TOTP enrolment and the escrow `PUT` carry no freshness gate ([](/design/authorization/#freshness-gated-operations)), and TOTP secrets are stored as plaintext base32 (`capsule-server/src/auth/totp/postgres.rs:136`) rather than sealed at rest.
-- The operator session-revoke maintenance command does not exist.
-- Registration carries no identity key or proof of possession, and no sweep removes accounts that never publish ([](#the-identity-anchor); invariant 37 in [](/design/threat-model/validation/)).
+- The operator session-revoke maintenance command does not exist ([#1440](https://github.com/Capsulsaurus/Capsule/issues/1440)).
+- Registration carries no identity key or proof of possession, and no sweep removes accounts that never publish ([](#the-identity-anchor); invariant 37 in [](/design/threat-model/validation/)) ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
 
 ## Validation
 
