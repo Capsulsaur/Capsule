@@ -175,6 +175,6 @@ Planned: every transition and refusal, and both quota limits (smoke); each permi
 
 ## Open Decisions
 
-1. Whether the sponsor may refuse graduation, or only delay it.
+1. Decided: the sponsor may delay graduation, not refuse it.
 2. The default sponsoree limit and quota cap.
-3. Whether v1 or later: #1386 is labelled deferred, the overhaul tracker says v1.
+3. Decided: v1, and nothing is built until the [](#blocking-flaws) are designed out.

@@ -97,7 +97,7 @@ All ML runs **client-side**, and only after the user opts in. The stable contrac
 A new release in a lineage opens a new index **generation**. G2–G5 run in order.
 
 - **G1.** A new release must not break the index a user already has.
-- **G2.** The new release is fetched and passes readiness.
+- **G2.** The new release is fetched and passes readiness. Regeneration of a library that already has an index starts only on the user's explicit decision.
 - **G3.** Regeneration runs in the background over originals, asset by asset, writing new-generation rows beside the old ones. Assets imported while it runs are processed by both generations.
 - **G4.** The **previous generation keeps answering queries** until the new one covers every asset the old one covers.
 - **G5.** Cutover is atomic per task (P6). Old-generation rows are deleted only after it, never truncate-and-rebuild ([](/design/threat-model/validation/#client-side-validation-invariants)).

@@ -1,11 +1,11 @@
 ---
 title: Derivative Versions
-description: The generator tuple in derivative manifests and the opt-in policy that regenerates outdated derivatives
+description: The generator tuple in derivative manifests and the user-started runs that regenerate outdated derived data
 maturity: tentative
 audit: none
 ---
 
-A derivative records which generator and parameters made it, so a client can tell an outdated one from a current one and, **only when the user opts in**, replace it. Formats and tiers are [](/design/thumbnails/#thumbnail-and-preview-formats)'s; signing is [](/design/cryptography/provenance/#derivative-provenance)'s.
+A derivative records which generator and parameters made it, so a client can tell an outdated one from a current one and, **only on the user's explicit decision**, replace it. Formats and tiers are [](/design/thumbnails/#thumbnail-and-preview-formats)'s; signing is [](/design/cryptography/provenance/#derivative-provenance)'s.
 
 ## Where It Lives
 
@@ -48,11 +48,30 @@ A derivative records which generator and parameters made it, so a client can tel
 
 Originals are never re-optimised ([#1397](https://github.com/Capsulsaurus/Capsule/issues/1397)).
 
+## Units and Atomicity
+
+| Output                                   | Unit                            | Guarantee                                                                                                                                           |
+| ---------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Thumbnail, Preview, missing format       | One image, one role, one format | Old or new, never partial                                                                                                                           |
+| LQIP                                     | One image                       | Old or new, never partial                                                                                                                           |
+| Extracted metadata                       | One image                       | All fields of one extractor version, or none                                                                                                        |
+| Embedding                                | One image, one model            | Old or new, never partial                                                                                                                           |
+| Album index (derived over a whole album) | One album                       | `current`, `in-progress` or `outdated`, stored per album; each image inside it is still atomic. The old index answers until the new one is complete |
+
+- **A1.** The unit is always the smallest the computation allows. A run over many units is never one transaction: each lands alone, and a stop or crash keeps every finished unit and leaves the rest as they were.
+- **A2.** Only a unit computed over many images may show a partial state. Its state, count done and target version are visible, and a crash resumes it or leaves it `in-progress`, never half `current`.
+- **A3.** No album index exists today. Its first definition settles how a library-wide ranking, which may not mix model generations ([](/design/ai/#generation-cutover)), behaves while only some albums are current.
+
 ## Policy
 
-Off by default. The user opts in per output row, per device. Opting in never alters import: a new asset always gets the current generator.
+- **P1.** Nothing is re-optimised without the user's explicit decision. There is no standing opt-in: an app update, a newer generator, a model release or a sync never starts one.
+- **P2.** A decision starts one **run** and names its outputs, its scope (image, selection, album or library) and its target version. Before it, the user is shown how many units change, the bytes to upload and the quota it needs.
+- **P3.** A decision covers exactly that. A later version, a wider scope or another device needs a new one. A run may pause and resume by itself within its decision; the user can stop it at any time.
+- **P4.** A client may say that newer versions exist. It MUST NOT start, preselect or repeat a request the user declined for the same version.
+- **P5. Repair is not re-optimisation.** Data that is missing, corrupt or fails verification is restored without asking: fetched first, and generated only where no valid copy can be fetched. Repair never replaces a valid derivative.
+- **P6.** A new asset is always generated with the current version.
 
-**Eligibility.** All must hold, else the asset is skipped and reported by reason:
+**Eligibility.** All must hold, else the unit is skipped and reported by reason:
 
 1. the album is owned by the account, so the quota charge is the owner's;
 2. the device holds the album's write tier at the current epoch and the AMK;
@@ -60,11 +79,9 @@ Off by default. The user opts in per output row, per device. Opting in never alt
 4. the build has the target encoder;
 5. the asset is not in the trash, held, or awaiting custody;
 6. the account is below its soft quota limit ([](/design/quota/#thresholds-and-states));
-7. the device is charging and on an unmetered link ([](/design/sync/#auto-syncing)).
+7. the device is charging and on an unmetered link ([](/design/sync/#auto-syncing)), unless the decision waived it.
 
-**Which device, and deduplication.** For each asset, eligible devices rank by `SHA-256(asset_id ‖ device_id ‖ target tuple)`, computed over the unrevoked devices in the directory. Rank `n` waits `n × 24 h` from when it first saw the target tuple, then syncs, re-reads the role's chain head and proceeds only if the head is still outdated. The clock is local and only spreads load; correctness rests on chain advance: two writers name one predecessor and the second is refused. The loser discards its output, adopts the winner and does not retry.
-
-**Budgets.** Per device per day: 200 assets and 256 MiB uploaded. Uploads run in the lowest scheduler class ([](/design/transfer/download/#transfer-scheduler)).
+**Which device.** The one the user decided on. If two run at once, chain advance decides: both name one predecessor and the second is refused. The loser discards its output, adopts the winner and does not retry. Uploads run in the lowest scheduler class ([](/design/transfer/download/#transfer-scheduler)).
 
 ## Non-Regression Check
 
@@ -108,19 +125,21 @@ A role's chain holds every format of that role, so the effective derivative of `
 
 ## CLI
 
-`capsule derivatives status --json` counts current, outdated, unknown and missing per role. `capsule derivatives optimize [--role R] [--limit N] [--dry-run] --json` runs one pass now, skipping eligibility rule 7 only. Both are Planned.
+`capsule derivatives status --json` counts current, outdated, unknown and missing per role. `capsule derivatives optimize --role R --scope S [--dry-run] --json` is the explicit decision: it names one run, and without `--yes` it prints what P2 requires and asks; with `--json` and no `--yes` it refuses. Both are Planned.
 
 ## Validation
 
-| Property                                                                  | Tier  |
-| ------------------------------------------------------------------------- | ----- |
-| Output change without a tuple change fails the golden test                | Unit  |
-| An unknown tuple is never selected                                        | Unit  |
-| Each eligibility rule and each non-regression test refuses alone          | Unit  |
-| Two devices race: one link lands, one is refused, no loop follows         | Smoke |
-| Kill at each step leaves the old derivative readable                      | Smoke |
-| Quota returns to its prior level plus the size difference after the sweep | Smoke |
-| A newer tuple verifies on an older reader and survives re-encoding        | Unit  |
+| Property                                                                   | Tier  |
+| -------------------------------------------------------------------------- | ----- |
+| Output change without a tuple change fails the golden test                 | Unit  |
+| An update, a new generator, a model release or a sync starts no run        | Smoke |
+| A stop between any two units leaves every finished unit and no partial one | Smoke |
+| An unknown tuple is never selected                                         | Unit  |
+| Each eligibility rule and each non-regression test refuses alone           | Unit  |
+| Two devices race: one link lands, one is refused, no loop follows          | Smoke |
+| Kill at each step leaves the old derivative readable                       | Smoke |
+| Quota returns to its prior level plus the size difference after the sweep  | Smoke |
+| A newer tuple verifies on an older reader and survives re-encoding         | Unit  |
 
 All are Planned.
 
@@ -128,5 +147,5 @@ All are Planned.
 
 1. The perceptual metric and tolerance per tier ([#1395](https://github.com/Capsulsaurus/Capsule/issues/1395)).
 2. Whether a writer in a shared album may re-optimise with the owner's consent.
-3. Whether `params` stays an opaque row number or expands into signed fields.
-4. The daily budgets, which are placeholders until measured.
+3. Decided: `params` is an opaque row number.
+4. What an album index holds, and A3.

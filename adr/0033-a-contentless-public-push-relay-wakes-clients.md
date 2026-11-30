@@ -1,6 +1,6 @@
 # ADR-0033 — A contentless public push relay wakes clients
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-11-29
 - **Supersedes:** — (no ADR; it would replace the self-hostable-transports-only rule of [Notifications § Tier 1](../capsule-docs/src/content/docs/design/notifications.md#tier-1--wake))
 - **Superseded by:** —
