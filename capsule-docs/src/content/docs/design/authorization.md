@@ -4,11 +4,13 @@ description: The closed lifecycle-action set, album membership on the server, fr
 audit: none
 ---
 
-**Rule:** every lifecycle transition is an asset manifest ([](/design/cryptography/provenance/#asset-manifest)) signed under the album's per-epoch write-tier key, the same proof as a write. There is no weaker path to destroy data than to add it. Clients reject anything `verify_asset` ([](/design/cryptography/keys/#write-authorization)) does not accept.
+- **G1. Rule:** every lifecycle transition is an asset manifest ([](/design/cryptography/provenance/#asset-manifest)) signed under the album's per-epoch write-tier key, the same proof as a write.
+- **G2.** There is no weaker path to destroy data than to add it.
+- **G3.** Clients reject anything `verify_asset` ([](/design/cryptography/keys/#write-authorization)) does not accept.
 
 ## The Closed Action Set
 
-`action` is a **closed enum**; any other value is a structural error ([](/design/threat-model/schema-rules/#closed-enums)).
+- **A1.** `action` is a **closed enum**; any other value is a structural error ([](/design/threat-model/schema-rules/#closed-enums)).
 
 | Action               | Meaning                                                                                    |
 | -------------------- | ------------------------------------------------------------------------------------------ |
@@ -20,33 +22,41 @@ audit: none
 | `derivative-replace` | Replace a derivative; the only path, since silent overwrite is rejected                    |
 | `trash-restore`      | Recover from trash within the window                                                       |
 
-Adding a value requires a new `protocol_version`; albums stay pinned to their original set.
+- **A2.** Adding a value requires a new `protocol_version`; albums stay pinned to their original set.
 
 ## Authorizing a Lifecycle Operation
 
-A client accepts an operation only if:
-
-- it is signed with the album's write-tier key for its epoch **and** carries a valid hybrid `device_sig`, both checked in `verify_asset`;
-- its `prior_provenance_hash` equals the current chain head (every action but `create`). Stale or forked positions are rejected.
-
-**The chain is the only order.** An asset's operations are totally ordered by their position on its provenance chain. A writer can extend the chain only at its head, and the server enforces that with invariant 17 of [](/design/threat-model/validation/#server-side-validation-invariants). Every merge that needs an order reads chain position, including the LWW registers of [](/design/metadata/#collaborative-metadata). No merge reads a self-asserted `ts` or `timestamp`, which are audit-only ([](/design/threat-model/schema-rules/)). An edit made offline against an old head is refused as a fork and re-signed on the new head, so the later _accepted_ write wins. A writer with a clock set to 2099 wins nothing it did not append last.
+- **O1.** A client accepts an operation only if:
+  - it is signed with the album's write-tier key for its epoch **and** carries a valid hybrid `device_sig`, both checked in `verify_asset`;
+  - its `prior_provenance_hash` equals the current chain head (every action but `create`). Stale or forked positions are rejected.
+- **O2. The chain is the only order.** An asset's operations are totally ordered by their position on its provenance chain.
+- **O3.** A writer can extend the chain only at its head, and the server enforces that with invariant 17 of [](/design/threat-model/validation/#server-side-validation-invariants).
+- **O4.** Every merge that needs an order reads chain position, including the LWW registers of [](/design/metadata/#collaborative-metadata).
+- **O5.** No merge reads a self-asserted `ts` or `timestamp`, which are audit-only ([](/design/threat-model/schema-rules/)).
+- **O6.** An edit made offline against an old head is refused as a fork and re-signed on the new head, so the later _accepted_ write wins. A writer with a clock set to 2099 wins nothing it did not append last.
 
 ## The Lifecycle Write Surface
 
-Every non-upload lifecycle write goes through **one** endpoint, `POST /v1/albums/{album_id}/ops`, carrying the signed manifest (plus metadata blob if any); see [](/reference/api/albums/). Writes that move blob bytes (`create`, `replace`, derivatives with new bytes) use the upload protocol ([](/design/transfer/upload/)).
-
-- The structural envelope (invariants 16–18 and 25 of [](/design/threat-model/validation/#server-side-validation-invariants)) runs before any row is written. New actions never add endpoints.
-- **Idempotent by content hash:** a replayed accepted manifest returns the identical response and writes nothing.
-- Provenance append and per-album `sync_seq` mint are **one transaction**, so an operation is visible on the sync feed ([](/design/transfer/download/)) exactly when durable.
-- Rejections carry an `error.*` code ([](/design/i18n/#server-error-codes)), write nothing, and are logged.
+- **W1.** Every non-upload lifecycle write goes through **one** endpoint, `POST /v1/albums/{album_id}/ops`, carrying the signed manifest (plus metadata blob if any); see [](/reference/api/albums/).
+- **W2.** Writes that move blob bytes (`create`, `replace`, derivatives with new bytes) use the upload protocol ([](/design/transfer/upload/)).
+- **W3.** The structural envelope (invariants 16–18 and 25 of [](/design/threat-model/validation/#server-side-validation-invariants)) runs before any row is written.
+- **W4.** New actions never add endpoints.
+- **W5. Idempotent by content hash:** a replayed accepted manifest returns the identical response and writes nothing.
+- **W6.** Provenance append and per-album `sync_seq` mint are **one transaction**, so an operation is visible on the sync feed ([](/design/transfer/download/)) exactly when durable.
+- **W7.** Rejections carry an `error.*` code ([](/design/i18n/#server-error-codes)), write nothing, and are logged.
 
 ## Album Membership on the Server
 
-The server cannot read the MLS group. It holds the owner's **signed roster** (`PUT /v1/albums/{album_id}/roster`, invariant 35 of [](/design/threat-model/validation/#server-side-validation-invariants)): members with role `reader`/`writer`, a strictly increasing `roster_version` and the AMK epoch, signed by a non-revoked owner device. The version may rise at most +16 over the held one, so one publish cannot latch the counter. Removal is a later roster omitting the member, recorded with the version and epoch, not deleted.
-
-- **The roster mirrors MLS, and one author writes both.** Roles are group state: the owner's commits carry the role map in a group-context extension, and adds or removes of other users and every role change are owner-only commits ([](/design/cryptography/keys/#key-delivery-and-who-may-send-it)). Only the owner publishes the roster, so the two can never have different authors. A writer's commits touch only its own account's leaves, which the per-account roster does not list. Members check committers against MLS state, never against the roster.
-- **The roster moves first.** The owner's device publishes a membership change to the server before the MLS commit that makes it. An added member is listed before its `Welcome` is sent, so its first fetch is admitted. A removed member is omitted before the `Remove` commit, so its transport is cut no later than its key access. If the commit then fails, the member is cut off while still holding only the keys of epochs it already held, and the device retries the commit.
-- **The owner's devices reconcile the two on every sync.** A member omitted from the roster but still in the group gets the missing `Remove`. A listed member whose add was abandoned gets a roster omitting it. The window in which they disagree is one owner-device sync interval.
+- **R1.** The server cannot read the MLS group.
+- **R2.** The server holds the owner's **signed roster** (`PUT /v1/albums/{album_id}/roster`, invariant 35 of [](/design/threat-model/validation/#server-side-validation-invariants)): members with role `reader`/`writer`, a strictly increasing `roster_version` and the AMK epoch, signed by a non-revoked owner device.
+- **R3.** `roster_version` may rise at most +16 over the held one, so one publish cannot latch the counter.
+- **R4.** Removal is a later roster omitting the member, recorded with the version and epoch, not deleted.
+- **R5. The roster mirrors MLS, and one author writes both.** Roles are group state: the owner's commits carry the role map in a group-context extension, and adds or removes of other users and every role change are owner-only commits ([](/design/cryptography/keys/#key-delivery-and-who-may-send-it)).
+- **R6.** Only the owner publishes the roster, so the two can never have different authors.
+- **R7.** A writer's commits touch only its own account's leaves, which the per-account roster does not list.
+- **R8.** Members check committers against MLS state, never against the roster.
+- **R9. The roster moves first.** The owner's device publishes a membership change to the server before the MLS commit that makes it. An added member is listed before its `Welcome` is sent, so its first fetch is admitted. A removed member is omitted before the `Remove` commit, so its transport is cut no later than its key access. If the commit then fails, the member is cut off while still holding only the keys of epochs it already held, and the device retries the commit.
+- **R10. The owner's devices reconcile the two on every sync.** A member omitted from the roster but still in the group gets the missing `Remove`. A listed member whose add was abandoned gets a roster omitting it. The window in which they disagree is one owner-device sync interval.
 
 | Caller                    | Server behaviour                                                                   |
 | ------------------------- | ---------------------------------------------------------------------------------- |
@@ -55,44 +65,53 @@ The server cannot read the MLS group. It holds the owner's **signed roster** (`P
 | Former member             | `403` ([](/design/transfer/download/))                                             |
 | Never on roster           | `404`, as for an unknown address                                                   |
 
-The roster is a transport control, not confidentiality. Removing a writer reclaims nothing: their uploads stay, still billed to them and deletable only by the owner or a current writer ([](/design/quota/#scope-decisions)).
+- **R11.** The roster is a transport control, not confidentiality.
+- **R12.** Removing a writer reclaims nothing: their uploads stay, still billed to them and deletable only by the owner or a current writer ([](/design/quota/#scope-decisions)).
 
 ## Partner Sharing
 
-A **partner grant** shares a user's albums with another user as a standing rule rather than album by album: every album the owner creates from then on is shared with the partner, and the owner may add existing albums in one step.
-
-- **A signed record.** The grant names the partner, the role (`reader` or `writer`) and the scope (future albums, plus optionally a listed set of existing ones). It is signed by an owner device and kept in the owner's library-settings document ([](/design/metadata/#the-library-settings-document)), so the server never learns who is a partner.
-- **The owner's devices carry it out.** Adding a member is an owner commit ([](/design/cryptography/mls/#add-user-bob-to-album)) that needs the album's keys, which the server does not hold. On album creation, and on every sync, an owner device adds the partner to each album the grant covers that lacks them. An album created while no owner device is online is shared at the next owner sync; the app says "shared when your devices next sync", never that it is shared already.
-- **Revocation** removes the partner from every album the grant added them to, each an ordinary `Remove` that advances the epoch ([](/design/cryptography/mls/#remove-user-charlie)). Albums the owner shared with the partner by hand are left alone.
-- **In the partner's timeline.** Whether a partner's albums appear in the partner's own timeline, or only under Shared, is a per-viewer setting in the partner's library settings.
-- **Federated.** A partner on another server is added like any federated member ([](/design/federation/)).
+- **P1.** A **partner grant** shares a user's albums with another user as a standing rule rather than album by album: every album the owner creates from then on is shared with the partner, and the owner may add existing albums in one step.
+- **P2. A signed record.** The grant names the partner, the role (`reader` or `writer`) and the scope (future albums, plus optionally a listed set of existing ones). It is signed by an owner device and kept in the owner's library-settings document ([](/design/metadata/#the-library-settings-document)), so the server never learns who is a partner.
+- **P3. The owner's devices carry it out.** Adding a member is an owner commit ([](/design/cryptography/mls/#add-user-bob-to-album)) that needs the album's keys, which the server does not hold.
+- **P4.** On album creation, and on every sync, an owner device adds the partner to each album the grant covers that lacks them.
+- **P5.** An album created while no owner device is online is shared at the next owner sync; the app says "shared when your devices next sync", never that it is shared already.
+- **P6. Revocation** removes the partner from every album the grant added them to, each an ordinary `Remove` that advances the epoch ([](/design/cryptography/mls/#remove-user-charlie)). Albums the owner shared with the partner by hand are left alone.
+- **P7. In the partner's timeline.** Whether a partner's albums appear in the partner's own timeline, or only under Shared, is a per-viewer setting in the partner's library settings.
+- **P8. Federated.** A partner on another server is added like any federated member ([](/design/federation/)).
 
 ## The Server Executes But Never Authorizes
 
-The server carries out deletes and replaces but never permits them. Without keys, it still enforces the structural envelope ([](/design/threat-model/validation/#server-side-validation-invariants)) before persisting.
+- **X1.** The server carries out deletes and replaces but never permits them.
+- **X2.** Without keys, the server still enforces the structural envelope ([](/design/threat-model/validation/#server-side-validation-invariants)) before persisting.
 
 ## Deletes Are Soft First
 
-- `delete` moves the asset to trash; the blob is hard-purged only after the retention window.
-- The window is **signed into the delete manifest**, so a server cannot shorten or extend it ([](/design/organization/#recycling)).
-- `trash-restore` before expiry is itself an audited manifest.
-- **Only the creator's account or the owner shortens a window.** A `delete` on an asset another account created MUST carry at least the album's default retention. A shorter-retention re-issue of it is valid only when signed by a device of the creating account or of the owner. Clients refuse any other such manifest in `verify_asset`, and the server refuses it with `403`, because the server knows both the creating account and the caller.
+- **D1.** `delete` moves the asset to trash; the blob is hard-purged only after the retention window.
+- **D2.** The retention window is **signed into the delete manifest**, so a server cannot shorten or extend it ([](/design/organization/#recycling)).
+- **D3.** `trash-restore` before expiry is itself an audited manifest.
+- **D4. Only the creator's account or the owner shortens a window.** A `delete` on an asset another account created MUST carry at least the album's default retention. A shorter-retention re-issue of it is valid only when signed by a device of the creating account or of the owner. Clients refuse any other such manifest in `verify_asset`, and the server refuses it with `403`.
 
 ### What One Hostile Writer Can Do
 
-Any current writer can move every asset in a shared album to trash, including assets other members created. Nothing more is silent. Every such delete is a signed, attributed provenance record, and the trash keeps each asset for the album's whole retention window, during which any member restores it. A writer cannot purge another member's asset early, and cannot make a delete vanish from the chain. The owner's remedy is removing the writer ([](#album-membership-on-the-server)) and restoring from trash. A removed writer's own uploads stay, billed to them, until the owner or a current writer deletes them ([](/design/quota/#scope-decisions)).
+- **H1.** Any current writer can move every asset in a shared album to trash, including assets other members created. Nothing more is silent. Every such delete is a signed, attributed provenance record, and the trash keeps each asset for the album's whole retention window, during which any member restores it. A writer cannot purge another member's asset early, and cannot make a delete vanish from the chain.
+- **H2.** The owner's remedy is removing the writer ([](#album-membership-on-the-server)) and restoring from trash.
+- **H3.** A removed writer's own uploads stay, billed to them, until the owner or a current writer deletes them ([](/design/quota/#scope-decisions)).
 
 ## Every Transition Is Auditable
 
-Each operation appends a provenance record ([](/design/cryptography/provenance/#provenance-of-library-modifications)); the chain is append-only ([](/design/threat-model/scenarios/#provenance-immutability-rules)).
+- **U1.** Each operation appends a provenance record ([](/design/cryptography/provenance/#provenance-of-library-modifications)); the chain is append-only ([](/design/threat-model/scenarios/#provenance-immutability-rules)).
 
 ## Federated Peers
 
-Federated operations ([](/design/federation/)) pass the same `verify_asset` and envelope checks; peer ordering and timestamps are never trusted. Stale revival ([](/design/sync/#stale-revival-detection)) is caught by the chain check and quarantined.
+- **F1.** Federated operations ([](/design/federation/)) pass the same `verify_asset` and envelope checks; peer ordering and timestamps are never trusted.
+- **F2.** Stale revival ([](/design/sync/#stale-revival-detection)) is caught by the chain check and quarantined.
 
 ## Freshness-Gated Operations
 
-A session token alone does not authorize an operation that would let a thief keep the account or destroy its recovery. Such an operation requires a **fresh credential**: the session's `authenticated_at` within **5 minutes**. A refresh carries `authenticated_at` forward and never resets it. Re-authentication resets it, by password ([](/design/authentication/#sign-in-limits)) or through the identity provider ([](/design/authentication/#signing-in-through-an-identity-provider)). A stale session is `403` with a coded refusal that tells the client to re-prove.
+- **S1.** A session token alone does not authorize an operation that would let a thief keep the account or destroy its recovery. Such an operation requires a **fresh credential**: the session's `authenticated_at` within **5 minutes**.
+- **S2.** A refresh carries `authenticated_at` forward and never resets it.
+- **S3.** Re-authentication resets `authenticated_at`, by password ([](/design/authentication/#sign-in-limits)) or through the identity provider ([](/design/authentication/#signing-in-through-an-identity-provider)).
+- **S4.** A stale session is `403` with a coded refusal that tells the client to re-prove.
 
 | Operation                                                                                                             | Gate                        | What a stolen session could otherwise do                                |
 | --------------------------------------------------------------------------------------------------------------------- | --------------------------- | ----------------------------------------------------------------------- |
@@ -103,15 +122,20 @@ A session token alone does not authorize an operation that would let a thief kee
 | Change the password (`POST /v1/auth/password`)                                                                        | the current password        | Take the password door                                                  |
 | Revoke every session (`POST /v1/auth/logout/all`)                                                                     | IK proof against the anchor | Sign the owner out everywhere                                           |
 
-Album key escrow slots are not gated, because every push writes them ([](/design/backup-recovery/#album-key-escrow)).
+- **S5.** Album key escrow slots are not gated, because every push writes them ([](/design/backup-recovery/#album-key-escrow)).
 
 ## Rate Limits
 
-Every budget the server enforces is declared once, in `capsule-server/src/counter/budgets.rs`, and stated normatively here. A new route MUST add a row or name the existing row that bounds it.
-
-**How a budget is charged.** Each budget is a fixed window counted atomically: one operation charges and decides together. It is charged **before** the work it protects and on every attempt whatever its outcome, so a caller who guesses right on the last try has still paid for every try. Where a route has a per-source and a per-target budget, the per-source budget is charged first, so one caller cannot spend a bucket every other caller shares. A source is the client address resolved through the deployment's trusted proxies: an IPv4 address, or an IPv6 `/64`, because a single subscriber is routinely handed a whole `/64`. Behind a proxy the deployment MUST name it (`TRUSTED_PROXIES` or `TRUSTED_PROXY_HOPS`), or every client shares the proxy's budget. The server logs a warning when it sees a forwarding header while trusting no hop. A key derived from caller input is built only after the input is validated, or goes to one fixed bucket.
-
-**Store.** _Shared_ is PostgreSQL `rate_counters`, exact across replicas. _Process_ is an in-memory counter in the process that owns the upload's blob root. It is used only for the two per-chunk throughput budgets, which protect disk and CPU rather than a secret ([](/design/filesystem/server/#required-services)).
+- **L1.** Every budget the server enforces is declared once, in `capsule-server/src/counter/budgets.rs`, and stated normatively here.
+- **L2.** A new route MUST add a row or name the existing row that bounds it.
+- **L3. How a budget is charged.** Each budget is a fixed window counted atomically: one operation charges and decides together.
+- **L4.** A budget is charged **before** the work it protects and on every attempt whatever its outcome, so a caller who guesses right on the last try has still paid for every try.
+- **L5.** Where a route has a per-source and a per-target budget, the per-source budget is charged first, so one caller cannot spend a bucket every other caller shares.
+- **L6.** A source is the client address resolved through the deployment's trusted proxies: an IPv4 address, or an IPv6 `/64`, because a single subscriber is routinely handed a whole `/64`.
+- **L7.** Behind a proxy the deployment MUST name it (`TRUSTED_PROXIES` or `TRUSTED_PROXY_HOPS`), or every client shares the proxy's budget. The server logs a warning when it sees a forwarding header while trusting no hop.
+- **L8.** A key derived from caller input is built only after the input is validated, or goes to one fixed bucket.
+- **L9. Store.** _Shared_ is PostgreSQL `rate_counters`, exact across replicas.
+- **L10.** _Process_ is an in-memory counter in the process that owns the upload's blob root. It is used only for the two per-chunk throughput budgets, which protect disk and CPU rather than a secret ([](/design/filesystem/server/#required-services)).
 
 | Surface                            | Operations                                                                                              | Key                                                                               | Budget                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Store           |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
@@ -152,16 +176,19 @@ Every budget the server enforces is declared once, in `capsule-server/src/counte
 |                                    | request signatures                                                                                      | peer × nonce                                                                      | one use                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | shared          |
 | Federation pull                    | the egress pull worker                                                                                  | source peer                                                                       | 10 validation failures / h (3 on probation); 60 CPU-s / h (6 on probation) ([](/design/federation/#egress-pull-worker))                                                                                                                                                                                                                                                                                                                                                                                                                | shared          |
 
-Every other route is authenticated and bounded by its own structural caps (body size, live-session and slot limits, quota) rather than by a rate.
+- **L11.** Every other route is authenticated and bounded by its own structural caps (body size, live-session and slot limits, quota) rather than by a rate.
 
 ### When the Counter Store Fails
 
-**Every shared budget fails closed.** A limiter that an attacker switches off by loading the database is not a limiter, and the guesses these budgets bound (six digits, an eight-digit code, a password) are exactly what an outage must not open up.
+**Every shared budget fails closed.**
 
-- An unreachable store answers `503` with the surface's `error.*.unavailable` code and `Retry-After`, never `500`. A full limiter partition answers `429` with its `*_at_capacity` code, because it is the limiter working rather than a store failing. A client therefore never mistakes an outage for a refusal of its credentials.
-- **PostgreSQL is the single point of failure for sign-in, and the counters do not make it one.** The counters live in the same database as accounts, password hashes, sessions and device directories ([](/design/filesystem/server/#required-services)). A database that cannot count also cannot verify a password or read a session, so there is no state in which failing open would admit anyone safely.
-- **There is no degraded mode for sign-in or writes, by decision.** During an outage `server-info` and the version endpoint still answer, because neither reads the database. Already-running chunk uploads keep their in-process throughput count but stall at the next database write. Every signed-in client keeps its local library fully usable and queues its writes ([](/design/local-gallery/)). Availability is bought with PostgreSQL high availability (a streaming replica with failover), not with a second store. A restore brings counters and sessions back with everything else.
-- **Windows are measured on the server's clock**, never the database's, so a server and its database disagreeing about the hour changes no decision.
+- **C1.** An unreachable store answers `503` with the surface's `error.*.unavailable` code and `Retry-After`, never `500`.
+- **C2.** A full limiter partition answers `429` with its `*_at_capacity` code, because it is the limiter working rather than a store failing.
+- **C3. PostgreSQL is the single point of failure for sign-in, and the counters do not make it one.** The counters live in the same database as accounts, password hashes, sessions and device directories ([](/design/filesystem/server/#required-services)).
+- **C4. There is no degraded mode for sign-in or writes, by decision.** During an outage `server-info` and the version endpoint still answer, because neither reads the database. Already-running chunk uploads keep their in-process throughput count but stall at the next database write. Every signed-in client keeps its local library fully usable and queues its writes ([](/design/local-gallery/)).
+- **C5.** Availability is bought with PostgreSQL high availability (a streaming replica with failover), not with a second store.
+- **C6.** A restore brings counters and sessions back with everything else.
+- **C7. Windows are measured on the server's clock**, never the database's, so a server and its database disagreeing about the hour changes no decision.
 
 ## Known Gaps
 
@@ -172,10 +199,11 @@ Every other route is authenticated and bounded by its own structural caps (body 
 
 ## Validation
 
-- Per action: correct keys verify; a wrong write-tier key, device or `prior_provenance_hash` is rejected; unknown `action` fails the envelope; a stale chain position is quarantined.
-- Invariants 16–18 against real Postgres; full lifecycle E2E in the [E2E case index](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-e2e/src/lib.rs).
-- **Chain order (unit):** two registers written from one head converge to the later accepted write whatever their `ts`, and a far-future `ts` wins nothing.
-- **Roster (integration):** a roster omitting a writer makes that writer's next fetch `403`; a roster signed by a non-owner device is refused; the client reconciler issues the missing `Remove` for a member the roster omits and the group still holds.
-- **Early purge (integration):** a writer's shorter-retention re-issue of another account's asset is `403`; the creator's and the owner's are accepted.
-- **Freshness (integration):** each gated operation is `403` on a session older than the window, and accepted after re-authentication.
-- **Rate-limit table (unit):** a test pins every `CounterKey` variant to a row of this table and every row to a variant, so a budget cannot exist undocumented or be documented and dead. Each shared budget refuses with `503` when the store is unreachable and `429` when its partition is full.
+- **V1.** Per action: correct keys verify; a wrong write-tier key, device or `prior_provenance_hash` is rejected; unknown `action` fails the envelope; a stale chain position is quarantined.
+- **V2.** Invariants 16–18 against real Postgres; full lifecycle E2E in the [E2E case index](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-e2e/src/lib.rs).
+- **V3. Chain order (unit):** two registers written from one head converge to the later accepted write whatever their `ts`, and a far-future `ts` wins nothing.
+- **V4. Roster (integration):** a roster omitting a writer makes that writer's next fetch `403`; a roster signed by a non-owner device is refused; the client reconciler issues the missing `Remove` for a member the roster omits and the group still holds.
+- **V5. Early purge (integration):** a writer's shorter-retention re-issue of another account's asset is `403`; the creator's and the owner's are accepted.
+- **V6. Freshness (integration):** each gated operation is `403` on a session older than the window, and accepted after re-authentication.
+- **V7. Rate-limit table (unit):** a test pins every `CounterKey` variant to a row of this table and every row to a variant, so a budget cannot exist undocumented or be documented and dead.
+- **V8.** Each shared budget refuses with `503` when the store is unreachable and `429` when its partition is full.
