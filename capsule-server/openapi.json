@@ -15963,6 +15963,7 @@
           "albums"
         ],
         "summary": "Publish the caller's roster for one of their albums.",
+        "description": "A suspended account is refused a roster that adds a member or raises a role,\n`403 error.moderation.account_suspended`; one that only removes members is admitted.",
         "operationId": "publish_album_roster",
         "parameters": [
           {
@@ -16070,7 +16071,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Attester not authorized",
+            "description": "Forbidden; Attester not authorized; Account suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -19564,7 +19565,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Quota grace expired; Quota exceeded; Quota suspended",
+            "description": "Forbidden; Quota grace expired; Quota exceeded; Quota suspended; Account suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -19871,7 +19872,7 @@
           "drops"
         ],
         "summary": "Provision an upload link.",
-        "description": "A link is metadata growth: an owner past their quota grace window is refused\n`403 error.quota.grace_locked`, and one whose quota the operator suspended\n`403 error.quota.suspended`.",
+        "description": "A link is metadata growth: an owner past their quota grace window is refused\n`403 error.quota.grace_locked`, and one whose quota the operator suspended\n`403 error.quota.suspended`. A suspended account is refused\n`403 error.moderation.account_suspended`.",
         "operationId": "provision_link",
         "parameters": [
           {
@@ -19970,7 +19971,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Quota grace expired; Quota suspended",
+            "description": "Forbidden; Quota grace expired; Quota suspended; Account suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -20511,7 +20512,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Quota grace expired; Quota suspended",
+            "description": "Forbidden; Quota grace expired; Quota suspended; Account suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -20926,7 +20927,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Forbidden; Account suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -22708,7 +22709,7 @@
           "lifecycle"
         ],
         "summary": "Apply one signed lifecycle manifest to an album's asset.",
-        "description": "The whole battery runs before anything is written, and a rejection writes nothing —\nincluding the blobs the bundle carries, which are stored only after the manifest has passed\nevery check the server can make without a key.\n\nAn op carrying a metadata blob is metadata growth: past the quota grace window it is\n`403 error.quota.grace_locked`, and while the operator has suspended the account's quota\n`403 error.quota.suspended`. A `delete` or `trash-restore` is never refused by quota.\n\nA `trash-restore` the server accepts at or after the tombstone's signed `retention_until`\nis `409 error.upload.retention_elapsed`: the trash recovers an asset only within its window.",
+        "description": "The whole battery runs before anything is written, and a rejection writes nothing —\nincluding the blobs the bundle carries, which are stored only after the manifest has passed\nevery check the server can make without a key.\n\nAn op carrying a metadata blob is metadata growth: past the quota grace window it is\n`403 error.quota.grace_locked`, and while the operator has suspended the account's quota\n`403 error.quota.suspended`. A `delete` or `trash-restore` is never refused by quota.\n\nA suspended account is refused none of these: a moderation suspension removes uploading and\nsharing, and leaves its holder every edit and delete of what they already have.\n\nA `trash-restore` the server accepts at or after the tombstone's signed `retention_until`\nis `409 error.upload.retention_elapsed`: the trash recovers an asset only within its window.",
         "operationId": "album_lifecycle_op",
         "parameters": [
           {
@@ -22816,7 +22817,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Account suspended; Quota grace expired; Quota suspended",
+            "description": "Forbidden; Quota grace expired; Quota suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -23302,7 +23303,7 @@
           "shares"
         ],
         "summary": "Register a share link the caller's client has issued.",
-        "description": "A link is metadata growth: an account past its quota grace window is refused\n`403 error.quota.grace_locked`, and one whose quota the operator suspended\n`403 error.quota.suspended`.",
+        "description": "A link is metadata growth: an account past its quota grace window is refused\n`403 error.quota.grace_locked`, and one whose quota the operator suspended\n`403 error.quota.suspended`. A suspended account is refused\n`403 error.moderation.account_suspended`.",
         "operationId": "issue_share",
         "parameters": [
           {
@@ -23401,7 +23402,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Quota grace expired; Quota exceeded; Quota suspended",
+            "description": "Forbidden; Quota grace expired; Quota exceeded; Quota suspended; Account suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",
@@ -23952,7 +23953,7 @@
             }
           },
           "403": {
-            "description": "Forbidden; Server blocked",
+            "description": "Forbidden; Server blocked; Account suspended",
             "headers": {
               "X-Capsule-Protocol-Min": {
                 "description": "The oldest protocol version this server accepts.",

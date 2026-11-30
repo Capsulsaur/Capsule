@@ -98,6 +98,7 @@ use crate::blob::{BlobError, ContentAddress};
 use crate::client_addr::ClientAddr;
 use crate::counter::{Budget, CounterContext, CounterKey, Verdict, budgets, unix_seconds};
 use crate::index::authority::{AuthorityFault, WritePrecondition};
+use crate::moderation::{self, NotActive};
 use crate::store::{
     AlbumId, AssetId, BlobRole, Clock, CommittedSet, OwnerId, StoreError, UploadId,
     UploadSessionRecord, UploadSessionStatus, UserId,
@@ -1005,19 +1006,14 @@ pub async fn create_upload(
     // ability to *write*, so refusing here — before a session exists, before a quota is charged
     // — is what keeps a suspended account from leaving half-built state behind that a
     // reinstatement would then have to reconcile.
-    let standing = moderation
-        .store()
-        .standing(&crate::store::UserId::new(uploader.as_str()))
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, %uploader, "the moderation store could not answer");
-            CreateRejection::unavailable(upload.clock())
-        })?;
-    if !standing.may_write() {
-        tracing::info!(%uploader, "an upload was refused: the account is suspended");
-        return Err(CreateRejection::AccountSuspended {
-            code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
-        });
+    match moderation::require_active(&moderation, &uploader, "open an upload session").await {
+        Ok(()) => {}
+        Err(NotActive::Suspended) => {
+            return Err(CreateRejection::AccountSuspended {
+                code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
+            });
+        }
+        Err(NotActive::Unavailable) => return Err(CreateRejection::unavailable(upload.clock())),
     }
 
     // Invariant 6, first half: this surface has no way to check an album it was not given.

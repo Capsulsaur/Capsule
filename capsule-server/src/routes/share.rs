@@ -51,6 +51,7 @@ use crate::auth::AccessToken;
 use crate::blob::ContentAddress;
 use crate::client_addr::ClientAddr;
 use crate::counter::{Budget, CounterContext, CounterKey, Verdict, budgets, unix_seconds};
+use crate::moderation::{self, ModerationContext, NotActive};
 use crate::quota::{QuotaContext, WriteClass};
 use crate::serve::BlobSource;
 use crate::share::{
@@ -212,6 +213,15 @@ pub enum IssueShareRejection {
         code: crate::problem::Code,
     },
 
+    /// The account is suspended, which refuses a new share link (design/moderation.md).
+    #[error("this account is suspended")]
+    #[problem(status = 403, title = "Account suspended")]
+    AccountSuspended {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
     /// The store could not answer.
     #[error("the share link could not be issued")]
     #[problem(status = 500, title = "Internal server error")]
@@ -220,6 +230,19 @@ pub enum IssueShareRejection {
         #[problem(extension)]
         code: crate::problem::Code,
     },
+}
+
+impl From<NotActive> for IssueShareRejection {
+    fn from(refusal: NotActive) -> Self {
+        match refusal {
+            NotActive::Suspended => Self::AccountSuspended {
+                code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
+            },
+            NotActive::Unavailable => Self::Unavailable {
+                code: error_codes::SHARE_UNAVAILABLE.into(),
+            },
+        }
+    }
 }
 
 /// Why a share request served nothing.
@@ -279,16 +302,19 @@ pub enum ShareRejection {
 ///
 /// A link is metadata growth: an account past its quota grace window is refused
 /// `403 error.quota.grace_locked`, and one whose quota the operator suspended
-/// `403 error.quota.suspended`.
+/// `403 error.quota.suspended`. A suspended account is refused
+/// `403 error.moderation.account_suspended`.
 #[kynos::post("/v1/shares", operation_id = "issue_share", tag = SharesTag)]
 pub async fn issue_share(
     Auth(credential): Auth<AccessToken>,
     Inject(share): Inject<ShareContext>,
     Inject(quota): Inject<QuotaContext>,
     Inject(activity): Inject<ActivityContext>,
+    Inject(moderation): Inject<ModerationContext>,
     Json(request): Json<IssueShareRequest>,
 ) -> Result<IssueShareReply, IssueShareRejection> {
     let owner = UserId::new(credential.user.as_str());
+    moderation::require_active(&moderation, &owner, "issue a share link").await?;
 
     if !is_opaque_id(&request.opaque_id) {
         return Err(IssueShareRejection::malformed(

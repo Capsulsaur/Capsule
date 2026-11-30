@@ -244,3 +244,188 @@ async fn the_moderation_record_requires_a_credential() {
         .await
         .assert_status(StatusCode::UNAUTHORIZED);
 }
+
+/// POST `body` to `path` as a suspended account.
+async fn suspended_post(path: &str, body: Value) -> (StatusCode, Value) {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    suspend(&fixture, None).await;
+    let response = fixture
+        .client
+        .post(path)
+        .header("authorization", &bearer)
+        .header("accept", "application/json")
+        .json(&body)
+        .send()
+        .await;
+    (response.status(), response.json())
+}
+
+#[tokio::test]
+async fn a_suspended_account_issues_no_share_link() {
+    use base64::Engine as _;
+
+    let record = payload(b'm', 64);
+    let hash = checksum(&record);
+    let (status, body) = suspended_post(
+        "/v1/shares",
+        serde_json::json!({
+            "opaque_id": "abcdef0123456789abcdef0123450001",
+            "metadata_hash": hash,
+            "serves": [hash],
+            "metadata_blob": base64::engine::general_purpose::STANDARD.encode(&record),
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], "error.moderation.account_suspended");
+}
+
+#[tokio::test]
+async fn a_suspended_account_provisions_no_drop_link() {
+    use base64::Engine as _;
+
+    let (status, body) = suspended_post(
+        "/v1/drops/links",
+        serde_json::json!({
+            "opaque_id": "abcdef0123456789abcdef0123450002",
+            "drop_pubkey": base64::engine::general_purpose::STANDARD.encode([7_u8; 32]),
+            "crypto_suite_id": capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], "error.moderation.account_suspended");
+}
+
+#[tokio::test]
+async fn a_suspended_account_adopts_no_drop() {
+    let envelope =
+        support::create_request(&Fixture::working().clock, &payload(b'd', 64), "original");
+    let (status, body) = suspended_post(
+        "/v1/drops/01937b7c-0000-7000-8000-0000000000dd/adopt",
+        serde_json::json!({
+            "asset_id": envelope["manifest_envelope"]["file_id"],
+            "album_id": envelope["album_id"],
+            "hash": envelope["hash"],
+            "size": envelope["size"],
+            "content_type": envelope["content_type"],
+            "crypto_suite_id": envelope["crypto_suite_id"],
+            "protocol_version": envelope["protocol_version"],
+            "key_mode": "derived",
+            "manifest_envelope": envelope["manifest_envelope"],
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], "error.moderation.account_suspended");
+}
+
+#[tokio::test]
+async fn a_suspended_account_mints_no_capability() {
+    let (status, body) = suspended_post(
+        &format!("/v1/albums/{}/capabilities", support::album()),
+        serde_json::json!({
+            "peer": "peer.example",
+            "member": "01937b7c-0000-7000-8000-0000000000b0",
+            "scope": "read",
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], "error.moderation.account_suspended");
+}
+
+#[tokio::test]
+async fn a_suspended_account_publishes_only_rosters_that_grant_nothing() {
+    use capsule_server::membership::MemberRole;
+    use support::{album, device, identity_header, identity_key, signed_directory_with_device};
+
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let dsk = identity_key();
+    fixture
+        .client
+        .post("/v1/auth/devices/directory")
+        .header("authorization", &bearer)
+        .header("x-capsule-identity-key", &identity_header(&dsk))
+        .body(
+            "application/cbor",
+            signed_directory_with_device(&dsk, 1, device(), &dsk, "1970-01-01T00:00:00Z"),
+        )
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    fixture
+        .client
+        .post("/v1/albums")
+        .header("authorization", &bearer)
+        .json(&serde_json::json!({ "album_id": album().as_str() }))
+        .send()
+        .await
+        .assert_status(StatusCode::CREATED);
+    let bob = "01937b7c-0000-7000-8000-0000000000b0";
+    let carol = "01937b7c-0000-7000-8000-0000000000c0";
+    let (reader, writer) = (MemberRole::Reader, MemberRole::Writer);
+    let publish = async |version: u64, members: &[(&str, MemberRole)]| {
+        let epoch = u32::try_from(version).expect("a small version");
+        let roster = support::signed_roster(&dsk, device(), &album(), version, epoch, members);
+        let response = fixture
+            .client
+            .put(&format!("/v1/albums/{}/roster", album()))
+            .header("authorization", &bearer)
+            .header("accept", "application/json")
+            .json(&serde_json::json!({ "roster_cbor": roster }))
+            .send()
+            .await;
+        (response.status(), response.json::<Value>())
+    };
+    assert_eq!(
+        publish(1, &[(bob, writer), (carol, reader)]).await.0,
+        StatusCode::OK
+    );
+    suspend(&fixture, None).await;
+
+    let dave = "01937b7c-0000-7000-8000-0000000000d0";
+    for granting in [
+        [(bob, writer), (carol, reader), (dave, reader)].as_slice(),
+        // Adding one while removing another still adds.
+        &[(dave, reader)],
+        // Raising a role grants what the account did not have.
+        &[(bob, writer), (carol, writer)],
+    ] {
+        let (status, body) = publish(2, granting).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+        assert_eq!(body["code"], "error.moderation.account_suspended");
+    }
+    // Lowering a role, removing one member, then everyone: access is only withdrawn.
+    assert_eq!(
+        publish(2, &[(bob, reader), (carol, reader)]).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(publish(3, &[(bob, reader)]).await.0, StatusCode::OK);
+    assert_eq!(publish(4, &[]).await.0, StatusCode::OK);
+    // A removed member is added back like any other.
+    assert_eq!(publish(5, &[(bob, reader)]).await.0, StatusCode::FORBIDDEN);
+}
+
+/// A standing that cannot be read admits none of them: an outage lifts no suspension.
+#[tokio::test]
+async fn an_unreachable_moderation_store_issues_no_share_link() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    fixture.moderation.set_unavailable(true);
+    fixture
+        .client
+        .post("/v1/shares")
+        .header("authorization", &bearer)
+        .header("accept", "application/json")
+        .json(&serde_json::json!({
+            "opaque_id": "abcdef0123456789abcdef0123450003",
+            "metadata_hash": checksum(b"m"),
+            "serves": [checksum(b"m")],
+        }))
+        .send()
+        .await
+        .assert_status(StatusCode::INTERNAL_SERVER_ERROR);
+}

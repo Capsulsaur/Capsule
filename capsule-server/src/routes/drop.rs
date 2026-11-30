@@ -62,6 +62,7 @@ use crate::drop::{
     Admission, DropContext, InboxEntry, LinkCaps, LinkProvisionOutcome, UploadLinkRecord, deposit,
     is_opaque_id,
 };
+use crate::moderation::{self, ModerationContext, NotActive};
 use crate::routes::upload::{STORAGE_FULL_RETRY, UNAVAILABLE_RETRY, retry_at};
 use crate::store::{
     BlobRole, Clock, OwnerId, UploadId, UploadSessionRecord, UploadSessionStatus, UserId,
@@ -312,6 +313,15 @@ pub enum LinkRejection {
         code: crate::problem::Code,
     },
 
+    /// The account is suspended, which refuses a new upload link (design/moderation.md).
+    #[error("this account is suspended")]
+    #[problem(status = 403, title = "Account suspended")]
+    AccountSuspended {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
     /// A store could not answer.
     #[error("the upload link could not be provisioned")]
     #[problem(status = 500, title = "Internal server error")]
@@ -320,6 +330,17 @@ pub enum LinkRejection {
         #[problem(extension)]
         code: crate::problem::Code,
     },
+}
+
+impl From<NotActive> for LinkRejection {
+    fn from(refusal: NotActive) -> Self {
+        match refusal {
+            NotActive::Suspended => Self::AccountSuspended {
+                code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
+            },
+            NotActive::Unavailable => Self::unavailable(),
+        }
+    }
 }
 
 /// Why a guest's chunk was refused.
@@ -613,6 +634,15 @@ pub enum AdoptRejection {
         code: crate::problem::Code,
     },
 
+    /// The account is suspended, which refuses an adoption (design/moderation.md).
+    #[error("this account is suspended")]
+    #[problem(status = 403, title = "Account suspended")]
+    AccountSuspended {
+        /// The stable catalog code.
+        #[problem(extension)]
+        code: crate::problem::Code,
+    },
+
     /// A store could not answer.
     #[error("the inbox could not be read")]
     #[problem(status = 500, title = "Internal server error")]
@@ -623,20 +653,34 @@ pub enum AdoptRejection {
     },
 }
 
+impl From<NotActive> for AdoptRejection {
+    fn from(refusal: NotActive) -> Self {
+        match refusal {
+            NotActive::Suspended => Self::AccountSuspended {
+                code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
+            },
+            NotActive::Unavailable => Self::unavailable(),
+        }
+    }
+}
+
 /// Provision an upload link.
 ///
 /// A link is metadata growth: an owner past their quota grace window is refused
 /// `403 error.quota.grace_locked`, and one whose quota the operator suspended
-/// `403 error.quota.suspended`.
+/// `403 error.quota.suspended`. A suspended account is refused
+/// `403 error.moderation.account_suspended`.
 #[kynos::post("/v1/drops/links", operation_id = "provision_link", tag = DropsTag)]
 pub async fn provision_link(
     Auth(credential): Auth<AccessToken>,
     Inject(drops): Inject<DropContext>,
     Inject(quota): Inject<crate::quota::QuotaContext>,
     Inject(activity): Inject<ActivityContext>,
+    Inject(moderation): Inject<ModerationContext>,
     Json(request): Json<ProvisionLinkRequest>,
 ) -> Result<ProvisionLinkReply, LinkRejection> {
     let owner = UserId::new(credential.user.as_str());
+    moderation::require_active(&moderation, &owner, "provision an upload link").await?;
 
     if !is_opaque_id(&request.opaque_id) {
         return Err(LinkRejection::malformed(
@@ -1355,10 +1399,12 @@ pub async fn adopt_drop(
     Inject(drops): Inject<DropContext>,
     Inject(upload): Inject<crate::upload::UploadContext>,
     Inject(attestation): Inject<crate::attestation::AttestationContext>,
+    Inject(moderation): Inject<ModerationContext>,
     Path(path): Path<DropPath>,
     Json(request): Json<AdoptRequest>,
 ) -> Result<Json<AdoptResponse>, AdoptRejection> {
     let owner = UserId::new(credential.user.as_str());
+    moderation::require_active(&moderation, &owner, "adopt a drop").await?;
 
     // `key_mode`'s closed enum (invariant 32). Checked before the claim, so a malformed request
     // does not hold a row it is going to be refused for.

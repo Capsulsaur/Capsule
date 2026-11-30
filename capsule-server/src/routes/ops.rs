@@ -46,11 +46,10 @@
 //!
 //! 1. the **bearer token** — the caller is an authenticated account, and everything below is
 //!    about that account rather than about a field in the body;
-//! 2. **standing** — a suspended account may not write, whoever the manifest names;
-//! 3. **write capability** — [`WriteAuthority::album_write_access`](crate::upload::WriteAuthority::album_write_access) answers
+//! 2. **write capability** — [`WriteAuthority::album_write_access`](crate::upload::WriteAuthority::album_write_access) answers
 //!    owner-or-writer-member for *this caller* on *this album*, and a reader, a former member and
 //!    a stranger get one indistinguishable `403`;
-//! 4. **invariant 7, both halves** — `created_by_user` must be the caller, and
+//! 3. **invariant 7, both halves** — `created_by_user` must be the caller, and
 //!    `created_by_device` must be a device in that caller's **own** published directory with an
 //!    `added_at` preceding the manifest. The account half stops a member attributing a write to
 //!    another account; the device half is the one an attacker cannot satisfy by editing a field,
@@ -105,7 +104,6 @@
 //! | `200` | kept, and now **static**. The retired handler picked its status at run time with `StatusCode::from_u16(result.status)`, which is why salvo-oapi could describe no responses at all and spargen refused the operation outright — and the value was unconditionally `200` every time |
 //! | `400` (envelope, action, amk) | kept, each with its own `error.*` code |
 //! | `403 error.upload.album_access_denied` | kept, and it now also answers an asset that is not the caller's — one value, because the asset id is client-chosen |
-//! | `403 error.moderation.account_suspended` | **added.** A suspension removes the ability to write and a lifecycle op is a write; `POST /v1/upload` refused one from the start and this surface did not, which stopped being merely inconsistent once lifecycle writes were open to every writer member and not only the owner |
 //! | `409 error.upload.stale_revival` | kept — invariant 17, the status this surface exists to be able to give |
 //! | `401` | kept, and now the framework's |
 //! | `500` | kept |
@@ -252,20 +250,6 @@ pub enum OpRejection {
         code: crate::problem::Code,
     },
 
-    /// The account is suspended.
-    ///
-    /// The same status, code and reasoning as `POST /v1/upload`'s: a suspension removes the
-    /// ability to *write*, and a lifecycle op is a write. Distinct from the quota `403` and from
-    /// the permission one because the three send a client to three different screens, which is
-    /// what design/moderation.md asks a structured code for.
-    #[error("this account is suspended and cannot write")]
-    #[problem(status = 403, title = "Account suspended")]
-    AccountSuspended {
-        /// The stable catalog code.
-        #[problem(extension)]
-        code: crate::problem::Code,
-    },
-
     /// The account is past its grace window, and this write would grow stored metadata.
     ///
     /// Never returned for a `delete` or a `trash-restore`: a user must be able to delete their
@@ -312,6 +296,9 @@ pub enum OpRejection {
 /// `403 error.quota.grace_locked`, and while the operator has suspended the account's quota
 /// `403 error.quota.suspended`. A `delete` or `trash-restore` is never refused by quota.
 ///
+/// A suspended account is refused none of these: a moderation suspension removes uploading and
+/// sharing, and leaves its holder every edit and delete of what they already have.
+///
 /// A `trash-restore` the server accepts at or after the tombstone's signed `retention_until`
 /// is `409 error.upload.retention_elapsed`: the trash recovers an asset only within its window.
 #[kynos::post(
@@ -324,7 +311,6 @@ pub async fn apply_op(
     Inject(upload): Inject<UploadContext>,
     Inject(attestation): Inject<AttestationContext>,
     Inject(quota): Inject<crate::quota::QuotaContext>,
-    Inject(moderation): Inject<crate::moderation::ModerationContext>,
     Path(path): Path<AlbumPath>,
     Json(request): Json<OpRequest>,
 ) -> Result<Json<OpResponse>, OpRejection> {
@@ -356,25 +342,6 @@ pub async fn apply_op(
             error_codes::UPLOAD_ENVELOPE_MISMATCH,
             "created_by_user is not the authenticated caller",
         ));
-    }
-
-    // Account standing, on the seam `POST /v1/upload` uses and for the same reason: a
-    // suspension removes the ability to write, and a lifecycle op is a write — the only one that
-    // never moves blob bytes, which is exactly why it was easy to miss. Checked before the
-    // authority, before the quota and before anything is stored.
-    let standing = moderation
-        .store()
-        .standing(&crate::store::UserId::new(caller.as_str()))
-        .await
-        .map_err(|error| {
-            tracing::error!(%error, %caller, "the moderation store could not answer");
-            OpRejection::unavailable()
-        })?;
-    if !standing.may_write() {
-        tracing::info!(%caller, "a lifecycle write was refused: the account is suspended");
-        return Err(OpRejection::AccountSuspended {
-            code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
-        });
     }
 
     // Invariant 6, the half only the authority can answer — and the namespace the op is filed

@@ -359,6 +359,44 @@ impl ModerationContext {
     }
 }
 
+/// Why [`require_active`] did not admit a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotActive {
+    /// The account is suspended: `403 error.moderation.account_suspended`.
+    Suspended,
+    /// The standing could not be read. Refused, never admitted: an outage read as "not
+    /// suspended" would lift every suspension for as long as it lasted.
+    Unavailable,
+}
+
+/// Admit `user` to `doing` only while their standing is active.
+///
+/// The one gate for what a suspension removes (design/moderation.md, S1): an upload session, a
+/// share link, an upload link, a roster that adds a member or raises a role, a drop adoption and
+/// a federation capability. Everything else is admitted to a suspended account, deletes above
+/// all, so no other surface asks.
+///
+/// # Errors
+///
+/// [`NotActive`].
+pub async fn require_active(
+    moderation: &ModerationContext,
+    user: &UserId,
+    doing: &'static str,
+) -> Result<(), NotActive> {
+    match moderation.store().standing(user).await {
+        Ok(standing) if standing.may_write() => Ok(()),
+        Ok(_) => {
+            tracing::info!(%user, doing, "refused: the account is suspended");
+            Err(NotActive::Suspended)
+        }
+        Err(error) => {
+            tracing::error!(%error, %user, doing, "the moderation store could not answer");
+            Err(NotActive::Unavailable)
+        }
+    }
+}
+
 pub mod conformance;
 pub mod postgres;
 
