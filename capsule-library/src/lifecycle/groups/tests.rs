@@ -37,7 +37,7 @@ fn album_group_assertion_op_is_amk_sealed_and_opaque() {
         .unwrap();
     assert_eq!(opened.group_id, invite.group_id);
     assert_eq!(opened.name(), Some("Summer-Roadtrip-Secret"));
-    assert!(opened.verify(&ws.user_ik_public()));
+    assert!(opened.verify(&album, &ws.user_ik_public()));
 
     // A non-member workspace (different account → different album keys) cannot open it: it
     // does not even hold the album, which is exactly why a stranger can never inject.
@@ -180,7 +180,7 @@ fn a_group_operation_must_be_signed_by_the_albums_writer() {
     let mut unsigned = signed.clone();
     unsigned.signature = None;
     let mut by_another = signed.clone();
-    by_another.sign(&HybridSigningKey::generate());
+    by_another.sign(&album, &HybridSigningKey::generate());
     let mut altered = signed.clone();
     altered.group_id = uuid::Uuid::now_v7();
     for (assertion, accepted) in [
@@ -240,26 +240,30 @@ fn a_merge_refuses_an_assertion_its_writer_did_not_sign() {
     assert_eq!(alice.album_group_assertion(&b_album), Some(&signed));
 }
 
-/// An assertion a merge changed is signed again when it is emitted, so it opens elsewhere.
+/// An assertion a merge changed is signed again when it is emitted, so it opens elsewhere. Only
+/// one signed for the same album merges.
 #[test]
 fn an_assertion_merged_into_is_signed_again_when_emitted() {
-    let (alice_lib, bob_lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
-    let mut alice = fast_workspace(alice_lib.path());
-    let mut bob = fast_workspace(bob_lib.path());
-    let a_album = alice.create_album("Alice").unwrap();
-    let b_album = bob.create_album("Bob").unwrap();
-    let invite = alice
-        .create_album_group(a_album, "Trip", "alice.tld")
-        .unwrap();
-    bob.join_album_group(b_album, &invite, "bob.tld").unwrap();
-    let theirs = bob.album_group_assertion(&b_album).unwrap().clone();
-    alice
-        .merge_album_group_assertion(a_album, &theirs, &bob.user_ik_public())
-        .unwrap();
-    let wire = alice.seal_album_group_op(&a_album).unwrap();
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("A").unwrap();
+    let other = ws.create_album("B").unwrap();
+    ws.create_album_group(album, "Trip", "a.tld").unwrap();
+    let author = ws.user_ik_public();
+
+    let mut later = ws.album_group_assertion(&album).unwrap().clone();
+    later.rename("Voyage", "2999-01-01T00:00:00Z", uuid::Uuid::now_v7());
+    later.sign(&other, &ws.account.user_ik);
     assert!(
-        alice
-            .open_album_group_op(&a_album, &wire, &alice.user_ik_public())
-            .is_ok()
+        ws.merge_album_group_assertion(album, &later, &author)
+            .is_err()
     );
+    later.sign(&album, &ws.account.user_ik);
+    assert!(
+        ws.merge_album_group_assertion(album, &later, &author)
+            .unwrap()
+    );
+    let wire = ws.seal_album_group_op(&album).unwrap();
+    let opened = ws.open_album_group_op(&album, &wire, &author).unwrap();
+    assert_eq!(opened.name(), Some("Voyage"));
 }

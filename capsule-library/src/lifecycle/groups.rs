@@ -48,7 +48,7 @@ impl Workspace {
                 unknown: Default::default(),
             }],
         );
-        assertion.sign(&self.account.user_ik);
+        assertion.sign(&album_id, &self.account.user_ik);
         self.group_assertions.insert(album_id, assertion);
         tracing::info!(%group_id, "album-group: created");
         Ok(AlbumGroupInvite {
@@ -81,7 +81,7 @@ impl Workspace {
             now_rfc3339(),
             self.account.device.device_id,
         );
-        assertion.sign(&self.account.user_ik);
+        assertion.sign(&album_id, &self.account.user_ik);
         self.group_assertions.insert(album_id, assertion);
         tracing::info!("album-group: joined");
         Ok(())
@@ -100,7 +100,7 @@ impl Workspace {
             .group_assertions
             .get_mut(&album_id)
             .expect("assertion present above");
-        assertion.sign(&self.account.user_ik);
+        assertion.sign(&album_id, &self.account.user_ik);
         Ok(())
     }
 
@@ -166,7 +166,7 @@ impl Workspace {
         let amk = Amk::from_bytes(album.amks[&album.current_epoch]);
         let mut emitted = assertion.clone();
         if emitted.signature.is_none() {
-            emitted.sign(&self.account.user_ik);
+            emitted.sign(album_id, &self.account.user_ik);
         }
         let plaintext =
             cbor::to_canonical_vec(&emitted).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
@@ -240,7 +240,7 @@ fn require_signed(
     assertion: &AlbumGroupAssertion,
     author: &HybridVerifyingKey,
 ) -> Result<()> {
-    if assertion.verify(author) {
+    if assertion.verify(album_id, author) {
         return Ok(());
     }
     tracing::warn!(%album_id, "album-group: assertion does not verify; refused");

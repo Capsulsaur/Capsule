@@ -107,6 +107,12 @@ impl Eq for AlbumGroupAssertion {}
 impl<'de> Deserialize<'de> for AlbumGroupAssertion {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         let mut m = OpenMap::deserialize("album-group assertion", d)?;
+        // Signed but not stored (`signing_bytes`): a stored one would sign under the same name.
+        if m.contains("album_id") {
+            return Err(serde::de::Error::custom(
+                "an album-group assertion does not carry its album id",
+            ));
+        }
         Ok(Self {
             group_id: m.take("group_id")?,
             group_name: m.take("group_name")?,
@@ -122,6 +128,7 @@ impl<'de> Deserialize<'de> for AlbumGroupAssertion {
 /// `signature` field's presence.
 #[derive(Serialize)]
 struct AssertionSigningView<'a> {
+    album_id: &'a Uuid,
     group_id: &'a Uuid,
     group_name: &'a Lww<String>,
     member_hint: &'a [MemberHint],
@@ -152,8 +159,12 @@ impl AlbumGroupAssertion {
     }
 
     /// The canonical bytes the signature covers (everything except `signature`).
-    pub fn signing_bytes(&self) -> Vec<u8> {
+    ///
+    /// `album_id` is the album that carries the assertion. It is signed but not stored: the reader
+    /// supplies the album it read the assertion from, so one signed for another album does not verify.
+    pub fn signing_bytes(&self, album_id: &Uuid) -> Vec<u8> {
         cbor::to_canonical_vec(&AssertionSigningView {
+            album_id,
             group_id: &self.group_id,
             group_name: &self.group_name,
             member_hint: &self.member_hint,
@@ -164,15 +175,15 @@ impl AlbumGroupAssertion {
 
     /// Sign the assertion with the author's identity key, setting `signature`. Re-signable after
     /// a mutation (a rename or hint merge) — the caller clears and re-signs.
-    pub fn sign(&mut self, ik: &HybridSigningKey) {
+    pub fn sign(&mut self, album_id: &Uuid, ik: &HybridSigningKey) {
         self.signature = None;
-        self.signature = Some(ik.sign(&self.signing_bytes()));
+        self.signature = Some(ik.sign(&self.signing_bytes(album_id)));
     }
 
     /// Verify the assertion's signature against the author's identity public key.
-    pub fn verify(&self, ik_public: &HybridVerifyingKey) -> bool {
+    pub fn verify(&self, album_id: &Uuid, ik_public: &HybridVerifyingKey) -> bool {
         match &self.signature {
-            Some(sig) => ik_public.verify(&self.signing_bytes(), sig),
+            Some(sig) => ik_public.verify(&self.signing_bytes(album_id), sig),
             None => false,
         }
     }

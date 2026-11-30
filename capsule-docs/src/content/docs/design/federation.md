@@ -80,7 +80,7 @@ AlbumGroupAssertion {
 ```
 
 - **AA3.** There is **no shared mutable group object**; the group is the union of per-album assertions.
-- **AA4.** The contributor signs the assertion with its identity key and seals it under the album's AMK as a group assertion ([](/design/cryptography/encryption/#metadata-blob-wire-format)). A reader verifies that signature both when it opens the operation and when it merges the assertion, and refuses one that is absent or invalid. A merged assertion is signed again by whoever emits it.
+- **AA4.** The contributor signs the assertion, together with the id of the album that carries it, with its identity key and seals it under the album's AMK as a group assertion ([](/design/cryptography/encryption/#metadata-blob-wire-format)). A reader verifies that signature both when it opens the operation and when it merges the assertion, and refuses one that is absent or invalid. A merged assertion is signed again by whoever emits it.
 
 ### Membership and Rendering
 

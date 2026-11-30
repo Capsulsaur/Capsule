@@ -44,16 +44,20 @@ fn assertion_signs_and_verifies_and_tamper_is_caught() {
     let gid = mint_group_id(TestIds::new(113).ids());
     let mut a = AlbumGroupAssertion::new(gid, "Trip", "2026-07-10T10:00:00Z", dev(1), vec![]);
     assert!(
-        !a.verify(&ik.verifying_key()),
+        !a.verify(&dev(8), &ik.verifying_key()),
         "unsigned assertion does not verify"
     );
-    a.sign(&ik);
-    assert!(a.verify(&ik.verifying_key()));
+    a.sign(&dev(8), &ik);
+    assert!(a.verify(&dev(8), &ik.verifying_key()));
+    assert!(
+        !a.verify(&dev(9), &ik.verifying_key()),
+        "an assertion verifies only in the album it was signed for"
+    );
     // A rename mutates the covered bytes: the stale signature must no longer verify.
     a.rename("Renamed", "2026-07-10T11:00:00Z", dev(1));
-    assert!(!a.verify(&ik.verifying_key()));
-    a.sign(&ik);
-    assert!(a.verify(&ik.verifying_key()));
+    assert!(!a.verify(&dev(8), &ik.verifying_key()));
+    a.sign(&dev(8), &ik);
+    assert!(a.verify(&dev(8), &ik.verifying_key()));
     assert_eq!(a.name(), Some("Renamed"));
 }
 
@@ -123,7 +127,7 @@ fn merge_unions_hints_and_refuses_a_different_group() {
 fn signing_bytes_commit_to_group_facts() {
     let gid = mint_group_id(TestIds::new(117).ids());
     let a = AlbumGroupAssertion::new(gid, "Secret-Trip", "2026-07-10T10:00:00Z", dev(1), vec![]);
-    let bytes = a.signing_bytes();
+    let bytes = a.signing_bytes(&dev(8));
     assert!(
         bytes.windows(11).any(|w| w == b"Secret-Trip"),
         "signing bytes commit to the group name"
@@ -414,11 +418,20 @@ proptest! {
             unknown: BTreeMap::new(),
         };
         let plain = AlbumGroupAssertion::new(dev(7), "Trip", "2026-07-10T10:00:00Z", dev(1), vec![hint]);
-        let view: Value = cbor::from_slice(&plain.signing_bytes()).unwrap();
+        let view: Value = cbor::from_slice(&plain.signing_bytes(&dev(8))).unwrap();
         let signed_bytes = from_newer_writer(&view, &unknown, &["member_hint"]);
         let signature: Value =
             cbor::from_slice(&cbor::to_canonical_vec(&ik.sign(&signed_bytes)).unwrap()).unwrap();
-        let signed: Value = cbor::from_slice(&signed_bytes).unwrap();
+        let mut signed: Value = cbor::from_slice(&signed_bytes).unwrap();
+        let with_album = cbor::to_canonical_vec(&signed).unwrap();
+        prop_assert!(
+            cbor::from_slice::<AlbumGroupAssertion>(&with_album).is_err(),
+            "the album id is signed, never stored"
+        );
+        // What is stored is what is signed, less the album id.
+        if let Value::Map(entries) = &mut signed {
+            entries.retain(|(key, _)| key.as_text() != Some("album_id"));
+        }
         let wire = from_newer_writer(
             &signed,
             &BTreeMap::from([("signature".to_owned(), signature)]),
@@ -426,8 +439,8 @@ proptest! {
         );
 
         let received: AlbumGroupAssertion = cbor::from_slice(&wire).unwrap();
-        prop_assert_eq!(&received.signing_bytes(), &signed_bytes);
-        prop_assert!(received.verify(&ik.verifying_key()));
+        prop_assert_eq!(&received.signing_bytes(&dev(8)), &signed_bytes);
+        prop_assert!(received.verify(&dev(8), &ik.verifying_key()));
         prop_assert_eq!(cbor::to_canonical_vec(&received).unwrap(), wire);
         let mut merged = plain;
         prop_assert!(merged.merge(&received));
@@ -437,6 +450,6 @@ proptest! {
         );
         let mut stripped = received;
         stripped.unknown.clear();
-        prop_assert!(!stripped.verify(&ik.verifying_key()));
+        prop_assert!(!stripped.verify(&dev(8), &ik.verifying_key()));
     }
 }
