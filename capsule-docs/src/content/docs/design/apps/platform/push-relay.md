@@ -158,6 +158,6 @@ Relay down costs timeliness only.
 
 ## Open Decisions
 
-1. Accept ADR-0033 at all; `none` plus UnifiedPush is the alternative.
+1. Decided: ADR-0033 is accepted.
 2. Hide the server's address from the relay with Oblivious HTTP ([RFC 9458](https://www.rfc-editor.org/rfc/rfc9458)). Not proposed for the first release.
 3. Hosting: Workers or a VM, after measurement.

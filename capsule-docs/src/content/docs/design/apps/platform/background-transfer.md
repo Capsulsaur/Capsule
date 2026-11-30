@@ -136,5 +136,5 @@ Later it may be a trigger: a download-only job, then a bounded seal into `stagin
 
 ## Open Decisions
 
-1. Upload capability as a PostgreSQL row (proposed) or a signed stateless token. The row revokes at once.
+1. Decided: the upload capability is a PostgreSQL row, which revokes at once.
 2. Staging quota and the 64-task cap: to measure.

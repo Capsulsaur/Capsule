@@ -27,6 +27,16 @@ Goals, all **to measure**; p95, parity phone, rung held by the server. RTT is th
 
 ## Ladder
 
+| Term          | Is                                                        | Shown                                     | Stored as                          |
+| ------------- | --------------------------------------------------------- | ----------------------------------------- | ---------------------------------- |
+| **LQIP**      | A 32-byte placeholder ([](/design/thumbnails/#lqip))      | At once, in any cell, before any fetch    | A field of the metadata            |
+| **Thumbnail** | A small image of one asset, for a **cell** among others   | Grids, filmstrips, pickers, map pins      | Its own blob, always fetched whole |
+| **Preview**   | A screen-sized image of one asset, for the **open photo** | The viewer, and the first step of zooming | Its own blob, fetched on opening   |
+| **Original**  | The captured file                                         | Zoom past the preview, export             | Its own blob                       |
+
+- **L1.** A grid MUST NOT fetch a Preview to fill a cell, and a Preview is never called a thumbnail.
+- **L2.** No Thumbnail has a long edge under 200 px: the LQIP serves anything smaller, without a fetch.
+
 Rungs are derived from what is drawn, as _cell px = points × scale_, long edge = short edge × aspect for an aspect-fill crop (4:3 assumed). Surfaces below are assumptions, **to measure**.
 
 | Surface (assumed)     | Cell              | Pixels drawn | Long edge needed |
@@ -38,13 +48,13 @@ Rungs are derived from what is drawn, as _cell px = points × scale_, long edge 
 | Mac or iPad viewer    | 1512 × 982 pt @2x | 3024 × 1964  | 3024             |
 | tvOS, web viewer      | 4K                | 3840 × 2160  | 3840             |
 
-| Rung        | Long edge (proposed) | Format                                    | Serves                        | Today             |
-| ----------- | -------------------- | ----------------------------------------- | ----------------------------- | ----------------- |
-| LQIP        | —                    | In metadata                               | First frame                   | Built             |
-| Thumbnail S | 320                  | AVIF, whole blob                          | Dense grids, overview         | 256 px            |
-| Thumbnail L | 640                  | AVIF, whole blob                          | 3-column and large tiles      | Absent            |
-| Preview     | 3072                 | JXL, progressive; AVIF for no JXL decoder | Viewer, first zoom step       | Source resolution |
-| Original    | Source               | As captured                               | Zoom past the preview, export | Built             |
+| Rung          | Long edge (proposed) | Format                                    | Serves                        | Today             |
+| ------------- | -------------------- | ----------------------------------------- | ----------------------------- | ----------------- |
+| LQIP          | —                    | In metadata                               | First frame                   | Built             |
+| Thumbnail 320 | 320                  | AVIF, whole blob                          | Dense grids, overview         | 256 px            |
+| Thumbnail 640 | 640                  | AVIF, whole blob                          | 3-column and large tiles      | Absent            |
+| Preview       | 3072                 | JXL, progressive; AVIF for no JXL decoder | Viewer, first zoom step       | Source resolution |
+| Original      | Source               | As captured                               | Zoom past the preview, export | Built             |
 
 - Today's 256 px rung is below every assumed grid above. A rung that #1395 does not show winning is dropped.
 - **Thumbnails are the smallest that pass a fixed quality floor** (to measure), target one STREAM chunk: 65,520 plaintext bytes. They are always fetched whole and address-checked before decode, so they need no cuts.
@@ -159,6 +169,6 @@ trait FfiFrameListener { fn wake(&self, surface: u64); } // no data; any thread
 
 ## Open Decisions
 
-1. `cuts` in the manifest (proposed) before the format freeze, or no progressive rendering at all.
-2. Rung sizes, and whether Thumbnail L earns its bytes ([#1395](https://github.com/Capsulsaurus/Capsule/issues/1395)).
+1. Decided: `cuts` is reserved in the manifest before the format freeze, and nothing is drawn progressively without it.
+2. Rung sizes, and whether Thumbnail 640 earns its bytes ([#1395](https://github.com/Capsulsaurus/Capsule/issues/1395)).
 3. Whether Rawshift exposes flush and poll; without flush, cuts give nothing.
