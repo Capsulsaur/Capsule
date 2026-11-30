@@ -119,7 +119,7 @@ use crate::attestation::AttestationContext;
 use crate::auth::AccessToken;
 use crate::blob::ContentAddress;
 use crate::index::authority::{AuthorityFault, WritePrecondition};
-use crate::index::{LifecycleOp, OpAction, OpBlob, OpOutcome};
+use crate::index::{FeedPosition, LifecycleOp, OpAction, OpBlob, OpOutcome};
 use crate::ledger::LedgerEvent;
 use crate::store::{AlbumId, AssetId, OwnerId};
 use crate::upload::envelope::{GateContext, GateReject, ManifestEnvelope, check_op};
@@ -166,7 +166,9 @@ pub struct OpRequest {
 pub struct OpResponse {
     /// The asset the op chained onto.
     pub asset_id: String,
-    /// The feed position it occupies. On a replay, the position the *first* application took.
+    /// The feed position it occupies, in the numbers the caller's feed of the album carries: the
+    /// owner's own sequence for the owner, the album's for a member. On a replay, the position
+    /// the *first* application took.
     pub sync_seq: u64,
     /// The action that was applied.
     pub action: String,
@@ -546,14 +548,25 @@ pub async fn apply_op(
     // What the write committed, for the rebuild that has to reproduce its sequence number. A
     // replay records it too: the client is retrying because an answer was lost, which is exactly
     // when this entry may have been lost with it.
-    if let OpOutcome::Applied { sync_seq, .. } | OpOutcome::Replayed { sync_seq } = &outcome {
+    let position = match &outcome {
+        OpOutcome::Applied { row, .. } => row.position(),
+        OpOutcome::Replayed {
+            sync_seq,
+            album_seq,
+        } => Some(FeedPosition {
+            owner: *sync_seq,
+            album: *album_seq,
+        }),
+        _ => None,
+    };
+    if let Some(position) = position {
         ledger_committed(
             &attestation,
             &owner,
             &asset_id,
             op_action,
             manifest_hash,
-            *sync_seq,
+            position,
             now,
         )
         .await;
@@ -562,17 +575,13 @@ pub async fn apply_op(
     let asset_id = request.manifest_envelope.file_id.clone();
     let action_wire = op_action.as_str().to_owned();
     match outcome {
-        OpOutcome::Applied { sync_seq, .. } => Ok(Json(OpResponse {
+        OpOutcome::Applied { .. } | OpOutcome::Replayed { .. } => Ok(Json(OpResponse {
             asset_id,
-            sync_seq,
+            sync_seq: position
+                .ok_or_else(OpRejection::unavailable)?
+                .told_to(caller.as_str() == owner.as_str()),
             action: action_wire,
-            replayed: false,
-        })),
-        OpOutcome::Replayed { sync_seq } => Ok(Json(OpResponse {
-            asset_id,
-            sync_seq,
-            action: action_wire,
-            replayed: true,
+            replayed: matches!(outcome, OpOutcome::Replayed { .. }),
         })),
         OpOutcome::StaleChain { head } => Err(OpRejection::StaleRevival {
             chain_head: head.map(|hash| hash.to_hex()),
@@ -630,13 +639,14 @@ fn lifecycle_event(
     asset_id: &AssetId,
     action: OpAction,
     manifest_hash: Hash32,
-    sync_seq: Option<u64>,
+    position: Option<FeedPosition>,
 ) -> LedgerEvent {
     LedgerEvent::Lifecycle {
         asset_id: asset_id.as_str().to_owned(),
         action: action.as_str().to_owned(),
         manifest_hash: Some(manifest_hash),
-        sync_seq,
+        sync_seq: position.map(|position| position.owner),
+        album_seq: position.map(|position| position.album),
     }
 }
 
@@ -652,13 +662,13 @@ async fn ledger_committed(
     asset_id: &AssetId,
     action: OpAction,
     manifest_hash: Hash32,
-    sync_seq: u64,
+    position: FeedPosition,
     now: jiff::Timestamp,
 ) {
-    let event = lifecycle_event(asset_id, action, manifest_hash, Some(sync_seq));
+    let event = lifecycle_event(asset_id, action, manifest_hash, Some(position));
     if let Err(error) = attestation.append_to_ledger(owner, event, now).await {
         tracing::error!(
-            %error, %owner, asset = %asset_id, sync_seq,
+            %error, %owner, asset = %asset_id, sync_seq = position.owner,
             "the owner ledger could not record a lifecycle write that committed; \
              a rebuild will not be able to prove this owner's sequence"
         );

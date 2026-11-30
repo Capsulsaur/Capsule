@@ -254,7 +254,7 @@ impl Server {
             )
             .await
             .expect("the index records");
-        let BlobOutcome::Recorded { minted, .. } = outcome else {
+        let BlobOutcome::Recorded { minted, row } = outcome else {
             panic!("recording answered {outcome:?}");
         };
         if !crash {
@@ -264,6 +264,7 @@ impl Server {
                     upload_id: upload,
                     asset_id: asset.as_str().to_owned(),
                     sync_seq: minted,
+                    album_seq: minted.and(row.album_seq),
                     receipt: None,
                 },
             )
@@ -337,6 +338,7 @@ impl Server {
             action: action.as_str().to_owned(),
             manifest_hash: Some(manifest_hash),
             sync_seq,
+            album_seq: sync_seq,
         };
         self.append(owner, event(None)).await;
         if !chains {
@@ -1142,6 +1144,7 @@ async fn refused_restore(server: &Server, owner: &OwnerId, asset: &AssetId, late
                 action: OpAction::TrashRestore.as_str().to_owned(),
                 manifest_hash: Some(manifest_hash),
                 sync_seq: None,
+                album_seq: None,
             },
             late,
             &server.signer,
@@ -1260,6 +1263,7 @@ fn purge_entry(asset: &AssetId) -> LedgerEvent {
         action: PURGE.to_owned(),
         manifest_hash: None,
         sync_seq: None,
+        album_seq: None,
     }
 }
 
@@ -1271,6 +1275,7 @@ fn purged_entry(asset: &AssetId, purge_seq: u64) -> LedgerEvent {
         action: PURGED.to_owned(),
         manifest_hash: None,
         sync_seq: Some(purge_seq),
+        album_seq: None,
     }
 }
 
@@ -1523,6 +1528,8 @@ fn only_facts_a_rebuild_can_reconstruct_are_compared() {
         sync_seq: Some(1),
         chain_head: None,
         named: None,
+        album_first_seq: None,
+        album_seq: None,
         amk_version: 0,
         superseded: Vec::new(),
         hold: None,
@@ -1718,4 +1725,54 @@ async fn a_rebuilt_row_holds_the_original_its_manifest_names() {
     assert_eq!(rebuilt.named, live.named);
     assert_eq!(rebuilt.blobs, live.blobs);
     assert!(rebuilt.blobs.iter().all(|blob| blob.address != other));
+}
+
+/// A rebuilt row comes back at its own number in both sequences, and the next publication in its
+/// album takes the album's next: what the owner published elsewhere moves only the owner's.
+#[tokio::test]
+async fn a_rebuilt_row_keeps_its_number_in_both_sequences() {
+    let server = Server::new();
+    let alice = owner("alice");
+    let first = server.publish(&alice, "first", false).await;
+    // Something in another album, which this ledger says nothing about.
+    let elsewhere = AssetId::new("elsewhere");
+    server
+        .index
+        .reserve(PendingAsset {
+            asset_id: elsewhere.clone(),
+            owner_id: alice.clone(),
+            album_id: AlbumId::new("another-album"),
+            protocol_version: "2026-01-01".to_owned(),
+            crypto_suite_id: 1,
+            created_at: at(),
+        })
+        .await
+        .expect("reserve");
+    for role in [BlobRole::Provenance, BlobRole::Metadata] {
+        let blob = crate::index::conformance::blob(role, role.as_str());
+        server
+            .index
+            .record_blob(&elsewhere, blob)
+            .await
+            .expect("record");
+    }
+    let second = server.publish(&alice, "second", false).await;
+
+    let empty = Arc::new(InMemoryAssetIndex::new());
+    rebuild(&server.rebuild_into(empty.clone()), Mode::Apply)
+        .await
+        .expect("a pass");
+    let position = async |id: &AssetId| {
+        empty
+            .read(id)
+            .await
+            .expect("read")
+            .and_then(|row| row.position())
+            .map(|at| (at.owner, at.album))
+    };
+    assert_eq!(position(&first).await, Some((1, 1)));
+    assert_eq!(position(&second).await, Some((3, 2)));
+    assert_eq!(empty.head_seq(&alice).await.expect("head"), 3);
+    let album = AlbumId::new(ALBUM);
+    assert_eq!(empty.album_head_seq(&alice, &album).await.expect("head"), 2);
 }

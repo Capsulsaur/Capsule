@@ -124,9 +124,9 @@ pub struct SyncQuery {
     pub page_size: Option<u32>,
     /// One album's page rather than the caller's own feed.
     ///
-    /// For the album's owner or any account on its current roster. Positions are the owner's
-    /// sequence numbers filtered to the album, and the cursor is bound to `(caller, album)`, so
-    /// it cannot be presented on the caller's own feed or on another album. Absent: the caller's
+    /// For the album's owner or any account on its current roster. Positions are the album's own
+    /// sequence numbers, which nothing outside the album consumes, and the cursor is bound to
+    /// `(caller, album)`, so it cannot be presented on the caller's own feed or on another album. Absent: the caller's
     /// own library, as before.
     pub album_id: Option<String>,
 }
@@ -174,8 +174,9 @@ pub struct SyncEntry {
     /// The album's pinned protocol date. A client refuses an entry above its own maximum
     /// rather than applying it partially.
     pub protocol_version: String,
-    /// The entry's position. Strictly increasing within a page, and therefore within any album
-    /// the page touches.
+    /// The entry's position: the owner's sequence number on the owner's own feed, the album's on
+    /// an album page. Strictly increasing within a page, and therefore within any album the page
+    /// touches; the two numberings are not comparable.
     pub sync_seq: u64,
     /// What this is to the client that asked.
     pub change: WireChangeKind,
@@ -234,7 +235,7 @@ pub struct SyncPageResponse {
     pub next_cursor: String,
     /// Whether the server holds changes beyond this page.
     ///
-    /// Answered from the owner's high-water mark rather than by fetching one more entry, so a
+    /// Answered from the feed's high-water mark rather than by fetching one more entry, so a
     /// caught-up client is told so without paying for a page it will not receive.
     pub has_more: bool,
 }
@@ -640,7 +641,7 @@ async fn peer_album_access(
 /// # A member's page starts at the album's beginning, not at their `granted_epoch` (#525)
 ///
 /// Deliberately. The membership's `granted_epoch` is an AMK epoch, and nothing maps it to a feed
-/// position: positions are the owner's sequence numbers, and the only epoch a row carries is the
+/// position: positions are the album's sequence numbers, and the only epoch a row carries is the
 /// one its *latest* manifest was written under, so "entries at or after the grant" would hide an
 /// old asset until somebody next touched it. More to the point, hiding them is not what the
 /// album's history policy asks for under either setting ([MLS — History Delivery]): *full

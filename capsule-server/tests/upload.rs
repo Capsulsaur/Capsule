@@ -3437,7 +3437,8 @@ async fn recover_past_the_commit(died: DiedAfter) {
         assert_eq!(
             custody.resolution,
             Resolution::Indexed {
-                sync_seq: row_after.sync_seq
+                sync_seq: row_after.sync_seq,
+                album_seq: row_after.album_seq,
             },
             "every custody entry for the upload pairs with the index write: {after:?}"
         );

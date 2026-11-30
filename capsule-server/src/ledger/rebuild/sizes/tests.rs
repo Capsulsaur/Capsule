@@ -229,6 +229,7 @@ async fn apply_repairs_only_zero_sizes_and_a_rerun_finds_nothing() {
                     })
                     .collect(),
                 sync_seq: None,
+                album_seq: None,
                 ..row.clone()
             })
             .collect::<Vec<_>>()

@@ -46,9 +46,9 @@ use sea_orm::{
 use super::authority::{AuthorityFault, WritePrecondition};
 use super::{
     AssetIndex, AssetRow, AssetState, BlobOutcome, BlobRecord, BlobRef, BlobReference, Custody,
-    FeedEntry, HoldOutcome, IndexFuture, LifecycleOp, NamedBlobs, OpAction, OpOutcome,
-    PendingAsset, PurgeOutcome, Receipted, Reservation, RestoreOutcome, ServingHold, SizeRepair,
-    create_epoch, entry_for, is_singular, set_singular,
+    FeedEntry, FeedPosition, HoldOutcome, IndexFuture, LifecycleOp, NamedBlobs, OpAction,
+    OpOutcome, PendingAsset, PurgeOutcome, Receipted, Reservation, RestoreOutcome, Sequence,
+    ServingHold, SizeRepair, create_epoch, entry_for, is_singular, set_singular,
 };
 use crate::attestation;
 use crate::blob::ContentAddress;
@@ -183,7 +183,7 @@ fn size_from(value: i64) -> Result<u64, StoreError> {
 
 /// Every column of `assets`, in the order every `SELECT` below lists them.
 const ASSET_COLUMNS: &str = "asset_id, owner_id, album_id, protocol_version, crypto_suite_id, \
-                             state, hold, sync_seq, first_seq, chain_head, amk_version, \
+                             state, hold, sync_seq, first_seq, album_seq, album_first_seq, chain_head, amk_version, \
                              named_original, named_metadata, \
                              retention_until, created_at, updated_at";
 
@@ -232,6 +232,8 @@ fn asset_without_collections(row: &sea_orm::QueryResult) -> Result<AssetRow, Sto
     let hold: Option<String> = row.try_get("", "hold").map_err(&column)?;
     let sync_seq: Option<i64> = row.try_get("", "sync_seq").map_err(&column)?;
     let first_seq: Option<i64> = row.try_get("", "first_seq").map_err(&column)?;
+    let album_seq: Option<i64> = row.try_get("", "album_seq").map_err(&column)?;
+    let album_first_seq: Option<i64> = row.try_get("", "album_first_seq").map_err(&column)?;
     let chain_head: Option<Vec<u8>> = row.try_get("", "chain_head").map_err(&column)?;
     let amk_version: i64 = row.try_get("", "amk_version").map_err(&column)?;
     let named_original: Option<String> = row.try_get("", "named_original").map_err(&column)?;
@@ -251,6 +253,8 @@ fn asset_without_collections(row: &sea_orm::QueryResult) -> Result<AssetRow, Sto
         blobs: Vec::new(),
         first_seq: first_seq.map(sequence_from).transpose()?,
         sync_seq: sync_seq.map(sequence_from).transpose()?,
+        album_first_seq: album_first_seq.map(sequence_from).transpose()?,
+        album_seq: album_seq.map(sequence_from).transpose()?,
         chain_head: hash_from(chain_head)?,
         amk_version: sequence_from(amk_version)?,
         // A manifest always names an original, so the pair is present exactly when one was
@@ -381,20 +385,73 @@ async fn load_all_collections<C: ConnectionTrait>(
 // Writing a row back
 // -------------------------------------------------------------------------------------------
 
-/// Allocate `owner`'s next sequence number, inside the caller's transaction.
+/// Allocate the next number of `row`'s album and of its owner, inside the caller's transaction.
 ///
-/// The upsert is the allocation: the row is created at 1 on an owner's first publication and
-/// incremented under the transaction's lock afterwards, so allocation order is commit order and
-/// the skip window a `SEQUENCE` produces is not expressible. Numbers start at 1 so that a fresh
-/// client's cursor and "I have seen nothing" are the same value.
-async fn mint(transaction: &DatabaseTransaction, owner: &OwnerId) -> Result<u64, StoreError> {
+/// The upsert is the allocation: the row is created at 1 on a first publication and incremented
+/// under the transaction's lock afterwards, so allocation order is commit order and the skip
+/// window a `SEQUENCE` produces is not expressible. Numbers start at 1 so that a fresh client's
+/// cursor and "I have seen nothing" are the same value.
+///
+/// The album's index lock first, then the album's counter, then the owner's: every writer that
+/// takes more than one takes them in that order, so none waits on another that waits on it. The
+/// lock is re-entrant within a transaction that already read the album's epoch under it.
+async fn mint(
+    transaction: &DatabaseTransaction,
+    row: &AssetRow,
+) -> Result<FeedPosition, StoreError> {
+    lock_album(transaction, &row.album_id).await?;
+    let album = next_of(transaction, Counter::Album(&row.owner_id, &row.album_id)).await?;
+    let owner = next_of(transaction, Counter::Owner(&row.owner_id)).await?;
+    Ok(FeedPosition { owner, album })
+}
+
+/// A sequence's counter row.
+#[derive(Clone, Copy)]
+enum Counter<'a> {
+    /// The owner's.
+    Owner(&'a OwnerId),
+    /// One album's.
+    Album(&'a OwnerId, &'a AlbumId),
+}
+
+impl Counter<'_> {
+    /// The upsert that sets the counter to `update`, inserting it at the value bound last, and
+    /// the key it binds first.
+    fn upsert(self, update: &str) -> (String, Vec<Value>) {
+        let (table, columns, key) = match self {
+            Self::Owner(owner) => ("owner_sequences", "owner_id", vec![owner.as_str()]),
+            Self::Album(owner, album) => (
+                "album_sequences",
+                "owner_id, album_id",
+                vec![owner.as_str(), album.as_str()],
+            ),
+        };
+        let binds: Vec<String> = (1..=key.len() + 1).map(|n| format!("${n}")).collect();
+        (
+            format!(
+                "INSERT INTO {table} AS held ({columns}, next_seq) VALUES ({}) \
+                 ON CONFLICT ({columns}) DO UPDATE SET next_seq = {update} RETURNING next_seq",
+                binds.join(", ")
+            ),
+            key.into_iter()
+                .map(|part| Value::from(part.to_owned()))
+                .collect(),
+        )
+    }
+}
+
+/// Allocate `counter`'s next number.
+async fn next_of(
+    transaction: &DatabaseTransaction,
+    counter: Counter<'_>,
+) -> Result<u64, StoreError> {
+    let (sql, mut values) = counter.upsert("held.next_seq + EXCLUDED.next_seq");
+    values.push(Value::from(1_i64));
     let minted = transaction
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "INSERT INTO owner_sequences (owner_id, next_seq) VALUES ($1, 1) \
-             ON CONFLICT (owner_id) DO UPDATE SET next_seq = owner_sequences.next_seq + 1 \
-             RETURNING next_seq",
-            [Value::from(owner.as_str().to_owned())],
+            sql,
+            values,
         ))
         .await
         .map_err(PORT.failing("allocating a sequence number"))?
@@ -406,6 +463,25 @@ async fn mint(transaction: &DatabaseTransaction, owner: &OwnerId) -> Result<u64,
         .try_get("", "next_seq")
         .map_err(PORT.failing("reading an allocated sequence number"))?;
     sequence_from(next)
+}
+
+/// Raise `counter` to at least `seq`.
+async fn raise(
+    transaction: &DatabaseTransaction,
+    counter: Counter<'_>,
+    seq: u64,
+) -> Result<(), StoreError> {
+    let (sql, mut values) = counter.upsert("GREATEST(held.next_seq, EXCLUDED.next_seq)");
+    values.push(Value::from(seq as i64));
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            sql,
+            values,
+        ))
+        .await
+        .map_err(PORT.failing("raising an allocator past a restored row"))?;
+    Ok(())
 }
 
 /// Write `row`'s mutable columns, blobs and superseded chain back.
@@ -426,7 +502,8 @@ async fn persist(transaction: &DatabaseTransaction, row: &AssetRow) -> Result<()
             DbBackend::Postgres,
             "UPDATE assets SET state = $2, hold = $3, sync_seq = $4, first_seq = $5, \
              chain_head = $6, amk_version = $7, retention_until = $8, updated_at = $9, \
-             named_original = $10, named_metadata = $11 \
+             named_original = $10, named_metadata = $11, album_seq = $12, \
+             album_first_seq = $13 \
              WHERE asset_id = $1",
             [
                 asset.clone(),
@@ -440,6 +517,8 @@ async fn persist(transaction: &DatabaseTransaction, row: &AssetRow) -> Result<()
                 Value::from(to_micros(row.updated_at)),
                 Value::from(named(|named| named.original.as_ref())),
                 Value::from(named(|named| named.metadata.as_ref())),
+                Value::from(row.album_seq.map(|seq| seq as i64)),
+                Value::from(row.album_first_seq.map(|seq| seq as i64)),
             ],
         ))
         .await
@@ -495,7 +574,7 @@ async fn persist(transaction: &DatabaseTransaction, row: &AssetRow) -> Result<()
     Ok(())
 }
 
-/// The sequence number `op`'s manifest was applied at, if it already has been.
+/// The replay `op` is answered with, if its manifest has already been applied.
 ///
 /// The whole idempotency store: a replay needs the number the first application minted, and
 /// everything else in the response is derivable from the manifest itself. Called **twice** by
@@ -504,11 +583,11 @@ async fn persist(transaction: &DatabaseTransaction, row: &AssetRow) -> Result<()
 async fn applied_sequence(
     transaction: &DatabaseTransaction,
     op: &LifecycleOp,
-) -> Result<Option<u64>, StoreError> {
+) -> Result<Option<OpOutcome>, StoreError> {
     let found = transaction
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT sync_seq FROM applied_manifests WHERE manifest_hash = $1",
+            "SELECT sync_seq, album_seq FROM applied_manifests WHERE manifest_hash = $1",
             [Value::from(op.manifest_hash.as_bytes().to_vec())],
         ))
         .await
@@ -522,7 +601,13 @@ async fn applied_sequence(
         action = op.action.as_str(),
         "a lifecycle write was replayed; nothing was written"
     );
-    Ok(Some(sequence_from(sync_seq)?))
+    let album_seq: i64 = found
+        .try_get("", "album_seq")
+        .map_err(PORT.failing("reading a replayed album sequence number"))?;
+    Ok(Some(OpOutcome::Replayed {
+        sync_seq: sequence_from(sync_seq)?,
+        album_seq: sequence_from(album_seq)?,
+    }))
 }
 
 /// Begin a transaction, or say why not.
@@ -675,11 +760,10 @@ async fn record_in(
         // reference — but publishes nothing.
         None
     } else if row.is_publishable() {
-        let seq = mint(transaction, &row.owner_id).await?;
+        let minted = mint(transaction, &row).await?;
         row.state = AssetState::Visible;
-        row.sync_seq = Some(seq);
-        row.first_seq = Some(row.first_seq.unwrap_or(seq));
-        Some(seq)
+        row.publish_at(minted);
+        Some(minted.owner)
     } else {
         None
     };
@@ -711,6 +795,20 @@ fn log_application(op: &LifecycleOp, sync_seq: u64) {
     );
 }
 
+/// Take `album`'s index lock for the rest of the transaction: what its epoch is read under and
+/// its sequence minted under.
+async fn lock_album(transaction: &DatabaseTransaction, album: &AlbumId) -> Result<(), StoreError> {
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_advisory_xact_lock(hashtext('asset_index_album:' || $1))",
+            [Value::from(album.as_str().to_owned())],
+        ))
+        .await
+        .map_err(PORT.failing("locking an album's index"))?;
+    Ok(())
+}
+
 /// The album's invariant-18 high-water mark, read inside the album's critical section.
 ///
 /// **Serialized per album before the mark is read.** The caller's row lock covers one asset
@@ -724,20 +822,13 @@ fn log_application(op: &LifecycleOp, sync_seq: u64) {
 ///
 /// The key is prefixed so it cannot share `membership`'s lock on the same album id; a 32-bit
 /// `hashtext` collision costs serialization, never correctness, as `membership/postgres.rs` sets
-/// out. Each transaction takes exactly one such lock, always after its one asset-row lock, so
-/// two writers cannot wait on each other.
+/// out. Each transaction takes exactly one such lock, always after its one asset-row lock and
+/// before any counter row, so two writers cannot wait on each other.
 async fn album_epoch_locked(
     transaction: &DatabaseTransaction,
     album: &AlbumId,
 ) -> Result<u64, StoreError> {
-    transaction
-        .execute_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT pg_advisory_xact_lock(hashtext('asset_index_album:' || $1))",
-            [Value::from(album.as_str().to_owned())],
-        ))
-        .await
-        .map_err(PORT.failing("locking an album's epoch"))?;
+    lock_album(transaction, album).await?;
     let epoch = transaction
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -769,8 +860,8 @@ async fn apply_in(
     // Idempotency first, before any invariant: a byte-identical resubmission of an
     // already-applied op is not a stale chain, it is the same op arriving twice. Checking 17
     // first would answer `409` to a client whose only fault was losing an acknowledgement.
-    if let Some(sync_seq) = applied_sequence(transaction, op).await? {
-        return Ok(OpOutcome::Replayed { sync_seq });
+    if let Some(replayed) = applied_sequence(transaction, op).await? {
+        return Ok(replayed);
     }
 
     let Some(row) = hydrate_locked(transaction, &op.asset_id).await? else {
@@ -791,8 +882,8 @@ async fn apply_in(
     // is the same op however it arrived. The row lock serializes two submissions **to this
     // asset**; the `applied_manifests` insert below covers the one race the lock cannot, the
     // same manifest hash arriving on a sibling asset.
-    if let Some(sync_seq) = applied_sequence(transaction, op).await? {
-        return Ok(OpOutcome::Replayed { sync_seq });
+    if let Some(replayed) = applied_sequence(transaction, op).await? {
+        return Ok(replayed);
     }
     // Not this caller's asset, or not in the album the op was addressed to. Both are the same
     // answer, and neither is distinguishable from an asset that never existed.
@@ -886,8 +977,9 @@ async fn apply_in(
     };
     row.updated_at = stored(op.at);
 
-    let sync_seq = mint(transaction, &row.owner_id).await?;
-    row.sync_seq = Some(sync_seq);
+    let minted = mint(transaction, &row).await?;
+    let sync_seq = minted.owner;
+    row.move_to(minted);
     // `ON CONFLICT DO NOTHING` on the manifest hash (#523). The asset-row lock does not cover a
     // concurrent op carrying the same hash on a *sibling* asset: both pass the look-ups above,
     // and the loser's insert then waits on the winner's uncommitted row and, without this,
@@ -898,11 +990,13 @@ async fn apply_in(
     let recorded = transaction
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "INSERT INTO applied_manifests (manifest_hash, sync_seq) VALUES ($1, $2) \
+            "INSERT INTO applied_manifests (manifest_hash, sync_seq, album_seq) \
+             VALUES ($1, $2, $3) \
              ON CONFLICT (manifest_hash) DO NOTHING",
             [
                 Value::from(op.manifest_hash.as_bytes().to_vec()),
                 Value::from(sync_seq as i64),
+                Value::from(minted.album as i64),
             ],
         ))
         .await
@@ -910,14 +1004,14 @@ async fn apply_in(
     if recorded.rows_affected() == 0 {
         // `READ COMMITTED`: this statement's snapshot is fresh, so it sees the row the
         // conflicting insert waited on.
-        let Some(sync_seq) = applied_sequence(transaction, op).await? else {
+        let Some(replayed) = applied_sequence(transaction, op).await? else {
             return Err(StoreError::Rejected {
                 store: PORT.store,
                 detail: "a manifest hash conflicted with a row that could not then be read"
                     .to_owned(),
             });
         };
-        return Ok(OpOutcome::Replayed { sync_seq });
+        return Ok(replayed);
     }
     persist(transaction, &row).await?;
     Ok(OpOutcome::Applied {
@@ -984,32 +1078,25 @@ async fn restore_row(
     // same counter row every publication mints from, so a live server cannot hand the
     // same number to another write.
     let mut row = row;
-    let minted = if row.sync_seq.is_none() && row.state != AssetState::Pending {
-        let seq = mint(&transaction, &row.owner_id).await?;
-        row.sync_seq = Some(seq);
-        row.first_seq = Some(seq);
-        true
-    } else {
-        false
-    };
-    // The remaining columns and the collections, through the one writer every mutation
-    // here uses.
-    persist(&transaction, &row).await?;
-    if let Some(seq) = row.sync_seq.filter(|_| !minted) {
-        transaction
-            .execute_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "INSERT INTO owner_sequences (owner_id, next_seq) VALUES ($1, $2) \
-                 ON CONFLICT (owner_id) DO UPDATE \
-                 SET next_seq = GREATEST(owner_sequences.next_seq, EXCLUDED.next_seq)",
-                [
-                    Value::from(row.owner_id.as_str().to_owned()),
-                    Value::from(seq as i64),
-                ],
-            ))
-            .await
-            .map_err(PORT.failing("raising an owner's allocator past a restored row"))?;
+    if row.state != AssetState::Pending || row.sync_seq.is_some() {
+        lock_album(&transaction, &row.album_id).await?;
+        let album = Counter::Album(&row.owner_id, &row.album_id);
+        if let Some(seq) = row.album_seq {
+            raise(&transaction, album, seq).await?;
+        } else {
+            row.album_seq = Some(next_of(&transaction, album).await?);
+            row.album_first_seq = row.album_seq;
+        }
+        let owner = Counter::Owner(&row.owner_id);
+        if let Some(seq) = row.sync_seq {
+            raise(&transaction, owner, seq).await?;
+        } else {
+            row.sync_seq = Some(next_of(&transaction, owner).await?);
+            row.first_seq = row.sync_seq;
+        }
     }
+    // The remaining columns and the collections, through the one writer every mutation here uses.
+    persist(&transaction, &row).await?;
     commit(transaction).await?;
     tracing::debug!(asset = %row.asset_id, sync_seq = ?row.sync_seq, "restored a rebuilt row");
     Ok(RestoreOutcome::Restored)
@@ -1183,7 +1270,8 @@ impl AssetIndex for PostgresAssetIndex {
             row.state = AssetState::Tombstoned;
             row.updated_at = stored(at);
             if was_published {
-                row.sync_seq = Some(mint(&transaction, &row.owner_id).await?);
+                let minted = mint(&transaction, &row).await?;
+                row.move_to(minted);
             }
             persist(&transaction, &row).await?;
             commit(transaction).await?;
@@ -1464,7 +1552,8 @@ impl AssetIndex for PostgresAssetIndex {
             // A published row moves to the feed's head, so a device that already synced it at
             // size 0 is sent it again at its real size. An unpublished row has no position.
             if row.sync_seq.is_some() {
-                row.sync_seq = Some(mint(&transaction, &row.owner_id).await?);
+                let minted = mint(&transaction, &row).await?;
+                row.move_to(minted);
             }
             persist(&transaction, &row).await?;
             commit(transaction).await?;
@@ -1653,7 +1742,7 @@ impl AssetIndex for PostgresAssetIndex {
             // adapters drift on.
             Ok(rows
                 .iter()
-                .filter_map(|row| entry_for(row, after))
+                .filter_map(|row| entry_for(row, after, Sequence::Owner))
                 .collect())
         })
     }
@@ -1862,15 +1951,15 @@ impl AssetIndex for PostgresAssetIndex {
     ) -> IndexFuture<'a, Vec<FeedEntry>> {
         Box::pin(async move {
             // One snapshot, as the owner's page: see `feed_page`. Bound to the owner as well as
-            // the album so the `(owner_id, album_id)` index serves it.
+            // the album so the `(owner_id, album_id, album_seq)` index serves it.
             let snapshot = begin_read_snapshot(&self.connection).await?;
             let found = snapshot
                 .query_all_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
                     format!(
                         "SELECT {ASSET_COLUMNS} FROM assets \
-                         WHERE owner_id = $1 AND album_id = $2 AND sync_seq > $3 \
-                         ORDER BY sync_seq LIMIT $4"
+                         WHERE owner_id = $1 AND album_id = $2 AND album_seq > $3 \
+                         ORDER BY album_seq LIMIT $4"
                     ),
                     [
                         Value::from(owner.as_str().to_owned()),
@@ -1889,7 +1978,7 @@ impl AssetIndex for PostgresAssetIndex {
             commit(snapshot).await?;
             Ok(rows
                 .iter()
-                .filter_map(|row| entry_for(row, after))
+                .filter_map(|row| entry_for(row, after, Sequence::Album))
                 .collect())
         })
     }
@@ -1904,7 +1993,7 @@ impl AssetIndex for PostgresAssetIndex {
                 .connection
                 .query_one_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
-                    "SELECT COALESCE(MAX(sync_seq), 0)::bigint AS head FROM assets \
+                    "SELECT COALESCE(MAX(album_seq), 0)::bigint AS head FROM assets \
                      WHERE owner_id = $1 AND album_id = $2",
                     [
                         Value::from(owner.as_str().to_owned()),

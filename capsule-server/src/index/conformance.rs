@@ -34,9 +34,9 @@ use uuid::Uuid;
 
 use super::authority::{AuthorityFault, WritePrecondition};
 use super::{
-    AssetIndex, AssetRow, AssetState, BlobOutcome, BlobRecord, ChangeKind, Custody, HoldOutcome,
-    LifecycleOp, NamedBlobs, OpAction, OpBlob, OpOutcome, PendingAsset, PurgeOutcome, Receipted,
-    Reservation, RestoreOutcome, ServingHold, SizeRepair,
+    AssetIndex, AssetRow, AssetState, BlobOutcome, BlobRecord, ChangeKind, Custody, FeedPosition,
+    HoldOutcome, LifecycleOp, NamedBlobs, OpAction, OpBlob, OpOutcome, PendingAsset, PurgeOutcome,
+    Receipted, Reservation, RestoreOutcome, ServingHold, SizeRepair,
 };
 use crate::album::{AlbumRecord, AlbumStore};
 use crate::attestation::{ReceiptDraft, ReceiptLog, ReceiptSigner};
@@ -1103,7 +1103,10 @@ pub async fn re_applying_a_manifest_is_a_replay(index: &dyn AssetIndex) {
                 .await,
             "replay",
         ),
-        OpOutcome::Replayed { sync_seq },
+        OpOutcome::Replayed {
+            sync_seq,
+            album_seq: sync_seq,
+        },
         "a lost acknowledgement must not cost a second sequence number, and must not be \
          answered as a stale chain — the client's only fault was not hearing the first answer",
     );
@@ -1159,7 +1162,7 @@ pub async fn racing_identical_submissions_apply_once_and_replay_once(index: &dyn
     let replayed: Vec<u64> = outcomes
         .iter()
         .filter_map(|outcome| match outcome {
-            OpOutcome::Replayed { sync_seq } => Some(*sync_seq),
+            OpOutcome::Replayed { sync_seq, .. } => Some(*sync_seq),
             _ => None,
         })
         .collect();
@@ -1719,6 +1722,7 @@ pub async fn a_size_repair_fills_only_a_zero_size(index: &dyn AssetIndex) {
         AssetRow {
             blobs: before.blobs.clone(),
             sync_seq: before.sync_seq,
+            album_seq: before.album_seq,
             ..after.clone()
         },
         before,
@@ -2466,7 +2470,10 @@ pub async fn a_restore_after_the_retention_window_is_refused(index: &dyn AssetIn
     restore.at = after_floor;
     assert_eq!(
         ok(index.apply_op(restore).await, "retry after the floor"),
-        OpOutcome::Replayed { sync_seq },
+        OpOutcome::Replayed {
+            sync_seq,
+            album_seq: sync_seq,
+        },
     );
 
     // A tombstone with no floor has no window to close.
@@ -2702,13 +2709,11 @@ pub async fn the_row_walk_orders_by_the_identifiers_own_bytes(index: &dyn AssetI
     );
 }
 
-/// An album page is the owner's sequence filtered to one album, with its own head.
+/// An album page carries the album's own sequence, which nothing outside the album consumes.
 ///
-/// Positions are the owner's numbers, so a member's per-album anti-rewind mark is the same value
-/// the owner's feed carries; gaps are the other albums' entries. The head is the album's last
-/// entry, not the owner's allocator: a member who has seen it is caught up whatever the owner
-/// minted elsewhere since.
-pub async fn an_album_page_is_the_owners_sequence_filtered_to_one_album(index: &dyn AssetIndex) {
+/// The page, its resumption and its head say nothing about what the owner published elsewhere:
+/// the numbers are 1, 2, … whatever lands in other albums between and after them.
+pub async fn an_album_page_carries_the_albums_own_sequence(index: &dyn AssetIndex) {
     let owner = OwnerId::new("albumpage-owner");
     let shared = AlbumId::new("albumpage-shared");
     let private = AlbumId::new("albumpage-private");
@@ -2737,8 +2742,13 @@ pub async fn an_album_page_is_the_owners_sequence_filtered_to_one_album(index: &
         )
         .await
         .expect("landing the index tier publishes");
+        assert_eq!(
+            seq,
+            u64::from(n),
+            "the owner's own sequence counts every album"
+        );
         if album == &shared {
-            in_shared.push(seq);
+            in_shared.push(u64::try_from(in_shared.len() + 1).expect("a small count"));
         }
     }
 
@@ -2749,7 +2759,7 @@ pub async fn an_album_page_is_the_owners_sequence_filtered_to_one_album(index: &
     assert_eq!(
         page.iter().map(|entry| entry.sync_seq).collect::<Vec<_>>(),
         in_shared,
-        "the album page is the owner's sequence, filtered, in order"
+        "nothing the owner published elsewhere consumed one of the album's numbers"
     );
     assert!(page.iter().all(|entry| entry.album_id == shared));
     assert_eq!(
@@ -2758,16 +2768,8 @@ pub async fn an_album_page_is_the_owners_sequence_filtered_to_one_album(index: &
             "read an album head"
         ),
         in_shared[1],
-        "the head is the album's last entry, not the owner's allocator"
+        "the head is the album's last entry, whatever the owner minted elsewhere since"
     );
-    assert!(
-        ok(
-            index.album_head_seq(&owner, &shared).await,
-            "read an album head"
-        ) < ok(index.head_seq(&owner).await, "read the owner's head"),
-        "the owner minted more in another album since"
-    );
-
     // Resuming past the first shared entry yields exactly the second.
     let resumed = ok(
         index
@@ -2827,6 +2829,41 @@ pub async fn an_album_page_is_the_owners_sequence_filtered_to_one_album(index: &
         ),
         in_shared[1]
     );
+
+    // Every later change takes the album's next number too, and the change kind is judged in
+    // the album's numbers: a reader past the first publication sees an update.
+    let first = AssetId::new("albumpage-asset-1");
+    let update = LifecycleOp {
+        asset_id: first.clone(),
+        owner_id: owner.clone(),
+        album_id: shared.clone(),
+        ..op(
+            "albumpage",
+            1,
+            OpAction::Delete,
+            head_of(index, &first).await,
+            capsule_core::crypto::hash::hash_bytes(b"albumpage-delete"),
+        )
+    };
+    ok(index.apply_op(update).await, "apply");
+    let after = ok(
+        index.album_feed_page(&owner, &shared, 2, 10).await,
+        "resume an album page",
+    );
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].sync_seq, 3);
+    assert_eq!(after[0].asset_id, first);
+    let row = ok(index.read(&first).await, "read").expect("the row exists");
+    assert_eq!(row.position(), Some(FeedPosition { owner: 5, album: 3 }));
+    assert_eq!((row.first_seq, row.album_first_seq), (Some(1), Some(1)));
+    let late = AssetId::new("albumpage-asset-3");
+    record(index, &late, blob(BlobRole::Original, "albumpage-o3")).await;
+    let seen = ok(
+        index.album_feed_page(&owner, &shared, 3, 10).await,
+        "resume an album page",
+    );
+    assert_eq!(seen[0].sync_seq, 4);
+    assert_eq!(seen[0].change, ChangeKind::Updated);
 
     // An album nothing was filed into: empty, head zero — not an error.
     let unknown = AlbumId::new("albumpage-unknown");
@@ -3665,6 +3702,8 @@ fn rebuilt(case: &str, n: u32, sync_seq: u64) -> AssetRow {
         blobs,
         first_seq: Some(sync_seq),
         sync_seq: Some(sync_seq),
+        album_first_seq: Some(sync_seq),
+        album_seq: Some(sync_seq),
         chain_head: provenance.manifest_sha256,
         named: None,
         amk_version: 0,
@@ -3702,6 +3741,41 @@ pub async fn a_restored_row_keeps_its_number_and_the_allocator_moves_past_it(
     // The next publication cannot re-issue a restored number.
     let (_, minted) = publish(index, "restore", 2).await;
     assert_eq!(minted, 8);
+    let next = ok(
+        index.album_feed_page(&owner, &row.album_id, 7, 10).await,
+        "read the album page",
+    );
+    assert_eq!(
+        next.iter().map(|entry| entry.sync_seq).collect::<Vec<_>>(),
+        vec![8],
+        "the album's allocator moves past a restored number too"
+    );
+}
+
+/// A row whose owner number is proven and whose album number is not keeps the one and is given
+/// the other, and the two allocators move independently.
+pub async fn a_restored_rows_two_numbers_are_restored_apart(index: &dyn AssetIndex) {
+    let mut row = rebuilt("restore-apart", 1, 40);
+    row.album_seq = None;
+    row.album_first_seq = None;
+    ok(index.restore(row.clone()).await, "restore");
+    let restored = ok(index.read(&row.asset_id).await, "read").expect("the row exists");
+    assert_eq!(
+        restored.position(),
+        Some(FeedPosition {
+            owner: 40,
+            album: 1
+        })
+    );
+    let (next, _) = publish(index, "restore-apart", 2).await;
+    let next = ok(index.read(&next).await, "read").expect("the row exists");
+    assert_eq!(
+        next.position(),
+        Some(FeedPosition {
+            owner: 41,
+            album: 2
+        })
+    );
 }
 
 /// A restored row with no number is numbered by the owner's allocator, as a publication is.
@@ -3710,6 +3784,8 @@ pub async fn a_restored_row_without_a_number_takes_the_allocators_next(index: &d
     let mut row = rebuilt("restore-mint", 2, 0);
     row.sync_seq = None;
     row.first_seq = None;
+    row.album_seq = None;
+    row.album_first_seq = None;
     assert_eq!(
         ok(
             index.restore(row.clone()).await,
@@ -3720,6 +3796,8 @@ pub async fn a_restored_row_without_a_number_takes_the_allocators_next(index: &d
     let restored = ok(index.read(&row.asset_id).await, "read").expect("the row exists");
     assert_eq!(restored.sync_seq, Some(published + 1));
     assert_eq!(restored.first_seq, Some(published + 1));
+    assert_eq!(restored.album_seq, Some(published + 1));
+    assert_eq!(restored.album_first_seq, Some(published + 1));
     // And the allocator has moved past it.
     let (_, next) = publish(index, "restore-mint", 3).await;
     assert_eq!(next, published + 2);
@@ -3761,7 +3839,7 @@ pub async fn run_all(index: &dyn AssetIndex) {
     the_change_kind_is_relative_to_the_reader(index).await;
     paging_is_ordered_bounded_and_resumable(index).await;
     every_minted_number_is_reachable(index).await;
-    an_album_page_is_the_owners_sequence_filtered_to_one_album(index).await;
+    an_album_page_carries_the_albums_own_sequence(index).await;
     an_albums_numbers_are_monotonic_with_gaps(index).await;
     a_tombstone_reaches_every_reader(index).await;
     tombstoning_a_pending_row_publishes_nothing(index).await;
@@ -3799,6 +3877,7 @@ pub async fn run_all(index: &dyn AssetIndex) {
     a_ledger_head_only_rises_until_it_is_reset(index).await;
     a_restored_row_keeps_its_number_and_the_allocator_moves_past_it(index).await;
     a_restored_row_without_a_number_takes_the_allocators_next(index).await;
+    a_restored_rows_two_numbers_are_restored_apart(index).await;
     restoring_over_an_existing_row_overwrites_nothing(index).await;
 }
 

@@ -1450,6 +1450,7 @@ fn purge_entry(asset: &str, action: &str, sync_seq: Option<u64>) -> LedgerEvent 
         action: action.to_owned(),
         manifest_hash: None,
         sync_seq,
+        album_seq: None,
     }
 }
 
@@ -1547,6 +1548,7 @@ async fn the_owners_chain_verifies_after_a_delete_followed_by_a_purge() {
                 action: OpAction::Delete.as_str().to_owned(),
                 manifest_hash: Some(Hash32([1; 32])),
                 sync_seq: None,
+                album_seq: None,
             },
             h.clock.now(),
         )

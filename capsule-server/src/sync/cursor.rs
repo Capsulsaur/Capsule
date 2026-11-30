@@ -31,8 +31,10 @@
 //!
 //! A cursor is issued for one of three shapes — the caller's own feed, one album's page read by
 //! the caller as its owner or a member, or one album's page pulled by a federated peer — and all
-//! three carry the owner's sequence numbers, so a cursor that crossed between them would skip
-//! unseen entries exactly as a foreign one would. The shape is therefore MAC input too: the tag
+//! three name a position, so a cursor that crossed between them would skip unseen entries exactly
+//! as a foreign one would. The feed's is in the owner's sequence and the other two's in the
+//! album's (#1498): the payload is readable by whoever holds the cursor, so a member's cursor
+//! names no position of the owner's. The shape is therefore MAC input too: the tag
 //! is taken over `payload || len(reader) as u32 BE || reader || 0x00`, `… || 0x01 || album` for
 //! an album page, or `… || 0x02 || album` for a peer's page, where the reader is the account or
 //! the peer server. The reader is length-prefixed because a variable-length field follows it.
@@ -127,7 +129,7 @@ pub enum CursorError {
 /// federated peer pulls it.
 ///
 /// Part of the MAC input, so a cursor minted for one shape cannot be presented on another:
-/// positions are the owner's sequence numbers in every shape, and a cursor that crossed between
+/// every shape names a position, and a cursor that crossed between
 /// them would skip a reader's unseen entries. A peer is its own shape rather than an account
 /// reading an album, because a peer id and an account id are different identifiers that could
 /// spell the same string, and one scope byte is what keeps them structurally apart.

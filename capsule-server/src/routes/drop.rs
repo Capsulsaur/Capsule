@@ -1697,13 +1697,13 @@ async fn adopt_claimed(
     }
     match outcome {
         // Recorded, or already held at this exact address: a retried adoption.
-        crate::index::BlobOutcome::Recorded { minted, .. } => {
+        crate::index::BlobOutcome::Recorded { row, minted } => {
             ledger_resolution(
                 attestation,
                 &owner_id,
                 entry,
                 &asset_id,
-                indexed_event(&draft, minted, receipt),
+                indexed_event(&draft, minted.and(row.position()), receipt),
                 now,
             )
             .await;
@@ -1714,7 +1714,7 @@ async fn adopt_claimed(
                 &owner_id,
                 entry,
                 &asset_id,
-                indexed_event(&draft, row.sync_seq, receipt),
+                indexed_event(&draft, row.position(), receipt),
                 now,
             )
             .await;
@@ -1774,13 +1774,14 @@ fn custody_event(draft: &crate::attestation::ReceiptDraft) -> crate::ledger::Led
 /// The owner-ledger entry resolving an adoption's custody entry with what the index committed.
 fn indexed_event(
     draft: &crate::attestation::ReceiptDraft,
-    sync_seq: Option<u64>,
+    position: Option<crate::index::FeedPosition>,
     receipt: Option<capsule_core::crypto::receipts::CustodyReceipt>,
 ) -> crate::ledger::LedgerEvent {
     crate::ledger::LedgerEvent::Indexed {
         upload_id: draft.upload_id.as_str().to_owned(),
         asset_id: draft.asset_id.as_str().to_owned(),
-        sync_seq,
+        sync_seq: position.map(|position| position.owner),
+        album_seq: position.map(|position| position.album),
         receipt: receipt.map(Box::new),
     }
 }

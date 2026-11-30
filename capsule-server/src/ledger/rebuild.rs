@@ -382,12 +382,21 @@ struct Accumulated {
     /// Whether a replayed manifest failed its device check: the asset is not restored.
     unverified: bool,
     proven: Vec<u64>,
+    /// The album positions recorded beside them. Zero is none: a replay of an op applied before
+    /// albums had positions.
+    proven_album: Vec<u64>,
     unresolved: bool,
     created_at: Option<Timestamp>,
     updated_at: Option<Timestamp>,
 }
 
 impl Accumulated {
+    /// Record a position the ledger proved.
+    fn prove(&mut self, sync_seq: u64, album_seq: Option<u64>) {
+        self.proven.push(sync_seq);
+        self.proven_album.extend(album_seq.filter(|seq| *seq > 0));
+    }
+
     /// Take the names `core` carries, as the index does when its manifest is applied.
     fn renamed(&mut self, core: &ManifestCore) {
         let address = |hash: Hash32| ContentAddress::parse(&hash.to_hex()).ok();
@@ -533,13 +542,13 @@ async fn rebuild_owner(
             }
             continue;
         };
-        if facts.unresolved || row.sync_seq.is_none() {
+        if facts.unresolved || row.position().is_none() {
             // The ledger cannot prove where this write sits in the owner's sequence, so the
             // owner moves epoch and no reader resumes against the old numbering.
             report.unprovable.push(asset.clone());
             report.epoch_bump_needed = true;
         }
-        if row.sync_seq.is_none() {
+        if row.position().is_none() {
             unnumbered.push((row, facts));
             continue;
         }
@@ -651,8 +660,9 @@ async fn accumulate(
     match record.resolution {
         Resolution::Indexed {
             sync_seq: Some(seq),
-        } => facts.proven.push(seq),
-        Resolution::Indexed { sync_seq: None } | Resolution::Refused => {}
+            album_seq,
+        } => facts.prove(seq, album_seq),
+        Resolution::Indexed { sync_seq: None, .. } | Resolution::Refused => {}
         Resolution::Unresolved => facts.unresolved = true,
     }
     let at = record.received_at.parse::<Timestamp>().ok();
@@ -825,7 +835,7 @@ async fn apply_lifecycle(
     // The same op twice — a client retry the index answered as a replay — applies once.
     if *head_address == address {
         if let Some(seq) = op.sync_seq {
-            facts.proven.push(seq);
+            facts.prove(seq, op.album_seq);
         }
         return Ok(());
     }
@@ -850,7 +860,7 @@ async fn apply_lifecycle(
         return Ok(());
     }
     if let Some(seq) = op.sync_seq {
-        facts.proven.push(seq);
+        facts.prove(seq, op.album_seq);
     } else {
         if parsed.core.prior_provenance_hash != head_hash {
             tracing::debug!(%asset, action = %op.action, "an unrecorded op does not chain; the index refused it");
@@ -974,6 +984,8 @@ fn assemble(owner: &OwnerId, asset: &AssetId, facts: &Accumulated) -> Option<Ass
         blobs,
         first_seq: facts.proven.iter().copied().min(),
         sync_seq: facts.proven.iter().copied().max(),
+        album_first_seq: facts.proven_album.iter().copied().min(),
+        album_seq: facts.proven_album.iter().copied().max(),
         chain_head: *chain_head,
         amk_version: u64::from(core.amk_version.0),
         named: Some(facts.named.clone()),

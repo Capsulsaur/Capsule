@@ -835,6 +835,7 @@ async fn ledger_purge(
         action: action.to_owned(),
         manifest_hash: None,
         sync_seq: confirms,
+        album_seq: None,
     };
     match attestation
         .append_to_ledger(&row.owner_id, event, now)

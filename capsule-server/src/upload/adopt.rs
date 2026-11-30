@@ -186,13 +186,13 @@ pub async fn adopt(
         })?;
 
     let adopted = match outcome {
-        BlobOutcome::Recorded { minted, .. } => {
+        BlobOutcome::Recorded { row, minted } => {
             ledger_indexed(
                 context,
                 attestation,
                 adoption.owner,
                 &draft,
-                minted,
+                minted.and(row.position()),
                 receipt,
             )
             .await;
@@ -204,7 +204,7 @@ pub async fn adopt(
                 attestation,
                 adoption.owner,
                 &draft,
-                row.sync_seq,
+                row.position(),
                 receipt,
             )
             .await;

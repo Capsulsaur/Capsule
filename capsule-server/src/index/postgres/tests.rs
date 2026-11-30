@@ -216,6 +216,76 @@ mod postgres_conformance {
         }
     }
 
+    /// Publications and ops racing in two albums of one owner number both sequences without a
+    /// gap or a repeat, and none waits on another that waits on it: whatever order they commit
+    /// in, the owner's numbers are 1..=n and each album's are 1..=its own.
+    #[tokio::test]
+    async fn racing_writes_number_both_sequences_without_a_gap() {
+        use crate::index::{AssetIndex, BlobOutcome, OpAction, OpOutcome, PendingAsset};
+        use crate::store::{AlbumId, AssetId, BlobRole, OwnerId};
+
+        let Some(database) = testing::start("the Postgres two-sequence race").await else {
+            return;
+        };
+        let index = PostgresAssetIndex::new(database.connection().clone());
+        let owner = OwnerId::new("seq-race-owner");
+        let write = async |n: u32| {
+            let case = format!("seq-race-{n}");
+            let row = PendingAsset {
+                owner_id: owner.clone(),
+                album_id: AlbumId::new(if n.is_multiple_of(2) { "even" } else { "odd" }),
+                ..conformance::pending(&case, n)
+            };
+            let (asset, album): (AssetId, AlbumId) = (row.asset_id.clone(), row.album_id.clone());
+            conformance::ok(index.reserve(row).await, "reserve");
+            let manifest = conformance::blob(BlobRole::Provenance, &format!("{case}p"));
+            let metadata = conformance::blob(BlobRole::Metadata, &format!("{case}m"));
+            conformance::ok(index.record_blob(&asset, manifest).await, "record");
+            let published = conformance::ok(index.record_blob(&asset, metadata).await, "record");
+            assert!(matches!(
+                published,
+                BlobOutcome::Recorded {
+                    minted: Some(_),
+                    ..
+                }
+            ));
+            let mut delete = conformance::op(
+                &case,
+                n,
+                OpAction::Delete,
+                conformance::head_of(&index, &asset).await,
+                capsule_core::crypto::hash::hash_bytes(case.as_bytes()),
+            );
+            delete.owner_id = owner.clone();
+            delete.album_id = album;
+            // The epoch the creates carry, so a delete does not retire a sibling's create.
+            delete.amk_version = 0;
+            let applied = conformance::ok(index.apply_op(delete).await, "apply");
+            assert!(matches!(applied, OpOutcome::Applied { .. }));
+        };
+        tokio::join!(
+            write(0),
+            write(1),
+            write(2),
+            write(3),
+            write(4),
+            write(5),
+            write(6),
+            write(7)
+        );
+        // Eight assets, two positions each.
+        assert_eq!(conformance::ok(index.head_seq(&owner).await, "head"), 16);
+        for album in ["even", "odd"] {
+            let album = AlbumId::new(album);
+            let head = conformance::ok(index.album_head_seq(&owner, &album).await, "head");
+            assert_eq!(head, 8, "{album}");
+        }
+        let page = conformance::ok(index.feed_page(&owner, 0, 100).await, "page");
+        let mut seen: Vec<u64> = page.iter().map(|entry| entry.sync_seq).collect();
+        seen.dedup();
+        assert_eq!(seen.len(), 8, "no number was handed out twice");
+    }
+
     /// A publish that arrives while an index transaction is deciding on the facts it would
     /// change waits for that transaction: an op is never applied after the directory, the roster
     /// or the album it was decided on was replaced.
@@ -431,7 +501,8 @@ mod postgres_conformance {
         winner
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "INSERT INTO applied_manifests (manifest_hash, sync_seq) VALUES ($1, 999)",
+                "INSERT INTO applied_manifests (manifest_hash, sync_seq, album_seq) \
+                 VALUES ($1, 999, 998)",
                 [Value::from(hash.as_bytes().to_vec())],
             ))
             .await
@@ -473,7 +544,10 @@ mod postgres_conformance {
 
         assert_eq!(
             conformance::ok(outcome, "apply the losing op"),
-            OpOutcome::Replayed { sync_seq: 999 },
+            OpOutcome::Replayed {
+                sync_seq: 999,
+                album_seq: 998,
+            },
             "a hash another transaction recorded first is a replay with that transaction's \
                  number, never a unique violation answered as a 503",
         );

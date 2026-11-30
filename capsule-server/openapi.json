@@ -31068,7 +31068,7 @@
           {
             "name": "album_id",
             "in": "query",
-            "description": "One album's page rather than the caller's own feed.\n\nFor the album's owner or any account on its current roster. Positions are the owner's\nsequence numbers filtered to the album, and the cursor is bound to `(caller, album)`, so\nit cannot be presented on the caller's own feed or on another album. Absent: the caller's\nown library, as before.",
+            "description": "One album's page rather than the caller's own feed.\n\nFor the album's owner or any account on its current roster. Positions are the album's own\nsequence numbers, which nothing outside the album consumes, and the cursor is bound to\n`(caller, album)`, so it cannot be presented on the caller's own feed or on another album. Absent: the caller's\nown library, as before.",
             "required": false,
             "schema": {
               "type": "string"
@@ -38819,7 +38819,7 @@
             "type": "integer",
             "minimum": 0.0,
             "format": "uint64",
-            "description": "The feed position it occupies. On a replay, the position the *first* application took."
+            "description": "The feed position it occupies, in the numbers the caller's feed of the album carries: the\nowner's own sequence for the owner, the album's for a member. On a replay, the position\nthe *first* application took."
           },
           "action": {
             "type": "string",
@@ -39673,7 +39673,7 @@
             "type": "integer",
             "minimum": 0.0,
             "format": "uint64",
-            "description": "The entry's position. Strictly increasing within a page, and therefore within any album\nthe page touches."
+            "description": "The entry's position: the owner's sequence number on the owner's own feed, the album's on\nan album page. Strictly increasing within a page, and therefore within any album the page\ntouches; the two numberings are not comparable."
           },
           "change": {
             "$ref": "#/components/schemas/WireChangeKind",
@@ -39748,7 +39748,7 @@
           },
           "has_more": {
             "type": "boolean",
-            "description": "Whether the server holds changes beyond this page.\n\nAnswered from the owner's high-water mark rather than by fetching one more entry, so a\ncaught-up client is told so without paying for a page it will not receive."
+            "description": "Whether the server holds changes beyond this page.\n\nAnswered from the feed's high-water mark rather than by fetching one more entry, so a\ncaught-up client is told so without paying for a page it will not receive."
           }
         },
         "type": "object",

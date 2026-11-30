@@ -256,6 +256,9 @@ pub enum LedgerEvent {
         /// The asset's `sync_seq` after the write, when the write minted or found one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sync_seq: Option<u64>,
+        /// The asset's `album_seq` after the write, minted with `sync_seq` (#1498).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        album_seq: Option<u64>,
         /// The custody receipt issued with the write, when one was. Boxed: it is most of the
         /// entry's size, and the other kinds should not carry its footprint.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -301,6 +304,9 @@ pub enum LedgerEvent {
         /// purge entry it confirms.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         sync_seq: Option<u64>,
+        /// The asset's `album_seq` after the action, minted with `sync_seq` (#1498).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        album_seq: Option<u64>,
     },
 }
 

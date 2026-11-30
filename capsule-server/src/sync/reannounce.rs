@@ -61,7 +61,9 @@ use uuid::Uuid;
 use crate::attestation::AttestationContext;
 use crate::blob::ContentAddress;
 use crate::index::authority::WritePrecondition;
-use crate::index::{AssetRow, AssetState, BlobRef, NamedBlobs, OpAction, RestoreOutcome};
+use crate::index::{
+    AssetRow, AssetState, BlobRef, FeedPosition, NamedBlobs, OpAction, RestoreOutcome,
+};
 use crate::ledger::{LedgerEvent, manifest};
 use crate::quota::{QuotaLimits, QuotaStore};
 use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, UserId};
@@ -513,6 +515,8 @@ async fn assemble(
         blobs,
         first_seq: None,
         sync_seq: None,
+        album_first_seq: None,
+        album_seq: None,
         chain_head: Some(head.hash),
         amk_version: u64::from(core.amk_version.0),
         named: Some(NamedBlobs {
@@ -639,8 +643,8 @@ async fn commit(
         return Ok(held(&existing, owner, album, asset.clone()));
     }
 
-    let sync_seq = match context.upload.index().read(asset).await {
-        Ok(row) => row.and_then(|row| row.sync_seq),
+    let position = match context.upload.index().read(asset).await {
+        Ok(row) => row.and_then(|row| row.position()),
         Err(error) => {
             tracing::error!(%error, %asset, "the restored row could not be read back for its position");
             None
@@ -652,28 +656,29 @@ async fn commit(
         LedgerEvent::Indexed {
             upload_id: reannounce_id,
             asset_id: asset.as_str().to_owned(),
-            sync_seq,
+            sync_seq: position.map(|position| position.owner),
+            album_seq: position.map(|position| position.album),
             receipt: None,
         },
     )
     .await;
-    for event in lifecycle_events(chain, sync_seq) {
+    for event in lifecycle_events(chain, position) {
         append_best_effort(context, owner, event).await;
     }
     attribute(context, caller, &restore.row).await;
-    tracing::info!(%asset, %owner, ?sync_seq, walked = chain.walked.len(), "restored an index row from a re-announced manifest");
+    tracing::info!(%asset, %owner, ?position, walked = chain.walked.len(), "restored an index row from a re-announced manifest");
     Ok(Answer::Restored {
         asset: asset.clone(),
-        sync_seq,
+        sync_seq: position.map(|position| position.told_to(caller.as_str() == owner.as_str())),
     })
 }
 
 /// One lifecycle entry per manifest after the metadata-bearing one, oldest first, carrying
-/// `sync_seq` once the restore has minted one.
+/// `position` once the restore has minted one.
 ///
 /// A manifest's hash is the next one's `prior_provenance_hash`, which is how the walk read it;
 /// the head's is the hash of the bytes the client sent.
-fn lifecycle_events(chain: &Chain, sync_seq: Option<u64>) -> Vec<LedgerEvent> {
+fn lifecycle_events(chain: &Chain, position: Option<FeedPosition>) -> Vec<LedgerEvent> {
     chain
         .after_base()
         .filter_map(|walked| {
@@ -681,7 +686,8 @@ fn lifecycle_events(chain: &Chain, sync_seq: Option<u64>) -> Vec<LedgerEvent> {
                 asset_id: walked.manifest.core.file_id.to_string(),
                 action: action.to_owned(),
                 manifest_hash: Some(walked.hash),
-                sync_seq,
+                sync_seq: position.map(|position| position.owner),
+                album_seq: position.map(|position| position.album),
             })
         })
         .collect()

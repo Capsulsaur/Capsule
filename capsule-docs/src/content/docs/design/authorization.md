@@ -42,7 +42,7 @@ audit: none
 - **W3.** The structural envelope (invariants 16–18 and 25 of [](/design/threat-model/validation/#server-side-validation-invariants)) runs before any row is written.
 - **W4.** New actions never add endpoints.
 - **W5. Idempotent by content hash:** a replayed accepted manifest returns the identical response and writes nothing.
-- **W6.** Provenance append and per-album `sync_seq` mint are **one transaction**, so an operation is visible on the sync feed ([](/design/transfer/download/)) exactly when durable.
+- **W6.** Provenance append and the owner and album sequence mints are **one transaction**, so an operation is visible on the sync feed ([](/design/transfer/download/)) exactly when durable.
 - **W7.** Rejections carry an `error.*` code ([](/design/i18n/#server-error-codes)), write nothing, and are logged.
 
 ## Album Membership on the Server

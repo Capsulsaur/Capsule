@@ -24,12 +24,16 @@
 //! This port has one sequence per **owner**, and its numbers are allocated from a row the
 //! allocating transaction locks until it commits (`UPDATE … SET next_seq = next_seq + 1 …
 //! RETURNING`). Allocation order is therefore commit order, and the skip window is not
-//! expressible. It also removes the need for the second key: an album's entries are a
-//! *subsequence* of its owner's, and the restriction of a strictly increasing sequence is
-//! strictly increasing, so one number satisfies both the cursor's ordering and the client's
-//! per-album anti-rewind check. The numbers an album sees have gaps; the design contract asks
-//! for monotonicity, never contiguity, and a client that required contiguity would break the
-//! moment a sibling album wrote.
+//! expressible.
+//!
+//! # And one per album, for the album's readers (#1498)
+//!
+//! An album's entries are a subsequence of its owner's, so the owner's numbers would order an
+//! album page too. They would also tell every member, and every peer pulling for one, how much
+//! the owner writes to albums they cannot see. So a write that takes the owner's number takes the
+//! album's in the same transaction, under the album's index lock: the owner's feed and its
+//! cursors carry [`AssetRow::sync_seq`], an album page and its cursors carry
+//! [`AssetRow::album_seq`], and no answer given to anyone but the owner carries the first.
 //!
 //! The cost is honest and worth stating: finalizations **within one library** serialize on that
 //! library's counter row for the length of one `UPDATE`. Across libraries there is no
@@ -237,6 +241,12 @@ pub struct AssetRow {
     /// `None` while the row is [`AssetState::Pending`] — a row nothing can see yet has no place
     /// in the feed, which is what keeps an abandoned half-bundle from consuming a number.
     pub sync_seq: Option<u64>,
+    /// The album sequence number the row was first published at: [`Self::first_seq`] in the
+    /// numbers an album page carries.
+    pub album_first_seq: Option<u64>,
+    /// The album sequence number of the row's most recent publishable change. Present exactly
+    /// when [`Self::sync_seq`] is, and minted with it.
+    pub album_seq: Option<u64>,
     /// The content hash of the last manifest accepted for this asset — invariant 17's
     /// *stored chain head*.
     ///
@@ -299,7 +309,58 @@ pub struct AssetRow {
     pub updated_at: Timestamp,
 }
 
+/// One change's number in each of the two sequences it has one in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeedPosition {
+    /// In the owner's sequence. Told to the owner only.
+    pub owner: u64,
+    /// In the album's sequence.
+    pub album: u64,
+}
+
+impl FeedPosition {
+    /// The number `reader`, the owner or not, is told.
+    #[must_use]
+    pub fn told_to(self, reader_owns_it: bool) -> u64 {
+        if reader_owns_it {
+            self.owner
+        } else {
+            self.album
+        }
+    }
+}
+
+/// Which sequence a page is read over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sequence {
+    /// The owner's own feed.
+    Owner,
+    /// One album's page.
+    Album,
+}
+
 impl AssetRow {
+    /// The row's position in both sequences, once it has been published.
+    pub fn position(&self) -> Option<FeedPosition> {
+        Some(FeedPosition {
+            owner: self.sync_seq?,
+            album: self.album_seq?,
+        })
+    }
+
+    /// Take `minted` as the row's newest position, and as its first when it had none.
+    pub(crate) fn publish_at(&mut self, minted: FeedPosition) {
+        self.move_to(minted);
+        self.first_seq.get_or_insert(minted.owner);
+        self.album_first_seq.get_or_insert(minted.album);
+    }
+
+    /// Take `minted` as the row's newest position.
+    pub(crate) fn move_to(&mut self, minted: FeedPosition) {
+        self.sync_seq = Some(minted.owner);
+        self.album_seq = Some(minted.album);
+    }
+
     /// The address of the single blob holding `role`, if the asset holds one.
     ///
     /// Meaningful only for the singular roles — [`BlobRole::Original`], [`BlobRole::Metadata`],
@@ -777,6 +838,8 @@ pub enum OpOutcome {
     Replayed {
         /// The sequence number the first application minted.
         sync_seq: u64,
+        /// The album sequence number minted with it; `0` for one applied before albums had one.
+        album_seq: u64,
     },
     /// Invariant 17: `prior_provenance_hash` is not this asset's chain head.
     StaleChain {
@@ -825,8 +888,8 @@ pub struct FeedEntry {
     /// The album's pinned protocol date, which the client checks against its own maximum
     /// before applying anything.
     pub protocol_version: String,
-    /// The entry's position in the owner's sequence — strictly increasing within a page, and
-    /// therefore strictly increasing within any album the page touches.
+    /// The entry's position: in the owner's sequence on the owner's own feed, in the album's on
+    /// an album page. Strictly increasing within a page, and within any album the page touches.
     pub sync_seq: u64,
     /// What this is to the reader who asked.
     pub change: ChangeKind,
@@ -1125,10 +1188,8 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
 
     /// Up to `limit` feed entries in `album` after sequence number `after`, in sequence order.
     ///
-    /// The **owner's** sequence, filtered to one album: positions are the same numbers the
-    /// owner's own feed carries, so they are per-album monotonic exactly as the client's
-    /// anti-rewind mark requires, and gaps are the other albums' entries. A member of the album
-    /// reads this page; the route decides who is one, and hands over the album's owner from
+    /// The **album's** sequence: `after` is a position in it, every entry carries one, and
+    /// nothing outside the album consumes one. A member of the album reads this page; the route decides who is one, and hands over the album's owner from
     /// the album record so the query is bound to the rows that owner filed — the `(owner,
     /// album)` pair is what the index is keyed on, and a row another account filed under the
     /// same album id is not this album's.
@@ -1140,7 +1201,7 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
         limit: usize,
     ) -> IndexFuture<'a, Vec<FeedEntry>>;
 
-    /// The highest sequence number any entry in `album` carries, or `0` for none.
+    /// The highest album sequence number any entry in `album` carries, or `0` for none.
     ///
     /// The album page's caught-up mark. Not the owner's allocator: a member who has seen the
     /// album's last entry is caught up whatever the owner has minted in other albums since.
@@ -1209,8 +1270,8 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
     /// a disagreement and leaves the row as it is, because the ledger and the backup are two
     /// witnesses and the rebuild does not adjudicate between them.
     ///
-    /// The row keeps the `sync_seq` it carries, so clients' cursors stay valid, and the owner's
-    /// allocator is raised to at least that number in the same operation, so the next
+    /// The row keeps the numbers it carries, so clients' cursors stay valid, and the owner's and
+    /// the album's allocators are raised to at least that number in the same operation, so the next
     /// publication cannot re-issue it.
     ///
     /// A row that is not pending and carries **no** `sync_seq` — one whose number the ledger
@@ -1357,13 +1418,17 @@ pub(crate) fn set_singular(row: &mut AssetRow, role: BlobRole, blob: &OpBlob) {
 ///
 /// Free function rather than a method so every adapter renders an entry identically: the
 /// [`ChangeKind`] rule in particular is the kind of thing two adapters would drift on.
-pub(crate) fn entry_for(row: &AssetRow, after: u64) -> Option<FeedEntry> {
-    let sync_seq = row.sync_seq?;
+pub(crate) fn entry_for(row: &AssetRow, after: u64, over: Sequence) -> Option<FeedEntry> {
+    let (seq, first_seq) = match over {
+        Sequence::Owner => (row.sync_seq, row.first_seq),
+        Sequence::Album => (row.album_seq, row.album_first_seq),
+    };
+    let sync_seq = seq?;
     let change = match row.state {
         AssetState::Tombstoned => ChangeKind::Deleted,
         // A pending row has no `sync_seq`, so it never reaches here.
         AssetState::Pending | AssetState::Visible => {
-            if row.first_seq.is_some_and(|first| first > after) {
+            if first_seq.is_some_and(|first| first > after) {
                 ChangeKind::Created
             } else {
                 ChangeKind::Updated

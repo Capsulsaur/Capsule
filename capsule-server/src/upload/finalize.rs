@@ -134,7 +134,7 @@ use super::{AlbumWriteAccess, UploadContext};
 use crate::attestation::{AttestationContext, ReceiptDraft};
 use crate::blob::{BlobError, ContentAddress, Placement};
 use crate::index::authority::{AuthorityFault, WritePrecondition};
-use crate::index::{BlobOutcome, BlobRecord, Custody, NamedBlobs, Receipted};
+use crate::index::{BlobOutcome, BlobRecord, Custody, FeedPosition, NamedBlobs, Receipted};
 use crate::ledger::LedgerEvent;
 use crate::store::{
     FinalizeClaim, OwnerId, StoreError, UploadId, UploadSessionRecord, UploadSessionStatus,
@@ -641,7 +641,7 @@ async fn run_claimed(
 
     // 6. Record and receipt: the durable half and the signed half, in one transaction. Nothing
     //    before this point is observable to another device.
-    let (minted, receipt) = match record_against_asset(
+    let (position, receipt) = match record_against_asset(
         context,
         Custody {
             draft: &draft,
@@ -681,12 +681,12 @@ async fn run_claimed(
         attestation,
         &record.owner_id,
         &draft,
-        minted,
+        position,
         receipt,
     )
     .await;
 
-    Ok((placement, minted))
+    Ok((placement, position.map(|position| position.owner)))
 }
 
 /// Step 7 for a write the index refused: append a `refused` entry naming the upload.
@@ -776,13 +776,15 @@ pub(super) async fn ledger_indexed(
     attestation: &crate::attestation::AttestationContext,
     owner: &OwnerId,
     draft: &ReceiptDraft,
-    sync_seq: Option<u64>,
+    position: Option<FeedPosition>,
     receipt: Option<CustodyReceipt>,
 ) {
+    let sync_seq = position.map(|position| position.owner);
     let event = LedgerEvent::Indexed {
         upload_id: draft.upload_id.as_str().to_owned(),
         asset_id: draft.asset_id.as_str().to_owned(),
         sync_seq,
+        album_seq: position.map(|position| position.album),
         receipt: receipt.map(Box::new),
     };
     match attestation
@@ -886,7 +888,7 @@ async fn record_against_asset(
     address: &ContentAddress,
     manifest_sha256: Option<Hash32>,
     named: Option<NamedBlobs>,
-) -> Result<(Option<u64>, Option<CustodyReceipt>), FinalizeFailure> {
+) -> Result<(Option<FeedPosition>, Option<CustodyReceipt>), FinalizeFailure> {
     // A replace is applied by the member that can carry the whole change, and the rest
     // of its bundle deliberately touches the index not at all.
     if envelope.action == "replace" {
@@ -920,10 +922,10 @@ async fn record_against_asset(
     log_receipt(record, receipt.as_ref());
 
     match outcome {
-        BlobOutcome::Recorded { minted, .. } => Ok((minted, receipt)),
+        BlobOutcome::Recorded { row, minted } => Ok((minted.and(row.position()), receipt)),
         // A retried finalization of a blob already held. Not an error: the asset already says
         // what this finalization was going to make it say.
-        BlobOutcome::AlreadyHeld(row) => Ok((row.sync_seq, receipt)),
+        BlobOutcome::AlreadyHeld(row) => Ok((row.position(), receipt)),
         // The asset already holds a *different* address under a role that admits one. The
         // envelope contradicts the asset it names, which is exactly invariant 15's shape, so it
         // is answered as an envelope failure rather than as a new status.
@@ -1025,7 +1027,7 @@ async fn apply_replace(
     address: &ContentAddress,
     manifest_sha256: Option<Hash32>,
     envelope: &super::envelope::ManifestEnvelope,
-) -> Result<(Option<u64>, Option<CustodyReceipt>), FinalizeFailure> {
+) -> Result<(Option<FeedPosition>, Option<CustodyReceipt>), FinalizeFailure> {
     if record.blob_role != crate::store::BlobRole::Provenance {
         // Bytes committed, index untouched. If the manifest never lands the blob is unreferenced
         // and the collector reclaims it on its ordinary schedule, crediting the quota back
@@ -1106,12 +1108,21 @@ async fn apply_replace(
     log_receipt(record, receipt.as_ref());
 
     match outcome {
-        crate::index::OpOutcome::Applied { sync_seq, .. } => {
+        crate::index::OpOutcome::Applied { row, sync_seq } => {
             tracing::info!(asset = %record.asset_id, sync_seq, "a replace superseded an asset");
-            Ok((Some(sync_seq), receipt))
+            Ok((row.position(), receipt))
         }
         // The same manifest finalizing twice — a retried finalization, not a second replace.
-        crate::index::OpOutcome::Replayed { sync_seq } => Ok((Some(sync_seq), receipt)),
+        crate::index::OpOutcome::Replayed {
+            sync_seq,
+            album_seq,
+        } => Ok((
+            Some(FeedPosition {
+                owner: sync_seq,
+                album: album_seq,
+            }),
+            receipt,
+        )),
         crate::index::OpOutcome::StaleChain { head } => {
             tracing::info!(
                 asset = %record.asset_id,

@@ -977,6 +977,7 @@ async fn an_op_is_ledgered_before_the_index_and_its_sequence_after() {
         action: "delete".to_owned(),
         manifest_hash: Some(Hash32::from_hex(&manifest_hash("d1")).expect("a digest")),
         sync_seq,
+        album_seq: sync_seq,
     };
     assert_eq!(
         before.core.event,
@@ -1195,4 +1196,58 @@ async fn a_device_revoked_after_the_check_is_refused_by_the_index() {
         recorded.iter().all(|op| op.sync_seq.is_none()),
         "{recorded:?}"
     );
+}
+
+/// A member is told their op's position in the album's numbers, first time and on a replay: the
+/// owner's count what they publish into albums the member cannot see.
+#[tokio::test]
+async fn a_member_is_told_an_ops_position_in_the_albums_numbers() {
+    use capsule_server::membership::MemberRole;
+
+    let (fixture, bob) = with_bob(Some(MemberRole::Writer)).await;
+    let elsewhere = AssetId::new("elsewhere");
+    fixture
+        .index
+        .reserve(PendingAsset {
+            asset_id: elsewhere.clone(),
+            owner_id: owner(),
+            album_id: second_album(),
+            protocol_version: PROTOCOL_VERSION.to_owned(),
+            crypto_suite_id: capsule_core::crypto::primitives::CRYPTO_SUITE_ID,
+            created_at: fixture.clock.now(),
+        })
+        .await
+        .expect("reserve");
+    for (role, seed) in [(BlobRole::Provenance, "ep"), (BlobRole::Metadata, "em")] {
+        fixture
+            .index
+            .record_blob(
+                &elsewhere,
+                BlobRecord {
+                    role,
+                    address: ContentAddress::parse(&support::checksum(seed.as_bytes()))
+                        .expect("an address"),
+                    size: 1,
+                    manifest_sha256: None,
+                    named: None,
+                    amk_version: None,
+                    finalized_at: fixture.clock.now(),
+                },
+            )
+            .await
+            .expect("record");
+    }
+    let body = bobs_delete(&fixture);
+    for replayed in [false, true] {
+        let applied = apply(&fixture, &bob, &body, StatusCode::OK).await;
+        assert_eq!(applied["sync_seq"], 2, "{applied}");
+        assert_eq!(applied["replayed"], replayed);
+    }
+    let row = fixture
+        .index
+        .read(&AssetId::new(ASSET))
+        .await
+        .expect("read")
+        .expect("the row exists");
+    assert_eq!(row.sync_seq, Some(3));
 }

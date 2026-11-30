@@ -164,6 +164,7 @@ fn event(tag: u64) -> LedgerEvent {
         action: "delete".to_owned(),
         manifest_hash: None,
         sync_seq: Some(tag),
+        album_seq: None,
     }
 }
 
