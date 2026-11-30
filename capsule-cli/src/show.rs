@@ -161,6 +161,19 @@ pub struct AssetView {
     pub provenance_records: usize,
 }
 
+impl AssetView {
+    /// The capture metadata of the fix the asset is placed at: the as-imported fix's, unless a
+    /// user location edit (or clear) replaced that fix, in which case it describes nothing shown.
+    #[must_use]
+    pub fn effective_capture(&self) -> Option<&GpsCapture> {
+        if self.location_edited {
+            None
+        } else {
+            self.gps_capture.as_ref()
+        }
+    }
+}
+
 /// Resolve `selector` — an asset id, or a hex prefix of an asset's content hash — to exactly
 /// one asset of `ws`.
 #[tracing::instrument(skip(ws))]
@@ -438,7 +451,8 @@ pub struct ShowReport {
     pub location_edited: bool,
     /// The as-imported location, which an edit never overwrites.
     pub location_imported: Option<FixReport>,
-    /// What the camera recorded about the as-imported fix beyond its position.
+    /// What the camera recorded about `location` beyond its position: present only while
+    /// `location` is the as-imported fix, so it never qualifies a pin the user set or cleared.
     pub location_capture: Option<GpsCaptureReport>,
     /// `pick`, `neutral` or `reject`.
     pub cull: &'static str,
@@ -476,7 +490,7 @@ impl ShowReport {
             location: view.gps.map(FixReport::from),
             location_edited: view.location_edited,
             location_imported: view.gps_imported.map(FixReport::from),
-            location_capture: view.gps_capture.as_ref().map(GpsCaptureReport::from),
+            location_capture: view.effective_capture().map(GpsCaptureReport::from),
             cull: cull_name(view.cull),
             hidden: view.hidden,
             in_trash: view.in_trash,
@@ -610,9 +624,9 @@ pub fn rows(view: &AssetView) -> Vec<(&'static str, String)> {
     let original_gps = view
         .location_edited
         .then(|| ("Orig. GPS:", fix(view.gps_imported)));
-    // What the camera recorded about the as-imported fix: one row per value it recorded, so an
-    // asset without any prints exactly the rows it always did.
-    let report = view.gps_capture.as_ref().map(GpsCaptureReport::from);
+    // What the camera recorded about the fix shown: one row per value it recorded, so an asset
+    // without any prints exactly the rows it always did.
+    let report = view.effective_capture().map(GpsCaptureReport::from);
     let capture = report.as_ref();
     let altitude = capture.and_then(|c| {
         Some((

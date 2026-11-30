@@ -343,6 +343,41 @@ fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
     assert_eq!(json["location_capture"]["datum_approximate"], false);
 }
 
+/// Once the user sets or clears the location, the as-imported fix's capture metadata describes
+/// no pin shown, so neither the rows nor `--json` attach it (a "pin approximate" flag must not
+/// land on the user's own pin).
+#[test]
+fn capture_metadata_is_not_shown_beside_a_user_location() {
+    use capsule_core::sidecar::GpsCapture;
+    use capsule_core::sidecar::gps_capture::DatumAmbiguity;
+    let capture = GpsCapture {
+        gps_time: Some("2021-06-07T14:03:09Z".into()),
+        datum_ambiguity: Some(DatumAmbiguity::PossiblyGcj02),
+        ..GpsCapture::default()
+    };
+    for gps in [
+        None,
+        Some(Fix {
+            lat: 34.27,
+            lon: 108.95,
+            source: GpsSource::Manual,
+            datum: GpsDatum::Wgs84,
+        }),
+    ] {
+        let view = AssetView {
+            gps,
+            location_edited: true,
+            gps_capture: Some(capture.clone()),
+            ..sample_view()
+        };
+        let page = render(&view);
+        assert!(!page.contains("GPS time:"), "{page}");
+        assert!(!page.contains("GPS datum:"), "{page}");
+        let json = serde_json::to_value(ShowReport::new(&view, vec![])).unwrap();
+        assert!(json["location_capture"].is_null(), "{json}");
+    }
+}
+
 /// Every field the guide asks a user to verify is on the page, and every absent value is
 /// spelled out rather than omitted.
 #[test]
