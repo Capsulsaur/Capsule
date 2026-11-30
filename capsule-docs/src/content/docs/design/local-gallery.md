@@ -31,4 +31,4 @@ Every native app is a **complete local gallery first** and a synced client secon
 
 ## Validation
 
-Unit tests cover the gated-view policy and cache placement; smoke tests cover NFR1, FR2, FR5 and FR6 offline.
+- **V1.** Unit tests cover the gated-view policy and cache placement; smoke tests cover NFR1, FR2, FR5 and FR6 offline.
