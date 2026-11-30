@@ -51,8 +51,16 @@ SidecarV1 {
 
   // geolocation (Privacy on Export applies to both)
   gps:                   Option<Gps>,     // A1
+  gps_capture:           Option<GpsCapture>,  // A7; wire-absent when the original records none
   gps_user:              Lww<Option<Gps>>,  // A2, A3
   // Gps = { lat: f64, lon: f64, source: GpsSource, datum: GpsDatum /* wire-absent ⇒ wgs84 */ }
+  // GpsCapture = {                    // every field optional and wire-absent when unknown
+  //   alt:             Option<{ m: f64, reference: HeightReference }>,
+  //   accuracy:        Option<{ m: f64, kind: AccuracyKind }>,       // horizontal radius
+  //   gps_time:        Option<String>,                               // RFC 3339 UTC, the receiver's clock
+  //   direction:       Option<{ deg: f64, reference: Option<NorthReference> }>,  // [0, 360)
+  //   datum_ambiguity: Option<DatumAmbiguity>,                       // J6
+  // }
 
   capture_settings:      Option<CaptureSettings>,  // K1–K6; wire-absent when the original records none
   video:                 Option<VideoInfo>,        // I1–I4
@@ -141,6 +149,7 @@ Capture time and location each have two fields: the value the import recorded an
 - **A4.** The **effective** value is the user's register if ever written, else the as-imported field. The timeline, search and every client view use it.
 - **A5.** The `media/{YYYY}/{YYYY-MM}` shard is fixed at import from `capture_timestamp`; a correction does not move the bundle.
 - **A6.** Re-deriving the as-imported capture time from the original rewrites `capture_timestamp` only and never touches the user's register.
+- **A7.** `gps_capture` is what the original recorded about the fix in `gps` beyond its position: altitude, horizontal accuracy, the GPS receiver's time, capture direction, and the datum-ambiguity signal (J6). It is written once at import, only beside a fix taken from the original's own GPS tags, and a user's location edit never touches it. It is a top-level key rather than fields inside `gps` because a reader that predates it keeps an unknown top-level key verbatim and re-signs it, while a field inside `gps` would be lost. Its own structs refuse a key they do not know, so a later field inside it is refused, never dropped.
 
 ### Batch Time Corrections
 
@@ -191,11 +200,15 @@ EditRecipe {
 | `media_subtype`        | `screenshot`, `screen_recording`                                                                                                                |
 | `gps.source`           | `exif`, `manual`, `derived`                                                                                                                     |
 | `gps.datum`            | `wgs84`, `gcj02`                                                                                                                                |
+| `gps_capture.alt.reference` | `msl`, `ellipsoid`                                                                                                                         |
+| `gps_capture.accuracy.kind` | `bound`, `one-sigma`, `cep50`, `unspecified`                                                                                               |
+| `gps_capture.direction.reference` | `true`, `magnetic`                                                                                                                   |
+| `gps_capture.datum_ambiguity` | `possibly-gcj02`                                                                                                                         |
 
 - **E2.** `content_type` has exactly one canonical MIME value per format, never an alias such as `image/jpg`. The still values are exactly those `StillFormat::mime` returns (`capsule-core/src/media/detect.rs`). The RAW row is the set search and smart albums call `raw`.
 - **E3.** Import sets `media_subtype` from the platform's own flag where there is one (Photos' screenshot and screen-recording subtypes), else from a source scope whose `SourceKind` is `screenshots` ([](/design/organization/#scope-grammar-local-source--album-mapping)), else from the file's own screenshot marker. It is never inferred from the pixels. Absent means an ordinary capture. It drives the Screenshots collection and the latest-screenshots shortcut ([](/design/platform-integrations/)).
 - **E4.** A `derived` fix is computed from other evidence, such as a GPS track or a neighbouring asset's fix. It is written only by an explicit user action, never automatically (the same rule as promoting `tags_ai` to `tags_user`), and never over an `exif` or `manual` fix.
-- **E5.** A position is stored **verbatim** in the datum supplied and never converted at rest, since GCJ-02 → WGS-84 has no exact inverse. BD-09 is never stored: it is folded to GCJ-02 at the input edge with an error-bounded (sub-meter) iterative inverse.
+- **E5.** A position is stored **verbatim** in the datum supplied and never converted at rest, since GCJ-02 → WGS-84 has no exact inverse. BD-09 is never stored: it is folded to GCJ-02 at the input edge with an error-bounded (sub-meter) iterative inverse, and an entry whose fold cannot be certified inside 1 m is refused. A classic datum an original names (`GPSMapDatum` `TOKYO`) has no stored value either, so it is shifted to WGS-84 at the input edge within its published Helmert accuracy, never stored under a datum it is not in. The conversions are the `geocoordinates` library's (J5).
 - **E6.** `datum` is an additive key within schema v1, wire-absent when `wgs84`, so pre-`datum` sidecars stay byte-identical. `gps` merges as one atomic value.
 
 ### Canonical CBOR Encoding
@@ -258,6 +271,7 @@ Sealing order:
 | Session ID                                                                                                                  | Nil UUID                                                                                              | Full value                                         |
 | Edit history (the `superseded` log of every LWW register: prior captions, capture times, flags, locations, region versions) | Emptied; only each register's current value leaves                                                    | Retained                                           |
 | GPS coordinates (`gps` and every `gps_user` value, superseded ones included when the history is retained)                   | Snapped to a 1,000 m grid (X10)                                                                       | Full precision                                     |
+| GPS capture metadata (`gps_capture` whole: altitude, accuracy, GPS time, direction, datum ambiguity), which locates a capture more finely than X10 | Stripped                                                                                   | Retained, with full-precision coordinates          |
 | Personal contact tags (faces matched to a known person)                                                                     | Stripped with `regions`, the only field that names a face                                             | Retained                                           |
 | Image regions and their labels (`regions`)                                                                                  | Stripped                                                                                              | Retained                                           |
 | Original file name (`original_filename`)                                                                                    | Stripped when sharing, the share preset included; else kept (N5)                                      | Retained                                           |
@@ -374,7 +388,9 @@ content key  = HKDF-SHA512(ikm = settings_key, salt = settings_doc_id || nonce, 
 - **J1.** E5 fixes the stored datum: WGS-84 by default, or GCJ-02 for coordinates from Chinese maps.
 - **J2.** Datum conversion for search, clustering and display is deterministic and client-side, with GCJ-02 → WGS-84 marked approximate ([](/design/places/#datum-and-basemaps)).
 - **J3.** Place names are derived from the location and never stored in the sidecar ([](/design/places/#place-names)).
-- **J4.** A user's location edit lands in `gps_user` (A2), verbatim in the datum the user entered it in.
+- **J4.** A user's location edit lands in `gps_user` (A2). It may be entered in WGS-84 or GCJ-02, stored verbatim, or in BD-09, which E5 folds to GCJ-02.
+- **J5.** The original's GPS tags are read by the EXIF reader (`kamadak-exif`, until Rawshift covers GPS) and handed as raw tag values to the `geocoordinates` library's EXIF adapter, which owns the conversion: degrees/minutes/seconds, the hemisphere from the Ref tag (an absent or invalid Ref is no position, never a guessed sign), range and finiteness checks, `GPSMapDatum`, `GPSAltitudeRef` (sea level or ellipsoid), `GPSHPositioningError` as a bound, and the date and time stamps (a partial stamp gives no time). An invalid auxiliary tag (altitude, accuracy, time, direction) is dropped alone and never costs the original a position that is itself valid. Capsule does no coordinate arithmetic of its own.
+- **J6.** An original that names no datum is stored as WGS-84 (E5). When its fix lies inside China, where a Chinese-market device may have written GCJ-02, `gps_capture.datum_ambiguity` is `possibly-gcj02`, so a client marks the pin approximate rather than trusting it to the metre.
 
 ## Failure Modes
 
@@ -391,7 +407,7 @@ content key  = HKDF-SHA512(ikm = settings_key, salt = settings_doc_id || nonce, 
 - Unknown keys nested inside a known value are dropped on re-sign: `SidecarV1` preserves them only at the top level (`capsule-core/src/sidecar/sidecar_v1.rs`), where S2 preserves them at every depth.
 - The privacy strip rounds in degrees (`round_coordinate` in `capsule-core/src/sidecar/export.rs`), not on the X10 grid.
 - Registers order writes by `(ts, device_id)` (`capsule-core/src/metadata/crdt/lww.rs`), not by chain position (L2, [](/design/threat-model/risks/)).
-- Import fills neither `capture_settings` nor `camera_id` today: `camera_id` is written as `None` (`capsule-library/src/lifecycle/import.rs:1057`), and the extractor reads only Make and Model (`capsule-core/src/exif/extract.rs`) ([#1447](https://github.com/Capsulsaurus/Capsule/issues/1447)).
+- Import fills neither `capture_settings` nor `camera_id` today: `camera_id` is written as `None` (`capsule-library/src/lifecycle/import.rs:1074`), and the extractor reads only Make and Model (`capsule-core/src/exif/extract.rs`) ([#1447](https://github.com/Capsulsaurus/Capsule/issues/1447)).
 
 ## Validation
 
@@ -404,6 +420,7 @@ Each MUST above is a unit test, and D7 is **blocking**. Notable cases:
 - **Z5.** A capture-time or location edit keeps the as-imported value through re-import, reopen and index rebuild.
 - **Z6.** Each privacy-table row strips by default and leaves the local sidecar unchanged.
 - **Z7.** A WGS-84 sidecar encodes byte-identically to the pre-`datum` vector.
+- **Z7.1.** A sidecar with no `gps_capture` encodes byte-identically to the pre-field vector; an older reader keeps it verbatim through a re-sign (A7); an unknown key inside it is refused; a location edit leaves it in place; the strict export drops it. Device tag sets (iPhone, Pixel, DJI, Oppo, a Xiaomi inside China), a zero denominator, a bad or absent Ref, an out-of-range position, an invalid auxiliary tag, and BD-09 and Tokyo datums each store what J5 and E5 specify.
 - **Z8.** A far-future `ts` on a register write loses to a later write on the chain.
 - **Z9.** A sidecar with no `media_subtype`, `original_filename`, `capture_settings`, `video` or `sensitivity_ai` encodes byte-identically to the pre-field vector; an older reader keeps each verbatim and re-signs nothing.
 - **Z10.** `video` keeps a fixture's `30000/1001` frame rate exactly, is absent on a still, and drops a zero-term rate and an empty codec.
