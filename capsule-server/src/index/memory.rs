@@ -346,20 +346,18 @@ impl Inner {
         };
         if row.state != AssetState::Pending || row.sync_seq.is_some() {
             let minted = self.minted.entry(row.owner_id.clone()).or_insert(0);
-            match row.sync_seq {
-                Some(seq) => *minted = (*minted).max(seq),
-                None => {
-                    row.sync_seq = Some(next(minted));
-                    row.first_seq = row.sync_seq;
-                }
+            if let Some(seq) = row.sync_seq {
+                *minted = (*minted).max(seq);
+            } else {
+                row.sync_seq = Some(next(minted));
+                row.first_seq = row.sync_seq;
             }
             let minted = self.album_minted.entry(album).or_insert(0);
-            match row.album_seq {
-                Some(seq) => *minted = (*minted).max(seq),
-                None => {
-                    row.album_seq = Some(next(minted));
-                    row.album_first_seq = row.album_seq;
-                }
+            if let Some(seq) = row.album_seq {
+                *minted = (*minted).max(seq);
+            } else {
+                row.album_seq = Some(next(minted));
+                row.album_first_seq = row.album_seq;
             }
         }
         tracing::debug!(asset = %row.asset_id, sync_seq = ?row.sync_seq, "restored a rebuilt row");

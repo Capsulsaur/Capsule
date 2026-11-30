@@ -176,9 +176,8 @@ fn a_current_database_is_reopened_without_a_write() {
 fn a_version_one_sync_store_gains_its_continuity_columns_with_its_data() {
     let mut conn = memory();
     for ddl in STEP_0_TO_1.ddl {
-        if let Ddl::Always(sql) | Ddl::IfColumnMissing { sql, .. } = ddl {
-            conn.execute_batch(sql).expect("builds version 1");
-        }
+        let (Ddl::Always(sql) | Ddl::IfColumnMissing { sql, .. }) = ddl;
+        conn.execute_batch(sql).expect("builds version 1");
     }
     conn.execute_batch(
         "INSERT INTO sync_cursor VALUES (0, x'0102');

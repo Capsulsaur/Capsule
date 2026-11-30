@@ -575,6 +575,10 @@ impl From<Refusal> for RefreshRejection {
     operation_id = "issue_capability",
     tag = FederationTag
 )]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one extractor per argument; Kynos resolves each one, and bundling them would hide which the contract declares"
+)]
 pub async fn issue_capability(
     Auth(credential): Auth<AccessToken>,
     Inject(federation): Inject<FederationContext>,

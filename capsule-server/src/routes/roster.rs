@@ -350,6 +350,10 @@ async fn grants(
     operation_id = "publish_album_roster",
     tag = AlbumsTag
 )]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one extractor per argument; Kynos resolves each one, and bundling them would hide which the contract declares"
+)]
 pub async fn publish_album_roster(
     Auth(credential): Auth<AccessToken>,
     Inject(albums): Inject<AlbumContext>,

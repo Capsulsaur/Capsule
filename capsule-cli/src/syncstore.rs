@@ -306,10 +306,10 @@ pub fn latest_changed_at(page: &SyncPage) -> Option<Timestamp> {
 /// Landing a page records no purge: a restore of the same asset may sit on a later page, so the
 /// sweep ([`record_elapsed_purges`]) runs only once the drain has reached the feed's head.
 #[instrument(level = "debug", skip_all, fields(entries = page.entries.len()), err)]
-pub async fn persist_page(
+pub async fn persist_page<S: std::hash::BuildHasher>(
     db: &LocalDb,
     page: &SyncPage,
-    kept: &HashSet<Vec<u8>>,
+    kept: &HashSet<Vec<u8>, S>,
 ) -> Result<usize, SyncStoreError> {
     let rows: Vec<SyncedAssetRow> = page
         .entries
