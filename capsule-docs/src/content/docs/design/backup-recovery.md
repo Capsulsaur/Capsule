@@ -188,12 +188,13 @@ The user-invoked mechanisms among the recovery paths ([](#recovery-paths)).
 - **T1.** The user names one or more registered users who can recover the account when the user cannot, after a notice period the user can stop.
 - **T2. What is escrowed.** A client draws a random key `K_tc` and seals the recovery seed under it. `K_tc` is split 2-of-2: the **server half** is stored with the sealed seed, and the **contact half** is split `m`-of-`n` by Shamir across the contacts ([](#share-wire-format)), each share sealed to that contact's identity key ([](/design/cryptography/keys/#device-keys)).
 - **T3.** The server alone, or any set of contacts alone, learns nothing.
+- **T3.1. Limit.** The notice period is the server's to enforce: nothing in the shares or the sealed seed holds time. A server that colludes with `m` contacts, or with the holder of `m` cards, can skip the notice and the veto, and holds everything a claim needs. The path protects against either side alone, not against both together; a user who cannot accept that names no contacts and prints no cards.
 - **T4.** The sealed seed is a wrap of the same seed, so the single-root invariant ([](#single-root-invariant)) holds.
 - **T5. Claim.** A contact starts a claim with a signed request. The server records it and starts the **notice period** the owner chose at enrollment: 7, 14 or 30 days.
 - **T6. Veto.** Every owner device raises a local alert on its next sync ([](/design/notifications/#alert-classes)), and any owner device, or the recovery secret, may block the claim with a signed refusal.
 - **T7.** A blocked claim ends; the contact may claim again later.
 - **T8. Release.** After an unblocked notice period, the server releases the server half and the sealed seed to the claiming contact, who combines them with `m` contact shares and recovers the master key on a new device, as path 1 does with a passphrase.
-- **T9. Printed cards.** A user without contacts may print the contact shares as cards; a holder of `m` cards claims the same way, under the same notice period.
+- **T9. Printed cards.** A user without contacts may print the contact shares as cards. Each card also carries a **claim key** of its own, derived from that card's share with a domain separator and enrolled at setup by its public half, so a holder of `m` cards signs the claim of T5 as a contact does, under the same notice period. A card's claim key signs claims and nothing else, and T10 re-issues it with the share.
 - **T10. Revocation.** Removing a contact, or a rotation of the recovery secret ([](#on-repeated-failure-guided-re-wrap)), re-issues `K_tc` and every share; the old server half is deleted, so old shares are inert.
 
 ## Recovery Verification Cadence
