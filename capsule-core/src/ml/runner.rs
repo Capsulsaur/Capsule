@@ -129,7 +129,7 @@ fn deterministic_embedding(model: &str, bytes: &[u8], dim: usize) -> Embedding {
         input.extend_from_slice(bytes);
         input.extend_from_slice(&counter.to_le_bytes());
         let digest = hash::hash_bytes(&input);
-        for pair in digest.0.chunks_exact(2) {
+        for pair in digest.0.as_chunks::<2>().0 {
             if out.len() == dim {
                 break;
             }

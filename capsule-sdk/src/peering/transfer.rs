@@ -466,7 +466,7 @@ impl ArtifactBlobSource {
     /// The `(start, len)` of every range served so far, in order.
     #[must_use]
     pub fn served_ranges(&self) -> Vec<(u64, u64)> {
-        self.served.lock().map(|g| g.clone()).unwrap_or_default()
+        self.served.lock().map_or_default(|g| g.clone())
     }
 }
 

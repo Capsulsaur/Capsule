@@ -304,8 +304,7 @@ fn is_takeout_artefact(name_lower: &str) -> bool {
 
 fn file_name_lower(path: &Path) -> String {
     path.file_name()
-        .map(|n| n.to_string_lossy().to_lowercase())
-        .unwrap_or_default()
+        .map_or_default(|n| n.to_string_lossy().to_lowercase())
 }
 
 fn parent_dir_name_lower(path: &Path) -> Option<String> {
@@ -368,8 +367,7 @@ impl ExportWalk {
             let name = file_name_lower(&path);
             let ext = path
                 .extension()
-                .map(|e| e.to_string_lossy().to_lowercase())
-                .unwrap_or_default();
+                .map_or_default(|e| e.to_string_lossy().to_lowercase());
 
             if name == "metadata.json" {
                 self.absorb_album_manifest(&path);
@@ -389,7 +387,7 @@ impl ExportWalk {
             }
             tracing::trace!(path = %path.display(), ext = %ext, "takeout import: media file");
             let key = media_key_from_name(&name);
-            let parent = path.parent().map(Path::to_path_buf).unwrap_or_default();
+            let parent = path.parent().map_or_default(Path::to_path_buf);
             self.media.push(MediaFile {
                 path,
                 parent,
@@ -417,8 +415,7 @@ impl ExportWalk {
             .unwrap_or_else(|| {
                 path.parent()
                     .and_then(Path::file_name)
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default()
+                    .map_or_default(|n| n.to_string_lossy().into_owned())
             });
         if title.to_lowercase().starts_with("photos from ") {
             return;
@@ -436,7 +433,7 @@ impl ExportWalk {
             .and_then(|b| serde_json::from_slice::<TakeoutSidecar>(&b).ok())
             .unwrap_or_default();
         let title = sidecar.title.as_ref().map(|t| t.to_lowercase());
-        let parent = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let parent = path.parent().map_or_default(Path::to_path_buf);
         self.sidecars.push(SidecarFile {
             path,
             parent,

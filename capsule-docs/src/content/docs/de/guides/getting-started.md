@@ -4,6 +4,8 @@ description: So beginnen Sie mit Capsule
 audit: none
 ---
 
+<!-- pre-release-only -->
+
 Capsule ist eine Ende-zu-Ende-verschlüsselte Foto- und Medienbibliothek. Bisher wurde noch kein
 Release veröffentlicht, daher bauen Sie Capsule heute aus dem Quellcode
 ([](/development/local-development/)) und verwenden die Kommandozeile `capsule`. Mit der CLI

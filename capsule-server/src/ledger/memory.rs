@@ -44,8 +44,7 @@ impl InMemoryLedger {
     pub fn raw(&self, owner: &OwnerId) -> Vec<u8> {
         lock(&self.owners)
             .get(owner)
-            .map(|log| log.bytes.clone())
-            .unwrap_or_default()
+            .map_or_default(|log| log.bytes.clone())
     }
 
     /// Replace `owner`'s raw bytes, as tampering or a crash would.

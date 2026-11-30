@@ -8,7 +8,7 @@
 //! and hands it back on the next call, which is what lets a view upgrade in place without this
 //! side holding a per-view object. [`embedded_preview`] reads one file and holds nothing either.
 //! Neither touches a workspace, so neither is a method of
-//! [`FfiWorkspace`](crate::ffi::FfiWorkspace).
+//! [`FfiWorkspace`].
 //!
 //! # An app keeps no ladder
 //!

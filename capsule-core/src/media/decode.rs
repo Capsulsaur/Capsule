@@ -1252,7 +1252,7 @@ fn check_rgb_buffer(rgb: &RgbImage, format: StillFormat) -> Result<(), MediaErro
 /// reproduced bit-for-bit.
 fn to_rgba8(rgb: &RgbImage) -> RgbaImage {
     let mut rgba = Vec::with_capacity(rgb.data().len() / 3 * 4);
-    for px in rgb.data().chunks_exact(3) {
+    for px in rgb.data().as_chunks::<3>().0 {
         rgba.push((px[0] >> 8) as u8);
         rgba.push((px[1] >> 8) as u8);
         rgba.push((px[2] >> 8) as u8);

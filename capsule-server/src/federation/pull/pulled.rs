@@ -359,8 +359,7 @@ impl InMemoryPulledAlbums {
     pub fn entries(&self, job: &JobKey) -> Vec<AcceptedEntry> {
         self.lock()
             .get(job)
-            .map(|held| held.entries.clone())
-            .unwrap_or_default()
+            .map_or_default(|held| held.entries.clone())
     }
 
     /// The metadata blob at `hash` written for `job`.
@@ -453,8 +452,7 @@ impl PulledAlbums for InMemoryPulledAlbums {
             Ok(self
                 .lock()
                 .get(job)
-                .map(|held| held.state.clone())
-                .unwrap_or_default())
+                .map_or_default(|held| held.state.clone()))
         })
     }
 

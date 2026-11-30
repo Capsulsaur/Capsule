@@ -689,9 +689,7 @@ fn compare(
     );
     mismatch(
         "retention_until",
-        row.retention_until
-            .map(|at| at.to_string())
-            .unwrap_or_default(),
+        row.retention_until.map_or_default(|at| at.to_string()),
         core.retention_until.clone().unwrap_or_default(),
     );
 
@@ -702,8 +700,7 @@ fn compare(
         mismatch(
             "metadata_blob_hash",
             row.address_for(BlobRole::Metadata)
-                .map(|address| address.as_str().to_owned())
-                .unwrap_or_default(),
+                .map_or_default(|address| address.as_str().to_owned()),
             committed.to_hex(),
         );
     }

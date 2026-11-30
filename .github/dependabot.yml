@@ -8,11 +8,15 @@ updates:
     schedule:
       interval: "weekly"
     labels: ["dependencies"]
+    cooldown:
+      default-days: 7
   - package-ecosystem: "bun"
     directory: "/capsule-web"
     schedule:
       interval: "weekly"
     labels: ["dependencies"]
+    cooldown:
+      default-days: 7
   # The workspace root: `Cargo.toml` and `Cargo.lock` live here and cover every member. This
   # pointed at `/capsule-api` until the Salvo tree moved to `legacy-review/`, so it
   # had been watching a directory that no longer exists — and therefore watching nothing.
@@ -28,6 +32,8 @@ updates:
       # makes them, so waiting forces no migration. Lift this when both dependents move (#669).
       - dependency-name: "ed25519-dalek"
         update-types: ["version-update:semver-major"]
+    cooldown:
+      default-days: 7
   # The server's local service images (Postgres, and Dex for OIDC development). Same story: `/capsule-api/compose.yaml`
   # went with the Salvo tree, and `capsule-server/compose.yaml` is the live file (issue #401).
   #
@@ -40,16 +46,26 @@ updates:
     schedule:
       interval: "weekly"
     labels: ["dependencies"]
+    cooldown:
+      default-days: 7
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "monthly"
     labels: ["dependencies"]
+    # The workflows pin every action to a commit, so each release is an edit: one PR for them all.
+    groups:
+      actions:
+        patterns: ["*"]
+    cooldown:
+      default-days: 7
   - package-ecosystem: "gradle"
     directory: "/"
     schedule:
       interval: "weekly"
     labels: ["dependencies"]
+    cooldown:
+      default-days: 7
   # The one SwiftPM manifest in the tree. `capsule-swift/` is a Tuist project with no
   # `Package.swift`, so an entry there watched nothing. A Tuist `Tuist/Package.swift` for the
   # app's remote packages, when one exists, gets its own entry in the same change.
@@ -58,3 +74,5 @@ updates:
     schedule:
       interval: "weekly"
     labels: ["dependencies"]
+    cooldown:
+      default-days: 7

@@ -4,6 +4,8 @@ description: Capsule 사용을 시작하는 방법
 audit: none
 ---
 
+<!-- pre-release-only -->
+
 Capsule은 종단 간 암호화된 사진 및 미디어 라이브러리입니다. 아직 릴리스가 공개되지 않았으므로,
 지금은 소스에서 빌드하고([](/development/local-development/)) `capsule` 명령줄을 사용합니다.
 CLI로 이미 다음 작업을 할 수 있습니다.

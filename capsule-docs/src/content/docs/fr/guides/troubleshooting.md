@@ -14,6 +14,8 @@ besoin.
 
 ### Version
 
+<!-- pre-release-only -->
+
 Aucune version n'a été publiée, donc le numéro de version ne permet pas de distinguer les builds.
 Tout est compilé depuis les sources : indiquez le commit à partir duquel vous avez compilé, avec
 `git rev-parse --short HEAD` dans votre copie locale. La CLI n'a pas d'option de version, et

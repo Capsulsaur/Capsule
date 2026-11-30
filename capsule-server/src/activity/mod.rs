@@ -359,17 +359,14 @@ impl ActivityStore for InMemoryActivity {
         limit: usize,
     ) -> StoreFuture<'a, Vec<ActivityEvent>> {
         Box::pin(async move {
-            Ok(lock(&self.logs)
-                .get(user)
-                .map(|log| {
-                    log.iter()
-                        .rev()
-                        .filter(|event| event.at >= since)
-                        .take(limit)
-                        .cloned()
-                        .collect()
-                })
-                .unwrap_or_default())
+            Ok(lock(&self.logs).get(user).map_or_default(|log| {
+                log.iter()
+                    .rev()
+                    .filter(|event| event.at >= since)
+                    .take(limit)
+                    .cloned()
+                    .collect()
+            }))
         })
     }
 
