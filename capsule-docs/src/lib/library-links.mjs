@@ -202,6 +202,11 @@ export const LIBRARIES = [
         code: ['kamadak-exif'],
     },
     {
+        url: 'https://github.com/justin13888/geocoordinates-rs',
+        names: [],
+        code: ['geocoordinates'],
+    },
+    {
         url: 'https://github.com/evanw/thumbhash',
         names: ['ThumbHash'],
         code: ['thumbhash'],

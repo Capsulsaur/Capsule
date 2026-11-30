@@ -681,6 +681,7 @@ dependencies = [
  "chromahash",
  "ciborium",
  "ed25519-dalek",
+ "geocoordinates",
  "getrandom 0.2.17",
  "getrandom 0.4.2",
  "globset",
@@ -2455,6 +2456,24 @@ dependencies = [
  "typenum",
  "version_check",
  "zeroize",
+]
+
+[[package]]
+name = "geocoordinates"
+version = "0.14.2"
+source = "git+https://github.com/justin13888/geocoordinates-rs?rev=ce22467856f92b553f88bf3241250d76027f96c0#ce22467856f92b553f88bf3241250d76027f96c0"
+dependencies = [
+ "geographiclib-rs",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "geographiclib-rs"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5a7f08910fd98737a6eda7568e7c5e645093e073328eeef49758cfe8b0489c7"
+dependencies = [
+ "libm",
 ]
 
 [[package]]
