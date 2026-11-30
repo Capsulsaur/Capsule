@@ -215,7 +215,7 @@ The blob root is a POSIX filesystem because the commit protocol is built from tw
 ### Sync Epoch and Client Re-Announce
 
 - **EP1.** Rebuilt rows keep their ledger `sync_seq`, so clients' sync cursors stay valid.
-- **EP2.** When a rebuild cannot prove the sequence complete (a ledger chain break or lost tail), it numbers the rows it cannot place above every number the owner has used and increments the owner's **sync epoch**.
+- **EP2.** When a rebuild cannot prove the sequence complete (a ledger chain break or lost tail), it numbers the rows it cannot place above every number their album has used and increments the owner's **sync epoch**.
 - **EP3.** A sync cursor carries the epoch it was minted in. A cursor from an older epoch is refused with `error.sync.cursor_stale`; the client drops its cursor and high-water marks, resyncs from zero and discards nothing (invariant 5 of [](/design/versioning/#system-invariants)).
 - **EP4.** After an epoch change, each client **re-announces** the signed manifests it holds whose blobs the server reports missing from the index: manifests only, no bytes.
 - **EP5.** The server verifies each re-announced manifest like an upload's manifest and restores the row if every named blob is present; otherwise the client re-uploads through the normal transfer protocol ([](/design/transfer/upload/)).
@@ -322,6 +322,7 @@ Leaving filesystem slack aside, the total is about 5 KB of metadata per blob. An
 
 ## Known Gaps
 
+- **One sequence per owner.** `sync_seq` is minted from a per-owner counter (`mint` in `capsule-server/src/index/postgres.rs`), and a rebuild numbers unplaced rows above every number the owner has used, where [](/design/sync/#cursor-authenticity-and-anti-rewind) numbers per album.
 - **No root lock.** Nothing in `capsule-server/src` takes `.server/lock`, so blob-root ownership by one `serve` process ([](#blob-root-ownership)) is an assumption, not a refusal.
 - **The per-address lock covers only federation pulls.** The collector's sweep runs inside `sweep_unless_held` (`capsule-server/src/federation/pull/pulled/postgres.rs:1068`), which excludes a pulled-metadata claim; an upload finalization's commit and index transaction take no lock on the address ([](#deletion-and-garbage-collection)).
 - **One receipt chain per server.** Receipts are chained server-wide under `LOCK TABLE custody_receipts` (`capsule-server/src/attestation/postgres.rs:127`), not per owner ([](/design/transfer/durability/#known-gaps)).

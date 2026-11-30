@@ -125,7 +125,7 @@ backup.tar
 - **K15. Never shrunk.** An escrow is replaced only by one holding every epoch it holds, under the same keys.
 - **K16.** If another device rotated further, the escrow holds epochs this device lacks, and this device's push leaves it alone; its own epochs are already covered.
 - **K17. Adopted before any album is resolved.** `capsule auth recover` fetches the escrows before deriving anything and, once the library is created, adopts every escrowed album before anything calls `ensure_album`.
-- **K18.** Adopting before `ensure_album` stops a recovered library minting a fresh AMK under the derived default-album id, which the account's other devices already wrote under.
+- **K18.** Adopting before `ensure_album` stops a recovered library minting a fresh AMK under the stored default-album id, which the account's other devices already wrote under.
 - **K19. Failure handling.** An escrow that opens but is inconsistent (served under another album's id, not an album escrow, or with an authority that does not re-verify) refuses the recovery, and the new library is removed.
 - **K20.** An escrow that does not open under the recovered master key is skipped: another library sealed it before the escrow was replaced, its albums belong to that library's key, and refusing them would lock the account out for good.
 - **K21. Known limit.** Two devices can each hold an album and rotate it independently, so each holds an epoch the other lacks, or the same epoch under another key.

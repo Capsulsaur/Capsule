@@ -152,7 +152,7 @@ Text in an image is recognised on device. It is the first post-v1 task to ship.
 - **X1.** The platform recogniser comes first (Apple Vision, ML Kit on Android), each a lineage of its own in the [](#weight-registry) whose records name the platform framework and its version in place of weight bytes. An offline ONNX recogniser, released like any other weight, gives the CLI and desktop the same output.
 - **X2.** Its output is ephemeral-class ([](#runtime)).
 - **X3.** Recognised text is never a caption or a label. It carries `(model_id, model_version)` (O3) and travels as a model-tagged derivative under the rule in [](#synced-embeddings).
-- **X4.** The text is indexed into the full-text index ([](/design/search/#indexed-axes)), so free text finds it offline.
+- **X4.** The text is indexed into the full-text index ([](/design/search/#indexed-axes)), so free text finds it offline, and is part of the smart-album `text` term ([](/design/organization/#smart-album-definition-schema)), which reads only the published derivative.
 - **X5.** Its arrival is a trigger for import rules ([](/design/organization/#import-rules)).
 
 ## Quality Assessment

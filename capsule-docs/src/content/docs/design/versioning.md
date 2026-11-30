@@ -11,8 +11,8 @@ Any server may meet any client: an app months older than its server, a server ol
 Every client and server implementation, of any version, MUST uphold these. Together they make the worst outcome of any version mismatch a refused write, never lost or corrupted data. [](/design/threat-model/risks/) lists the ways an implementation can still lose or corrupt data while every check passes, and the test that guards each.
 
 1. **Bytes are immutable and content-addressed.** A blob is named by the hash of its bytes and never changes, so its identity does not depend on any protocol version ([](/design/transfer/#invariants)).
-2. **Every signed record leads with its version, and unknown fields survive.** A record's schema version is decoded before anything else. Fields a reader does not know are kept verbatim, re-emitted canonically and covered by the signature, so stripping one fails verification ([](/design/threat-model/schema-rules/#schema-evolution-and-field-grammar)).
-3. **Never write what you do not understand.** A component that meets a record version, enum value, `crypto_suite_id` or `sidecar_schema` above what it implements may read and store it verbatim, but MUST NOT modify, re-sign or re-encode it. Reads of any version it does understand stay supported forever.
+2. **Every signed record leads with its version, and unknown fields survive.** A record's schema version is decoded before anything else. Fields a reader does not know are kept verbatim at every depth, re-emitted canonically and covered by the signature, so stripping one fails verification ([](/design/threat-model/schema-rules/#schema-evolution-and-field-grammar)).
+3. **Never write what you do not understand.** A component that meets a record version, enum value, `crypto_suite_id` or `sidecar_schema` above what it implements MUST NOT apply, modify, re-sign or re-encode it. A client keeps its bytes verbatim; a server refuses the write. Reads of any version it does understand stay supported forever.
 4. **The server never rewrites client-signed data.** It stores and serves signed manifests and sealed blobs byte for byte. Data leaves the server only through a signed lifecycle action followed by garbage collection after a grace window.
 5. **A client never discards data to resolve a mismatch.** An entry it cannot apply is quarantined, a write it cannot send is queued, and a catalog newer than the binary is refused and left untouched. Each resumes after the user updates.
 6. **Concurrent edits converge deterministically.** Metadata merges by CRDT ([](/design/metadata/)); album membership and moves are ordered by MLS commit order. No merge depends on wall-clock agreement between devices or on which side is newer.
@@ -99,7 +99,7 @@ Each invariant above has an automated test at the layer that owns it ([](/develo
 
 - **V1.** A request outside the window is refused with `426` on every write route class and admitted on a read, and the client surfaces one typed upgrade error.
 - **V2.** Golden records and wire messages from every released protocol version still decode, verify and round-trip byte-identically, unknown fields included.
-- **V3.** An older reader handed a newer record stores it verbatim and refuses to modify it.
+- **V3.** An older reader handed a newer record stores it verbatim and refuses to apply or modify it.
 - **V4.** A catalog at every historical `user_version` migrates to the current one; a newer catalog is refused untouched.
 - **V5.** The upgrade ceremony survives a crash after the tombstone without a second fork, and a divergent member aborts it cleanly with no queued write lost.
 - **V6.** A client that sends a date other than the exported constant fails its platform's tests, and CI fails on a protocol-date literal in client source.

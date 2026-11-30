@@ -108,7 +108,7 @@ audit: none
 | Location                 | effective `gps`                                                                                          | the location index ([](/design/places/#the-location-index)) |
 
 - **X2.** Camera and lens become searchable only once the sidecar carries them ([](#known-gaps)).
-- **X3.** The location index holds neither hidden nor trashed assets, so inside the Hidden view and Trash ([](#what-search-sees)) a location term is evaluated on each asset.
+- **X3.** The location index holds neither hidden nor trashed assets, so inside the Hidden view and Trash ([](#what-search-sees)) a location term is evaluated on each asset. Place names of hidden assets are not cached ([](/design/places/#the-cache)), so a free-text place word can miss there; this is accepted.
 
 ## Query Grammar
 
@@ -165,7 +165,7 @@ phrase    = '"' { char | '\"' } '"'
 
 ### Free Text
 
-- **T1.** A bare word or phrase matches, in the live search, any vocabulary name containing it (labels, people, places, albums, cameras, lenses), any caption containing it, and any recognised text containing it, after folding.
+- **T1.** A bare word or phrase matches, in the live search, any vocabulary name containing it (labels, people, places, albums, cameras, lenses), any caption containing it, and any recognised text containing it, after folding. Captions, labels and recognised text compile to the `text` term ([](/design/organization/#smart-album-definition-schema)), so a saved search equals the live one.
 - **T2.** Names match by trigram substring, or by the capped scan for a one- or two-character word ([](#full-text-fts5-trigram)); a word with no substring hit expands through the suggester's fuzzy match, and the result header says so ("Showing results for _beach_").
 
 ### Diagnostics, Not Errors

@@ -17,7 +17,7 @@ This page is the single source of truth for the LQIP scheme and the derivative f
 
 ## Thumbnail and Preview Formats
 
-- **F1.** The table is a contract: a receiver, including a federated peer, MUST reject a `thumbnail` or `preview` manifest whose `format` is neither listed here nor the `original` sentinel (F3).
+- **F1.** The table is a contract: a receiver, including a federated peer, MUST reject a `thumbnail` or `preview` manifest whose `format` is not listed here. The `original` sentinel (F3) is local, so a receiver rejects it too.
 
 | Tier                            | Photo format                   | Video format                    | Notes                                      |
 | ------------------------------- | ------------------------------ | ------------------------------- | ------------------------------------------ |
@@ -27,6 +27,13 @@ This page is the single source of truth for the LQIP scheme and the derivative f
 - **F2.** **JXL is the primary** still codec (the master derivative). Every still tier is also delivered as **AVIF**, with **WebP** as last resort, so a client without a JXL decoder still renders. There is no JPEG fallback.
 - **F3.** If an original is no larger than a tier's long edge, that tier references the original: its local manifest carries the sentinel `format = "original"`, distinct from a missing derivative (rebuildable from the original).
 - **F4.** The table is not an inventory: what a build generates today is under [](#known-gaps).
+- **F5. Video `format` values** (names proposed). They join the closed set, with a later `protocol_version` ([](/design/threat-model/schema-rules/#closed-enums)), before any build writes one:
+
+| Value                              | Names                                                                                     |
+| ---------------------------------- | ----------------------------------------------------------------------------------------- |
+| `video/mp4`                        | The H.264 preview                                                                         |
+| `video/iso.segment`                | One fragmented-MP4 segment of a rendition, listed in its index, never in its own manifest |
+| `application/vnd.capsule.segments` | A rendition's segment index ([](#seekable-video-renditions))                              |
 
 :::note[JXL-primary is provisional]
 Pending validation of decoder coverage and quality-per-byte in the [image-delivery-format demo](https://github.com/justin13888/image-delivery-format-demo). If it fails, the primary reverts to AVIF, a one-row edit here.
@@ -105,11 +112,13 @@ An embedded preview is the camera-rendered JPEG in a RAW file that Rawshift extr
 [](/design/cryptography/provenance/#derivative-provenance) and [](/design/authorization/#the-closed-action-set) own the manifest structure and the `derivative-add` / `derivative-replace` actions. This page owns only the `format` values, checked under the closed-enum rule ([](/design/threat-model/schema-rules/#schema-evolution-and-field-grammar)).
 
 - **D1.** Derivatives are regenerable but not unowned: adding or replacing one is a signed lifecycle action, so a client cannot silently swap a thumbnail.
-- **D2.** A receiver MUST NOT schedule regeneration for a tier the sidecar's `dimensions` show the original already satisfies; the `original` sentinel is local and never shipped.
+- **D2.** A receiver MUST NOT schedule regeneration for a tier the sidecar's `dimensions` show the original already satisfies; the `original` sentinel is local, never shipped, and rejected from any peer or server.
 - **D3.** A derivative whose manifest fails verification is quarantined and never applied, and the derivative it would displace is kept ([](/design/cryptography/provenance/#derivative-provenance)). One whose blob is sealed bad at source is discarded and regenerated from the original, appending a new `derivative-replace` record.
 
 ## Known Gaps
 
+- `DerivativeFormat` (`capsule-core/src/derivative_format.rs`) lists none of the F5 values.
+- A push ships the `original` sentinel's manifest (`capsule-library/src/lifecycle/upload.rs`), the server's upload gate admits it (`capsule-server/src/upload/envelope.rs`) and the SDK acts on it (`capsule-sdk/src/fetch.rs`), where D2 keeps it local.
 - Seekable video renditions are not implemented; they wait on `capsule-core::media::video`.
 - What each build generates. Native encoders sit behind the opt-in `media-linked-codecs` feature (CLI only); the mobile FFI and cross targets stay pure Rust ([#1464](https://github.com/Capsulsaurus/Capsule/issues/1464)).
 

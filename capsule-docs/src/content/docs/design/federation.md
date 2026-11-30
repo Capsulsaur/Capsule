@@ -323,8 +323,8 @@ The receiver verifies a hint exactly as it verifies a report ([](/design/moderat
 - **KR6.** A history that drops a pinned key is refused as rewritten.
 - **KR7.** An appended key without a valid succession signature is not pinned, receipts under it are reported unverified rather than accepted, and the client surfaces the broken succession to the user, who may re-pin explicitly.
 - **KR8.** A server that has lost its attestation private key cannot rotate silently, which is the point: the user is told.
-- **KR9. Peer keys are pinned on first contact.** A rotation is accepted only after **at least two** independent vantage points (trusted peers or a configured notary) agree **unanimously**, and a failed corroboration is surfaced.
-- **KR10. Today peer keys are operator-pinned only.**
+- **KR9. Peer keys are pinned by the operator**, never on first contact.
+- **KR10.** A peer's rotated key takes effect only when the operator pins it; until then the peer is refused and the refusal is surfaced.
 - **KR11.** `capsule-server peer pin ORIGIN KEY` takes the `signing_key` field of the peer's `server-info`, read out of band, and replaces any key already pinned.
 - **KR12.** `peer block` refuses the peer at every boundary and revokes and publishes every live grant it holds; `peer unblock` keeps the key and restores no grant.
 

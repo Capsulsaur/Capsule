@@ -69,7 +69,7 @@ This page owns the accounting model, the thresholds and the enforcement points; 
 - **S3.** A growth write a suspension refuses answers `error.quota.suspended`.
 - **S4.** Only an operator sets or lifts a suspension, with `capsule-server quota suspend <USER_ID>` and `capsule-server quota unsuspend <USER_ID>`. Freeing space does not lift it, and no charge or release touches it.
 - **S5.** A suspension is durable (the quota ledger keeps the instant it began), and suspending a suspended account keeps the first instant.
-- **S6.** A suspension is a quota state, not the moderation suspension ([](/design/moderation/#account-suspension)), which removes the ability to write at all and answers `error.moderation.account_suspended`.
+- **S6.** A suspension is a quota state, not the moderation suspension ([](/design/moderation/#account-suspension)), which refuses uploads, shares and links only and answers `error.moderation.account_suspended`.
 - **S7.** A quota suspension leaves reads, deletes and restores admitted.
 
 ## Enforcement Points

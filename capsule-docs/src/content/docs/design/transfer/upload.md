@@ -160,14 +160,14 @@ F1–F7 run in this order; the order is the contract (`capsule-server::upload::f
 
 - **F1. Claim** — compare-and-set into `WaitingForProcessing`. A loser is not an error: its chunk was accepted and it answers `204`; the outcome is read from `HEAD` or the session list.
 - **F2. Re-hash** the staged file against the declared hash. A mismatch is `FailedProcessing` with `error.upload.content_hash_mismatch`.
-- **F3. Envelope checks** re-run against the current clock and authority, including the keyless check that each blob's header agrees with the manifest that names it ([](/design/cryptography/encryption/#header-and-manifest-agreement)), so a device revoked or an album closed since creation does not slip through (`error.upload.envelope_rejected`).
+- **F3. Envelope checks** re-run before the commit, and again inside F6's transaction (invariant 15 of [](/design/threat-model/validation/#server-side-validation-invariants)), against the current clock and authority, including the keyless check that each blob's header agrees with the manifest that names it ([](/design/cryptography/encryption/#header-and-manifest-agreement)), so a device revoked or an album closed since creation does not slip through (`error.upload.envelope_rejected`).
   - A provenance blob is then admitted only as the canonical encoding of a manifest that agrees with the session's envelope and whose `device_sig` verifies under the key the uploader's published directory holds for the unrevoked device it names.
   - This runs on every provenance blob, delegated or not; a failure is `error.upload.envelope_rejected`.
 - **F4. Commit** — `BlobStore::commit`: atomic rename onto the content address, then directory fsync.
   - When a file already sits at the address, the verified stage is renamed **over** it rather than discarded: a copy nobody has re-read never displaces bytes just verified.
   - From this step until the index transaction commits, the address is held against the collector ([](/design/filesystem/server/#deletion-and-garbage-collection)).
 - **F5. Ledger** — append and fsync the owner ledger entry ([](/design/filesystem/server/#the-owner-ledger)).
-- **F6. Record and receipt** — in **one** PostgreSQL transaction, write the blob's index rows (minting the asset's next sequence number) and sign and log the custody receipt ([](/design/transfer/durability/#custody-receipts)).
+- **F6. Record and receipt** — in **one** PostgreSQL transaction, re-run F3's envelope checks, write the blob's index rows (minting the asset's next sequence number) and sign and log the custody receipt ([](/design/transfer/durability/#custody-receipts)).
   - Both commit or neither does: never an indexed blob without a receipt or a receipt without custody.
   - A failure fails the session and leaves the committed blob unreferenced and collectable.
   - A retry is idempotent: a retry of a write that already committed returns the receipt it has.

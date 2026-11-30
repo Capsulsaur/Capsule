@@ -156,11 +156,11 @@ audit: none
 
 - **A1.** Clients MUST refuse to apply state they cannot validate. The full checklist is [](/design/threat-model/validation/#client-side-validation-invariants); in summary:
 - **A2. Run `verify_asset`** ([](/design/cryptography/keys/#write-authorization)) on every received manifest, on every receiving path (sync, federation, peering, restore). Quarantine on failure; never silently drop or accept.
-- **A3. Refuse forward-version writes**: any `sidecar_schema`, `crypto_suite_id` or `protocol_version` above the client's max.
+- **A3. Never apply or write a forward version**, keeping its bytes verbatim: any `sidecar_schema`, `crypto_suite_id` or `protocol_version` above the client's max.
 - **A4. Enforce the handshake**: send `X-Capsule-Protocol` on every request; on `426` stop, never downgrade.
 - **A5. Check the provenance chain**: refuse a manifest whose `prior_provenance_hash` is behind the local `latest_provenance_hash` ([](/design/sync/#stale-revival-detection)).
 - **A6. Reject unknown values of every closed enum** as structural errors ([](/design/threat-model/schema-rules/#schema-evolution-and-field-grammar)).
-- **A7. Preserve unknown CBOR keys** within a known schema, but never act on them.
+- **A7. Preserve unknown CBOR keys** at every depth within a known schema, but never act on them.
 - **A8. Decode remote-origin bytes only in the [](#sandboxed-decoder).**
 - **A9. Honour the forbidden behaviours** ([](/design/threat-model/schema-rules/#forbidden-client-behaviors)): backdating, stripping unknown fields, overwriting provenance, signing for an unheld epoch, `revoke_all_sessions` without master-key proof.
 - **A10. Run the recovery verification cadence** ([](/design/backup-recovery/#recovery-verification-cadence)) and never persist the passphrase or anything that can satisfy the check.
@@ -168,7 +168,7 @@ audit: none
 ## Reading State From a Newer Client
 
 - **E1.** Tolerant reads, fail-closed writes ([](/design/principles/#postels-law-asymmetric)):
-- **E2. Render the known, surface the unknown.** Show every understood field plus a non-destructive "created with a newer version" indicator; do not fail, hide or quarantine. A higher `sidecar_schema` is readable only under explicit read-only opt-in.
+- **E2. Render the known, surface the unknown.** Show every understood field plus a non-destructive "created with a newer version" indicator; do not fail, hide or quarantine. A structure above the client's maximum (`sidecar_schema`, `crypto_suite_id`, `protocol_version`) is kept verbatim and never applied, so the asset shows its last applied state, if it has one, behind the indicator.
 - **E3. Never strip or rewrite** a structure the client cannot fully represent; editing is disabled behind the indicator.
 - **E4. Writes still fail closed** at the handshake ([](/design/threat-model/validation/#protocol-and-capability-negotiation)).
 
@@ -203,7 +203,7 @@ Invariants:
 ## Validation
 
 - **V1.** **`verify_asset` chokepoint (unit).** Every receiver path routes through the one implementation.
-- **V2. Forward-version (unit).** Versions above max refuse writes; unknown keys and an opt-in higher schema render with the indicator, editing disabled, nothing stripped.
+- **V2. Forward-version (unit).** A structure above max is kept byte for byte and neither applied nor written; unknown keys within a known schema render with the indicator, editing disabled, nothing stripped.
 - **V3. Sandbox crash and boundary (smoke, per platform).** A CVE corpus never kills the host; the asset becomes "unreadable on this device"; the sandbox cannot read host files, open sockets or write outside scratch.
 - **V4. Info projection (unit).** Every row reports its state for a set, an unset and a never-recorded field. The CLI's `--json` output and the FFI return the same rows in the same order, from a sidecar with no original present.
 - **V5. Map port (unit).** A fake renderer's viewport yields the core's clusters, and a tap on a cluster resolves through the core.

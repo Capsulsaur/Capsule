@@ -17,8 +17,8 @@ audit: none
 3. **Device keys** (composition: [](/design/cryptography/keys/#device-keys)), signed by the IK. The classical half MUST be non-exportable in the secure element where one exists. Secure elements offer only P-256, so the hardware path is the planned P-256 hybrid with the PQ half software-sealed under hardware-protected material. Until then both halves are software. The master key, the IK and the device keys are persisted in the device's secure storage **before** anything is sent, so a crash after the next step resumes rather than orphaning the anchor.
 4. **Register** with the address, the password, the IK public key and its proof of possession, which pins the identity anchor ([](/design/authentication/#the-identity-anchor)). On an OIDC deployment the device signs in through the provider instead, and step 5 pins the anchor.
 5. **Publish** the IK-signed directory listing this device. It verifies under the anchor and pins the recovery verification key beside it. The account can now write.
-6. **Escrow:** the master key wrapped under the recovery secret, stored as the master-key escrow under a signature by the recovery key step 5 pinned ([](/design/backup-recovery/#master-key-escrow)), and the IK sealed under the master key, stored as the sealed identity under a signature by this device's DSK ([](/design/cryptography/keys/#registered-accounts)). Both ride the session registration just opened, which is fresh ([](/design/authorization/#freshness-gated-operations)).
-7. **Default album:** a new MLS group at the master-key-derived `album_id` ([](/design/cryptography/keys/#key-chain)), with this device as sole admin and writer. Set `default_album_id` ([](/design/filesystem/server/#ownership-partitioning-and-quota)).
+6. **Escrow:** the master key wrapped under the recovery secret, stored as the master-key escrow under a signature by the recovery key step 5 pinned ([](/design/backup-recovery/#master-key-escrow)), and the IK sealed under the master key with the stored ids, stored as the sealed identity under a signature by this device's DSK ([](/design/cryptography/keys/#registered-accounts)). Both ride the session registration just opened, which is fresh ([](/design/authorization/#freshness-gated-operations)).
+7. **Default album:** a new MLS group at the `album_id` derived once from this first master key and stored in the sealed identity ([](/design/cryptography/keys/#key-chain)), with this device as sole admin and writer. Set `default_album_id` ([](/design/filesystem/server/#ownership-partitioning-and-quota)).
 8. **Show the recovery secret** behind a **type-back gate**, which is not advisory. The typed-back secret re-derives the recovery key, which signs a confirmation the server records; that ends [](#unconfirmed-setup).
 
 ### Unconfirmed Setup
@@ -64,7 +64,7 @@ audit: none
 | X8  | Crash before the type-back confirmation  | Setup is unconfirmed: a new recovery secret is generated, and it replaces the pinned recovery key and any stored escrow without the time lock ([](#unconfirmed-setup)) |
 | X9  | Server unreachable at publish            | Device keys valid locally; retry with backoff, "finishing setup" shown                                                                                                 |
 | X10 | Never published                          | The account holds no data and is swept after its window ([](/design/authentication/#the-identity-anchor)); the address can register again                              |
-| X11 | Default-album creation fails             | Account still valid; the album is re-derived and created lazily before first import                                                                                    |
+| X11 | Default-album creation fails             | Account still valid; the album is created lazily, at its stored id, before first import                                                                                |
 
 ## Validation
 
