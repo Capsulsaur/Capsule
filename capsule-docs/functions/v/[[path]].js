@@ -1,4 +1,2 @@
-// /v/X.Y/* → release X.Y's own deployment. See functions/_proxy.mjs.
-import { proxy } from '../_proxy.mjs';
-
-export const onRequest = proxy;
+// /v/*. See src/lib/docs-router.mjs.
+export { onRequest } from '../../src/lib/docs-router.mjs';

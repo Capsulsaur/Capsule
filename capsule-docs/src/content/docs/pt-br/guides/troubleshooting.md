@@ -15,6 +15,8 @@ diagnósticos da primeira seção são o que um relato de bug precisa.
 
 ### Versão
 
+<!-- pre-release-only -->
+
 Nenhuma versão foi lançada, então o número de versão não diferencia uma compilação de outra. Tudo é
 compilado a partir do código-fonte, então informe o commit a partir do qual você compilou:
 `git rev-parse --short HEAD` no seu checkout. A CLI não tem opção de versão, e

@@ -43,6 +43,7 @@ pub mod cli;
 pub mod cull;
 pub mod db;
 pub mod demo;
+mod docs;
 pub mod edit;
 pub mod federation;
 pub mod i18n;
@@ -1045,6 +1046,15 @@ async fn dispatch(command: Commands) -> Result<()> {
 
         // ── Server info ───────────────────────────────────────────────────
         Commands::ServerInfo { json } => server_info(json).await?,
+        Commands::Docs { json } => {
+            let report = docs::DocsReport::current();
+            tracing::debug!(url = report.url(), "documentation address for this build");
+            if json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                println!("{}", report.url());
+            }
+        }
 
         // ── List ──────────────────────────────────────────────────────────
         Commands::List { include_deleted } => list(include_deleted).await?,
@@ -2203,8 +2213,7 @@ fn camera_command(command: CameraCommands) -> Result<()> {
                             outcome
                                 .error
                                 .as_deref()
-                                .map(|e| format!(": {e}"))
-                                .unwrap_or_default()
+                                .map_or_default(|e| format!(": {e}"))
                         );
                         println!("{}", line.yellow());
                     }

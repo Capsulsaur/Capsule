@@ -4,6 +4,8 @@ description: How to start using Capsule
 audit: none
 ---
 
+<!-- pre-release-only -->
+
 Capsule is an end-to-end encrypted photo and media library. No release has been published yet, so
 today you build from source ([](/development/local-development/)) and use the `capsule` command
 line. With the CLI you can already:

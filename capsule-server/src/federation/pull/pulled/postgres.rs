@@ -586,7 +586,12 @@ fn decode_heads(bytes: &[u8]) -> Result<Vec<Hash32>, StoreError> {
             bytes.len()
         )));
     }
-    bytes.chunks_exact(32).map(hash_from_bytes).collect()
+    bytes
+        .as_chunks::<32>()
+        .0
+        .iter()
+        .map(|hash| hash_from_bytes(hash))
+        .collect()
 }
 
 /// A change as its column.

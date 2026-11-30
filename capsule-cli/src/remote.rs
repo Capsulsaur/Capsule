@@ -2398,6 +2398,10 @@ impl AssetPusher<'_> {
     /// Build `asset_id`'s bundle and provision its album, so it is ready to send. `None` is an
     /// asset with nothing of its create to upload ([`create_bundle`]).
     #[instrument(skip(self, outcome, summary, run), fields(%asset_id))]
+    #[allow(
+        clippy::result_large_err,
+        reason = "AssetError is consumed by the caller at once"
+    )]
     async fn prepare(
         &mut self,
         asset_id: Uuid,
@@ -2520,6 +2524,10 @@ impl AssetPusher<'_> {
     /// Fold `pushed`, the transfer of `bundle`, into `outcome`, then confirm custody and persist
     /// the receipts.
     #[instrument(skip_all, fields(asset_id = %bundle.asset_id))]
+    #[allow(
+        clippy::result_large_err,
+        reason = "AssetError is consumed by the caller at once"
+    )]
     async fn settle(
         &mut self,
         bundle: &capsule_library::lifecycle::UploadBundle,

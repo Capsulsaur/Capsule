@@ -416,6 +416,10 @@ impl AlbumClient {
 /// The protocol date is a required parameter of every gated operation in the document, so the
 /// generated signature asks for it; the value is this build's own, the same one the transport
 /// sends as a default header.
+#[allow(
+    clippy::result_large_err,
+    reason = "the error type is the generated client's"
+)]
 async fn publish(
     client: &crate::rest::Client,
     album_id: Uuid,
@@ -683,6 +687,10 @@ impl AlbumClient {
 }
 
 /// One call of the generated lifecycle operation, at this build's protocol date.
+#[allow(
+    clippy::result_large_err,
+    reason = "the error type is the generated client's"
+)]
 async fn apply(
     client: &crate::rest::Client,
     album_id: &str,

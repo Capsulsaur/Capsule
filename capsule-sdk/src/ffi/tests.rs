@@ -460,7 +460,7 @@ async fn flow_server() -> MockServer {
                 )
             }
             ("GET", "/api/v1/auth/escrow") => {
-                let stored = escrow.lock().map(|s| s.clone()).unwrap_or_default();
+                let stored = escrow.lock().map_or_default(|s| s.clone());
                 if stored.is_empty() {
                     // Nothing enrolled yet — the typed `NotEnrolled` path.
                     MockResponse::new(404, "Not Found").json_body(

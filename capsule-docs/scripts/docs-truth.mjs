@@ -42,6 +42,7 @@ import { crossLinksCheck } from './check-cross-links.mjs';
 import { endpointCensusCheck } from './check-endpoint-census.mjs';
 import { libraryLinksCheck } from './check-library-links.mjs';
 import { modulePathsCheck } from './check-module-paths.mjs';
+import { releaseProseCheck } from './check-release-prose.mjs';
 import { sourceLinksCheck } from './check-source-links.mjs';
 
 /** Registered checks, run in order. Adding one is a single entry here. */
@@ -51,6 +52,7 @@ const CHECKS = [
     endpointCensusCheck,
     libraryLinksCheck,
     modulePathsCheck,
+    releaseProseCheck,
     sourceLinksCheck,
 ];
 

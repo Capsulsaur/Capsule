@@ -323,7 +323,7 @@ fn decode_capped_reproduces_a_solid_source() {
     let hash =
         Lqip::encode(64, 64, &solid(64, 64, [200, 30, 60, 255]), Gamut::Srgb).expect("valid frame");
     let image = hash.decode_capped(8, 8);
-    for px in image.rgba.chunks_exact(4) {
+    for px in image.rgba.as_chunks::<4>().0 {
         assert!(px[0].abs_diff(200) < 8, "red {}", px[0]);
         assert!(px[1].abs_diff(30) < 8, "green {}", px[1]);
         assert!(px[2].abs_diff(60) < 8, "blue {}", px[2]);

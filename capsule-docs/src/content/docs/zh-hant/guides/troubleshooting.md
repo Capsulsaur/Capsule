@@ -14,6 +14,8 @@ audit: none
 
 ### 版本
 
+<!-- pre-release-only -->
+
 目前尚未發布任何版本，因此版本號碼無法區分不同的建置。所有內容都從原始碼建置，所以請回報您建置時所用的提交：在您的工作副本中執行 `git rev-parse --short HEAD`。CLI 沒有版本旗標，而 `capsule-server --version` 只會印出 crate 版本，所有建置的這個版本都相同。
 
 <a id="logs"></a>

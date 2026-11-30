@@ -4,6 +4,8 @@ description: كيف تبدأ استخدام Capsule
 audit: none
 ---
 
+<!-- pre-release-only -->
+
 Capsule مكتبة للصور والوسائط مشفّرة من طرف إلى طرف. لم يُنشر أي إصدار بعد، لذا فأنت اليوم تبني
 المشروع من الشيفرة المصدرية ([](/development/local-development/)) وتستخدم سطر الأوامر
 `capsule`. باستخدام CLI يمكنك بالفعل:
