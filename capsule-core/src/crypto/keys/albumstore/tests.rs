@@ -121,8 +121,7 @@ fn album_store_rejects_another_device() {
     assert!(AlbumStore::open_sealed(&sealed, &master, Uuid::from_u128(0xD2)).is_err());
 }
 
-/// The sealed bytes differ every write (fresh nonce — the whole reason this does not reuse
-/// the backup artifact's derived-nonce sealer), but the **plaintext** is byte-stable for a
+/// The sealed bytes differ every write (fresh nonce), but the **plaintext** is byte-stable for a
 /// given logical state regardless of the order albums or epochs were inserted in.
 #[test]
 fn album_store_is_canonical_cbor_stable() {

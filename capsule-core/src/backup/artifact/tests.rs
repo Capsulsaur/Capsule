@@ -151,13 +151,41 @@ impl Fix {
 }
 
 #[test]
-fn export_is_byte_identical_for_same_input_and_salt() {
+fn exports_of_the_same_input_are_equal_once_opened() {
     let f = Fix::new();
     let input = f.input(vec![f.asset(1, b"alpha"), f.asset(2, b"beta")]);
     let salt = [0x11; 32];
     let a = export_with_salt_and_params(&input, b"pw", salt, FAST, &f.device).unwrap();
     let b = export_with_salt_and_params(&input, b"pw", salt, FAST, &f.device).unwrap();
-    assert_eq!(a, b, "deterministic export must be byte-identical");
+    assert_equal_once_opened(&f, &a, &b);
+}
+
+/// Two artifacts of one input and salt: the same entries in the same order, byte for byte except
+/// the sealed ledger (its nonce is fresh) and the MANIFEST that hashes it, and the same ledger,
+/// MANIFEST and contents once opened.
+fn assert_equal_once_opened(f: &Fix, a: &[u8], b: &[u8]) {
+    const SEALED: &str = "keys/amk-ledger.cbor";
+    const MANIFEST: &str = "MANIFEST.cbor";
+    let (fa, fb) = (tar_read(a).unwrap(), tar_read(b).unwrap());
+    assert_eq!(fa.len(), fb.len());
+    for ((pa, da), (pb, db)) in fa.iter().zip(&fb) {
+        assert_eq!(pa, pb, "the entries come in one order");
+        if pa == SEALED {
+            assert_ne!(da, db, "every ledger seal draws its own nonce");
+        } else if pa != MANIFEST {
+            assert_eq!(da, db, "{pa}");
+        }
+    }
+    let open =
+        |bytes: &[u8]| BackupArtifact::open(bytes, b"pw", &f.device.verifying_key()).unwrap();
+    let (a, b) = (open(a), open(b));
+    assert_eq!(a.ledger, b.ledger);
+    let core = |artifact: &BackupArtifact| {
+        let mut core = artifact.core.clone();
+        core.entries.retain(|entry| entry.path != SEALED);
+        cbor::to_canonical_vec(&core).unwrap()
+    };
+    assert_eq!(core(&a), core(&b));
 }
 
 #[test]
@@ -466,7 +494,7 @@ fn an_artifact_carrying_the_creates_blob_stays_deterministic() {
     let salt = [0x22; 32];
     let a = export_with_salt_and_params(&input, b"pw", salt, FAST, &f.device).unwrap();
     let b = export_with_salt_and_params(&input, b"pw", salt, FAST, &f.device).unwrap();
-    assert_eq!(a, b);
+    assert_equal_once_opened(&f, &a, &b);
 }
 
 #[test]
@@ -778,14 +806,16 @@ fn reauthenticated(
 ) -> Vec<u8> {
     let mut files = tar_read(bytes).unwrap();
     let (salt, params) = parse_version(&files[0].1).unwrap();
-    let wrap_key = pwkdf::derive_wrap_key(b"pw", &salt, params).unwrap();
+    let keys = ArtifactKeys::derive(b"pw", &salt, params).unwrap();
 
     let mut manifest: Manifest = cbor::from_slice(&files[1].1).unwrap();
     edit(&mut manifest.core, &mut files);
     let core_bytes = cbor::to_canonical_vec(&manifest.core).unwrap();
-    let mut mac = HmacSha256::new_from_slice(&wrap_key).unwrap();
-    mac.update(&core_bytes);
-    manifest.hmac = mac.finalize().into_bytes().to_vec();
+    manifest.hmac = keys
+        .manifest_mac(&core_bytes)
+        .finalize()
+        .into_bytes()
+        .to_vec();
     manifest.exporter_sig = f.device.sign(&core_bytes);
 
     let mut builder = tar::Builder::new(Vec::new());
@@ -979,16 +1009,7 @@ fn an_artifact_streamed_from_its_sources_matches_one_exported_from_memory() {
     .unwrap();
 
     assert_eq!(written, from_sources.len() as u64);
-    // The exporter signature is hybrid and may be randomized, so compare everything it does
-    // not cover byte for byte, and require both to open.
-    let tar_entries = |bytes: &[u8]| {
-        tar_read(bytes)
-            .unwrap()
-            .into_iter()
-            .filter(|(path, _)| path != "MANIFEST.cbor")
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(tar_entries(&from_sources), tar_entries(&from_memory));
+    assert_equal_once_opened(&f, &from_sources, &from_memory);
     let art = BackupArtifact::open(&from_sources, b"pw", &f.device.verifying_key()).unwrap();
     let r = art.restore(RestoreMode::Commit, &BTreeMap::new()).unwrap();
     assert_eq!(r.applied.len(), 2);
@@ -1022,4 +1043,54 @@ fn a_source_that_disagrees_with_its_manifest_fails_the_export() {
             Err(BackupError::Corrupt(_))
         ));
     }
+}
+
+/// Two ledgers sealed under one wrap key carry their own nonces.
+#[test]
+fn every_ledger_seal_draws_its_own_nonce() {
+    let keys = ArtifactKeys::derive(b"pw", &[9; 32], FAST).unwrap();
+    let ledger = AmkLedger {
+        entries: vec![(Uuid::from_u128(ALBUM), 1, [0x11; 32])],
+    };
+    let (a, b) = (keys.seal_ledger(&ledger), keys.seal_ledger(&ledger));
+    assert_ne!(a[..LEDGER_NONCE_LEN], b[..LEDGER_NONCE_LEN]);
+    for sealed in [a, b] {
+        assert_eq!(keys.open_ledger(&sealed).unwrap().entries, ledger.entries);
+    }
+}
+
+/// The key that encrypts the ledger, the key that authenticates the MANIFEST and the wrap key
+/// they come from are three keys.
+#[test]
+fn the_ledger_and_the_manifest_are_keyed_apart() {
+    let f = Fix::new();
+    let salt = [9; 32];
+    let input = f.input(vec![f.asset(1, b"x")]);
+    let bytes = export_with_salt_and_params(&input, b"pw", salt, FAST, &f.device).unwrap();
+    let files = tar_read(&bytes).unwrap();
+    let manifest: Manifest = cbor::from_slice(&files[1].1).unwrap();
+    let core = cbor::to_canonical_vec(&manifest.core).unwrap();
+
+    let wrap_key = pwkdf::derive_wrap_key(b"pw", &salt, FAST).unwrap();
+    let keys = ArtifactKeys::derive(b"pw", &salt, FAST).unwrap();
+    let opens = |seal: [u8; 32], mac: [u8; 32]| {
+        let keys = ArtifactKeys { seal, mac };
+        (
+            keys.open_ledger(&files[2].1).is_ok(),
+            keys.manifest_mac(&core)
+                .verify_slice(&manifest.hmac)
+                .is_ok(),
+        )
+    };
+    assert_eq!(opens(keys.seal, keys.mac), (true, true));
+    assert_eq!(opens(keys.mac, keys.seal), (false, false));
+    assert_eq!(opens(wrap_key, wrap_key), (false, false));
+}
+
+/// A ledger shorter than its nonce is refused, not read past.
+#[test]
+fn a_truncated_ledger_is_refused() {
+    let keys = ArtifactKeys::derive(b"pw", &[9; 32], FAST).unwrap();
+    assert!(keys.open_ledger(&[0; LEDGER_NONCE_LEN - 1]).is_err());
+    assert!(keys.open_ledger(&[0; LEDGER_NONCE_LEN]).is_err());
 }

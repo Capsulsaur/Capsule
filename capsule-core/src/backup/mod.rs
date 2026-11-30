@@ -1,7 +1,7 @@
 //! The portable backup artifact and recovery mechanisms (SSoT: [Backup and Recovery]).
 //!
 //! Two distinct things are kept separate:
-//! - the **backup artifact** — a deterministic, self-describing, signed tar of a
+//! - the **backup artifact** — a deterministically laid out, self-describing, signed tar of a
 //!   library's encrypted blobs, metadata blobs, provenance chains, the AMK ledger needed
 //!   to decrypt them, and each album's public authority ledger needed to verify them;
 //! - the **[master-key escrow](escrow_master_key)** — a small passphrase-wrapped blob that
@@ -16,7 +16,7 @@ mod artifact;
 
 pub use artifact::{
     BackupArtifact, BackupAsset, BackupDoc, BackupDocKind, BackupInput, CiphertextSource,
-    RestoreMode, RestoreReport, RestoredAsset, WRAP_PARAMS, export, export_to, export_with_salt,
+    RestoreMode, RestoreReport, RestoredAsset, WRAP_PARAMS, export, export_to,
 };
 /// The caller-chosen-cost export entry points. Gated identically to their definitions: a weak
 /// Argon2id cost yields a brute-forceable artifact, so reaching one takes `cfg(test)` or an

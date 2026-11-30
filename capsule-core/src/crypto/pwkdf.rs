@@ -38,8 +38,8 @@ pub struct WrappedSecret {
 }
 
 /// Derive a 32-byte wrapping key from a passphrase and salt via Argon2id. Exposed so the
-/// backup artifact can use one passphrase-derived key for both its MANIFEST HMAC and its
-/// AMK-ledger seal (SSoT: [Backup — Master-Key Escrow]).
+/// backup artifact can expand one passphrase-derived key into its MANIFEST-HMAC and AMK-ledger
+/// subkeys (SSoT: [Backup — Master-Key Escrow]).
 ///
 /// [Backup — Master-Key Escrow]: https://docs/design/backup-recovery/#master-key-escrow
 pub fn derive_wrap_key(

@@ -84,6 +84,10 @@ pub mod info {
     ///
     /// [Share Links]: https://docs/design/share-links/
     pub const SHARE_METADATA_V1: &[u8] = b"share-metadata/v1";
+    /// Backup AMK-ledger seal key, from the artifact's wrap key and salt.
+    pub const BACKUP_LEDGER_SEAL_V1: &[u8] = b"backup-ledger-seal/v1";
+    /// Backup MANIFEST MAC key, from the artifact's wrap key and salt.
+    pub const BACKUP_MANIFEST_MAC_V1: &[u8] = b"backup-manifest-mac/v1";
     /// Album label record key ([`DocKind::Album`](crate::crypto::keys::DocKind)).
     pub const ALBUM_DOC_V1: &[u8] = b"album-doc/v1";
     /// Stack label record key ([`DocKind::Stack`](crate::crypto::keys::DocKind)).

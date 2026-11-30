@@ -17,12 +17,8 @@
 //! ```
 //!
 //! - **Sealed under [`MasterKey::seal`]** — the same AES-256-GCM **random-nonce** primitive
-//!   `AccountFile` uses for the sealed device seeds. This is deliberately **not**
-//!   `backup::artifact::seal_ledger`, whose nonce is *derived deterministically* from the wrap
-//!   key so that re-exporting a backup is byte-identical. That property is right for a
-//!   write-once artifact and catastrophic here: the store is rewritten on every `create_album`
-//!   and `rotate_epoch`, so a fixed nonce under a fixed key would repeat `(key, nonce)` across
-//!   different plaintexts and leak the keystream.
+//!   `AccountFile` uses for the sealed device seeds. The store is
+//!   rewritten on every `create_album` and `rotate_epoch`, so the nonce is drawn per seal.
 //! - **Canonical CBOR, sorted by album id** (and each album's AMK rows by epoch), so the
 //!   plaintext is byte-stable for a given logical state.
 //! - Written **temp-then-rename** by `capsule-library`'s `AlbumStoreFile::save`, so a crash

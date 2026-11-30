@@ -1,11 +1,11 @@
-//! The backup artifact: a deterministic, self-describing, signed tar container
+//! The backup artifact: a deterministically laid out, self-describing, signed tar container
 //! (SSoT: [Backup — Backup Artifact]).
 //!
 //! Layout (entries after the header are sorted by `(album_id, asset_id, blob_role)`):
 //! ```text
 //! VERSION                 # plaintext: format version, crypto_suite_id, wrap salt + params
 //! MANIFEST.cbor           # entry list/hashes + provenance heads; HMAC + hybrid exporter sig
-//! keys/amk-ledger.cbor    # the AMKs needed, sealed under the passphrase-derived wrap key
+//! keys/amk-ledger.cbor    # the AMKs needed, sealed under a subkey of the wrap key
 //! blobs/{ciphertext_hash} # encrypted asset ciphertext
 //! meta/{asset_id}         # encrypted metadata blob
 //! create-meta/{asset_id}  # encrypted metadata blob the create binds, when an edit superseded it
@@ -21,7 +21,7 @@
 //! against — so a restored asset verifies, not merely decrypts. No signing seed rides the
 //! artifact: a restored album stays read-only.
 //!
-//! The MANIFEST is authenticated **two ways**: an HMAC under the wrap key (catches
+//! The MANIFEST is authenticated **two ways**: an HMAC under its own subkey (catches
 //! tamper/truncation before any decrypt) and a hybrid exporter signature (defeats a
 //! wrap-key thief who could otherwise re-HMAC). Restore is a **chain reconciliation**, never
 //! a blind overwrite, and **dry-run is the default**.
@@ -54,7 +54,7 @@ type HmacSha256 = Hmac<Sha256>;
 ///
 /// The parameters an export actually used are recorded in the artifact's `VERSION` entry, so a
 /// restore reproduces the wrap key from the artifact and never from a constant. That is why
-/// this is a *default* and not a rule: [`export`] and [`export_with_salt`] — the two entry
+/// this is a *default* and not a rule: [`export`] and [`export_to`] — the two entry
 /// points a production build has — apply it and take no cost argument, while the `*_with_params`
 /// pair takes the cost from the caller and is compiled only under `cfg(test)` or the non-default
 /// `test-support` feature. [`BackupArtifact::open`] reads the cost back off the artifact either
@@ -437,47 +437,64 @@ fn parse_version(blob: &[u8]) -> Result<([u8; 32], Argon2Params), BackupError> {
     ))
 }
 
-/// Seal the AMK ledger under the wrap key with a deterministic (key-derived) nonce, so a
-/// re-export with the same salt+content is byte-identical. Production uses a fresh random
-/// salt per export, so the (key, nonce) pair never repeats across distinct plaintexts.
-fn seal_ledger(wrap_key: &[u8; 32], ledger: &AmkLedger) -> Vec<u8> {
-    use aes_gcm::aead::{Aead, KeyInit};
-    use aes_gcm::{Aes256Gcm, Key, Nonce};
-    let plaintext = cbor::to_canonical_vec(ledger).expect("ledger serializes");
-    let nonce_bytes = kdf::derive_key32(wrap_key, b"amk-ledger-nonce", info::METADATA_BLOB_V1);
-    let nonce = &nonce_bytes[..12];
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(wrap_key));
-    cipher
-        .encrypt(Nonce::from_slice(nonce), plaintext.as_slice())
-        .expect("ledger seal")
+/// The length of the nonce the sealed ledger carries.
+const LEDGER_NONCE_LEN: usize = 12;
+
+/// The two keys a passphrase-derived wrap key expands to: one seals the AMK ledger, the other
+/// authenticates the MANIFEST. The wrap key itself keys neither.
+struct ArtifactKeys {
+    seal: [u8; 32],
+    mac: [u8; 32],
 }
 
-fn open_ledger(wrap_key: &[u8; 32], sealed: &[u8]) -> Result<AmkLedger, BackupError> {
-    use aes_gcm::aead::{Aead, KeyInit};
-    use aes_gcm::{Aes256Gcm, Key, Nonce};
-    let nonce_bytes = kdf::derive_key32(wrap_key, b"amk-ledger-nonce", info::METADATA_BLOB_V1);
-    let nonce = &nonce_bytes[..12];
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(wrap_key));
-    let plaintext = cipher
-        .decrypt(Nonce::from_slice(nonce), sealed)
-        .map_err(|_| BackupError::Auth("AMK ledger decryption failed"))?;
-    cbor::from_slice(&plaintext).map_err(|e| BackupError::Format(e.to_string()))
+impl ArtifactKeys {
+    /// `HKDF(ikm = wrap key, salt = the artifact's wrap salt, info = label)` for each label.
+    fn derive(
+        passphrase: &[u8],
+        salt: &[u8; 32],
+        params: Argon2Params,
+    ) -> Result<Self, BackupError> {
+        let wrap_key = pwkdf::derive_wrap_key(passphrase, salt, params)?;
+        Ok(Self {
+            seal: kdf::derive_key32(&wrap_key, salt, info::BACKUP_LEDGER_SEAL_V1),
+            mac: kdf::derive_key32(&wrap_key, salt, info::BACKUP_MANIFEST_MAC_V1),
+        })
+    }
+
+    /// The MAC over the MANIFEST core, keyed and fed.
+    fn manifest_mac(&self, core_bytes: &[u8]) -> HmacSha256 {
+        let mut mac = HmacSha256::new_from_slice(&self.mac).expect("hmac key");
+        mac.update(core_bytes);
+        mac
+    }
+
+    /// Seal the AMK ledger under a fresh random nonce: `nonce(12) ‖ ciphertext+tag`.
+    fn seal_ledger(&self, ledger: &AmkLedger) -> Vec<u8> {
+        use aes_gcm::aead::{Aead, KeyInit};
+        use aes_gcm::{Aes256Gcm, Key, Nonce};
+        let plaintext = cbor::to_canonical_vec(ledger).expect("ledger serializes");
+        let nonce = rng::random_array::<LEDGER_NONCE_LEN>();
+        let sealed = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&self.seal))
+            .encrypt(Nonce::from_slice(&nonce), plaintext.as_slice())
+            .expect("ledger seal");
+        [nonce.as_slice(), &sealed].concat()
+    }
+
+    /// Open a ledger [`seal_ledger`](Self::seal_ledger) sealed.
+    fn open_ledger(&self, sealed: &[u8]) -> Result<AmkLedger, BackupError> {
+        use aes_gcm::aead::{Aead, KeyInit};
+        use aes_gcm::{Aes256Gcm, Key, Nonce};
+        let (nonce, ct) = sealed
+            .split_first_chunk::<LEDGER_NONCE_LEN>()
+            .ok_or(BackupError::Auth("AMK ledger shorter than its nonce"))?;
+        let plaintext = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&self.seal))
+            .decrypt(Nonce::from_slice(nonce), ct)
+            .map_err(|_| BackupError::Auth("AMK ledger decryption failed"))?;
+        cbor::from_slice(&plaintext).map_err(|e| BackupError::Format(e.to_string()))
+    }
 }
 
 // ── Export ──────────────────────────────────────────────────────────────────
-
-/// Assemble a backup artifact with an explicit wrap salt (deterministic), at the production
-/// [`WRAP_PARAMS`] cost.
-pub fn export_with_salt(
-    input: &BackupInput,
-    passphrase: &[u8],
-    salt: [u8; 32],
-    exporter: &dyn Signer,
-) -> Result<Vec<u8>, BackupError> {
-    let mut out = Vec::new();
-    export_inner(input, passphrase, salt, WRAP_PARAMS, exporter, &mut out)?;
-    Ok(out)
-}
 
 /// Assemble a backup artifact with an explicit wrap salt **and** an explicit Argon2id cost.
 ///
@@ -490,7 +507,7 @@ pub fn export_with_salt(
 /// `argon2::Params::new` validates. So the entry point that can do it is compiled only under
 /// `cfg(test)` or the non-default `test-support` feature, and weakening a real backup therefore
 /// takes a visible line in a production manifest rather than an unnoticed call. The always-
-/// available [`export`] and [`export_with_salt`] cannot be given a cost at all.
+/// available [`export`] and [`export_to`] cannot be given a cost at all.
 ///
 /// This is the same guard [`escrow_master_key`](super::escrow_master_key) gets from taking a
 /// closed [`DeviceTier`](crate::crypto::primitives::DeviceTier) instead of raw parameters,
@@ -536,7 +553,7 @@ fn export_inner(
     exporter: &dyn Signer,
     out: &mut dyn Write,
 ) -> Result<u64, BackupError> {
-    let wrap_key = pwkdf::derive_wrap_key(passphrase, &salt, params)?;
+    let keys = ArtifactKeys::derive(passphrase, &salt, params)?;
 
     // Build the AMK ledger, asserting completeness for every referenced epoch.
     let mut ledger = AmkLedger::default();
@@ -556,7 +573,7 @@ fn export_inner(
         ledger.entries.push((*album, *epoch, *amk));
     }
     ledger.entries.sort();
-    let sealed_ledger = seal_ledger(&wrap_key, &ledger);
+    let sealed_ledger = keys.seal_ledger(&ledger);
 
     // Sort assets deterministically by (album_id, asset_id).
     let mut assets: Vec<&BackupAsset> = input.assets.iter().collect();
@@ -721,9 +738,11 @@ fn export_inner(
         provenance_heads,
     };
     let core_bytes = cbor::to_canonical_vec(&core).expect("manifest core serializes");
-    let mut mac = HmacSha256::new_from_slice(&wrap_key).expect("hmac key");
-    mac.update(&core_bytes);
-    let hmac = mac.finalize().into_bytes().to_vec();
+    let hmac = keys
+        .manifest_mac(&core_bytes)
+        .finalize()
+        .into_bytes()
+        .to_vec();
     let exporter_sig = exporter.sign(&core_bytes)?;
     let manifest = Manifest {
         core,
@@ -774,7 +793,9 @@ pub fn export(
     passphrase: &[u8],
     exporter: &dyn Signer,
 ) -> Result<Vec<u8>, BackupError> {
-    export_with_salt(input, passphrase, rng::random_array::<32>(), exporter)
+    let mut out = Vec::new();
+    export_to(input, passphrase, exporter, &mut out)?;
+    Ok(out)
 }
 
 /// Write a backup artifact into `out`, drawing a fresh random wrap salt, at the production
@@ -917,7 +938,7 @@ impl BackupArtifact {
             .get("VERSION")
             .ok_or(BackupError::Format("missing VERSION".into()))?;
         let (salt, params) = parse_version(version)?;
-        let wrap_key = pwkdf::derive_wrap_key(passphrase, &salt, params)?;
+        let keys = ArtifactKeys::derive(passphrase, &salt, params)?;
 
         let manifest_bytes = files
             .get("MANIFEST.cbor")
@@ -926,12 +947,12 @@ impl BackupArtifact {
             cbor::from_slice(manifest_bytes).map_err(|e| BackupError::Format(e.to_string()))?;
         let core_bytes = cbor::to_canonical_vec(&manifest.core).expect("manifest core serializes");
 
-        // (1) HMAC under the wrap key (catches tamper before any decrypt).
-        let mut mac = HmacSha256::new_from_slice(&wrap_key).expect("hmac key");
-        mac.update(&core_bytes);
-        mac.verify_slice(&manifest.hmac).map_err(|_| {
-            BackupError::Auth("MANIFEST HMAC mismatch (tamper or wrong passphrase)")
-        })?;
+        // (1) HMAC under the MANIFEST key (catches tamper before any decrypt).
+        keys.manifest_mac(&core_bytes)
+            .verify_slice(&manifest.hmac)
+            .map_err(|_| {
+                BackupError::Auth("MANIFEST HMAC mismatch (tamper or wrong passphrase)")
+            })?;
         // (2) Exporter hybrid signature (defeats a wrap-key thief).
         if !exporter_pub.verify(&core_bytes, &manifest.exporter_sig) {
             return Err(BackupError::Auth("MANIFEST exporter signature invalid"));
@@ -958,7 +979,7 @@ impl BackupArtifact {
         let sealed = files
             .get("keys/amk-ledger.cbor")
             .ok_or(BackupError::Format("missing AMK ledger".into()))?;
-        let ledger = open_ledger(&wrap_key, sealed)?;
+        let ledger = keys.open_ledger(sealed)?;
         let ledger: BTreeMap<(Uuid, u32), [u8; 32]> = ledger
             .entries
             .into_iter()
