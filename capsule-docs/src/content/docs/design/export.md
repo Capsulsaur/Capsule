@@ -70,7 +70,7 @@ audit: none
 | Subfolders            | `none`, `album`, `date` (`YYYY/MM` or `YYYY-MM-DD`), `album/date`                              | `none`                           |
 | Sidecars              | none, XMP, JSON, both                                                                          | none                             |
 | Metadata fields       | title and caption, keywords (labels), rating, people (regions)                                 | title, caption, keywords, rating |
-| Location              | strip, coarse (stated precision), full                                                         | coarse                           |
+| Location              | strip, coarse (1,000 metres), full                                                             | coarse                           |
 | Container             | folder, `zip`, `tar`, `tgz`                                                                    | `zip` for more than one file     |
 | Split size (archives) | none, 2, 4, 10, 50 GB                                                                          | 4 GB                             |
 | Checksums manifest    | always                                                                                         | always                           |
@@ -88,7 +88,7 @@ audit: none
 - **O12.** **Paired files and stacks** follow [](/design/organization/#asset-stacking). A Live Photo's still and clip, and a RAW+JPEG pair, export as one **file group**.
 - **O13.** A file group's members share a name stem, land in the same folder and the same archive part, and are never split.
 - **O14.** "Still only" drops the clip; "primary only" exports each stack's primary.
-- **O15. Location.** Coarse is the precision [](/design/metadata/#privacy-on-export) defines, which MUST be stated in metres and uniform at every latitude, with the user's exclusion zones applied on export exactly as on share.
+- **O15. Location.** Coarse is the precision [](/design/metadata/#privacy-on-export) defines, a grid of 1,000 metres uniform at every latitude, stated in metres, with the user's exclusion zones applied on export exactly as on share.
 - **O16.** Strip removes location from the sidecars and, for renditions, from the file.
 - **O17. Hidden and trashed.** Hidden assets ([](/design/organization/#hidden-assets)) are excluded unless the user includes them for this export.
 - **O18.** Trashed assets are never exported.
@@ -97,7 +97,7 @@ audit: none
 
 - **N1.** Names are generated from the scheme, then made safe for the strictest common target.
 - **N2.** The same plan always yields the same names.
-- **N3. Schemes.** `original` is the file name the asset was imported with; an asset with none recorded falls back to its capture time, `YYYY-MM-DD_HHMMSS`.
+- **N3. Schemes.** `original`, the default, is the file name the asset was imported with. Sharing (the **share** preset, a share link, a federated peer) strips that name ([](/design/metadata/#privacy-on-export)) and names the file by its capture time. An asset with none recorded falls back to its capture time, `YYYY-MM-DD_HHMMSS`.
 - **N4.** `title` is the first line of the caption, falling back to `original`.
 - **N5.** `sequential` is the prefix plus a zero-padded counter in timeline order, padded to the width of the total.
 - **N6.** `id` is the asset id.
@@ -225,7 +225,7 @@ capsule export cancel JOB [--json]
 
 - `capsule-library::export` does not exist, and no client has export UI. Today `capsule restore` writes decrypted originals named by asset id to a directory, and the only archive is the backup artifact.
 - Import does not write `original_filename` ([](/design/metadata/#original-file-name)), so the `original` name scheme falls back to capture time ([#1447](https://github.com/Capsulsaurus/Capsule/issues/1447)).
-- The privacy strip rounds coordinates to two decimal places, which is not a stated precision, and there are no exclusion zones.
+- The privacy strip does not snap to the 1,000-metre grid ([](/design/metadata/#known-gaps)), and there are no exclusion zones.
 - The Takeout importer needs the archive extracted first ([#1449](https://github.com/Capsulsaurus/Capsule/issues/1449)).
 
 ## Validation

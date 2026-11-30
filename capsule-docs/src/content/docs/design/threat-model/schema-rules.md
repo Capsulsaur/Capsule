@@ -10,7 +10,7 @@ Fields live in their owner docs; this doc fixes how they may evolve.
 
 [](/design/principles/#postels-law-asymmetric):
 
-- **E1. Requests:** unknown fields _inside_ a known schema are preserved verbatim. Unknown **top-level** fields are rejected. An undeclared `sidecar_schema` or `crypto_suite_id` is rejected outright.
+- **E1. Requests:** unknown fields _inside_ a known schema are preserved verbatim, at every depth. Unknown **top-level** fields are rejected. An undeclared `sidecar_schema` or `crypto_suite_id` is rejected outright.
 - **E2. Responses:** unknown fields are preserved verbatim, so a newer server never breaks an older client.
 - **E3. Bounded sizes:** every field has a schema-declared maximum, and oversize is rejected.
 

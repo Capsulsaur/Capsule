@@ -22,7 +22,7 @@ audit: none
 ### Postel's Law (asymmetric)
 
 - **P11.** Within a known schema version Capsule is liberal: unknown sidecar fields are preserved verbatim and missing optional fields are tolerated.
-- **P12. Across versions it is closed.** A structure announcing a schema version (`sidecar_schema`, `crypto_suite_id`, `protocol_version`) above the receiver's maximum is rejected, never best-effort parsed. See [](/design/threat-model/schema-rules/).
+- **P12. Across versions it is closed.** A structure announcing a schema version (`sidecar_schema`, `crypto_suite_id`, `protocol_version`) above the receiver's maximum is never applied, written or best-effort parsed: a client keeps its bytes verbatim, and a server refuses the write. See [](/design/threat-model/schema-rules/).
 
 ## Single Source of Truth
 

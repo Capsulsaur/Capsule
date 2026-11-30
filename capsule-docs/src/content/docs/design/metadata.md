@@ -90,7 +90,7 @@ Region {
 ```
 
 - **S1.** `tags_user` holds the asset's user **labels** and `regions` its labelled image regions. [](/design/organization/#labels) specifies both, with the stack and album label records.
-- **S2.** `regions`, `media_subtype`, `original_filename`, `capture_settings`, `video`, `edits` and `sensitivity_ai` are additive top-level keys, added without a `sidecar_schema` bump: older readers keep each verbatim as an unknown key. They are not nested in an existing value, because an older reader drops an unknown key nested inside a known one and would re-sign without it.
+- **S2.** `regions`, `media_subtype`, `original_filename`, `capture_settings`, `video`, `edits` and `sensitivity_ai` are additive top-level keys, added without a `sidecar_schema` bump: older readers keep each verbatim as an unknown key. **Unknown keys are preserved verbatim at every depth**, inside a known value as at the top level, and re-signed with it.
 - **S3.** `sensitivity_ai` holds the sensitive-content flag ([](/design/ai/#sensitive-content)). The AI writes it. A user can only dismiss it, writing `flagged: false` under the same `model_id` and `model_version`. It merges as an LWW register under L2.
 
 ### Original File Name
@@ -109,7 +109,7 @@ Region {
 - **N2.** A base name, never a path.
 - **N3.** NFC-normalized, with control characters and both `/` and `\` removed, then truncated on a character boundary to 255 bytes, keeping the extension. An empty result is absent.
 - **N4.** As imported, never edited. The user names an asset with its caption; a rename changes nothing here.
-- **N5.** Stripped at a trust boundary by default ([](#privacy-on-export)).
+- **N5.** Stripped by default when sharing, through a share link or to a federated peer ([](#privacy-on-export)). A plaintext export for oneself keeps it, because its file names come from it; the **share** export preset strips it.
 
 ### Capture Settings
 
@@ -175,7 +175,7 @@ EditRecipe {
 ### Schema Versioning Rules
 
 - **V1.** `sidecar_schema` is CBOR field 0 under deterministic key order, so a reader knows the schema before parsing the rest.
-- **V2.** A client whose `max_known_sidecar_schema < sidecar_schema` **refuses to write** the sidecar and reads it only in opted-in read-only mode (refuse-by-default, [](/design/threat-model/)).
+- **V2.** A client whose `max_known_sidecar_schema < sidecar_schema` keeps the sidecar's bytes verbatim and **never applies or writes** it (refuse-by-default, [](/design/threat-model/)).
 - **V3.** The signature covers `_unknown`, so stripping unknown fields is detectable.
 - **V4.** An album's pinned protocol version constrains which sidecar schemas may be written into it ([](/design/versioning/#album-protocol-version-pinning)).
 
@@ -251,26 +251,38 @@ Sealing order:
 
 - **X1.** When an asset crosses a trust boundary (a share link for a non-member, a plaintext export or an external backup handed off, or a federated peer outside the owner's home server; see [](/design/share-links/), [](/design/export/) and [](/design/federation/)), these fields are stripped unless the user opts in **per export**:
 
-| Field                                                                                                                                | Default on export                                                | Opt-in retains |
-| ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- | -------------- |
-| Camera serial number (the `serial` of `camera_id`; the model stays)                                                                  | Emptied                                                          | Full value     |
-| Device identifier (`device_id`, every register stamp's device, every OR-set `add_id` device)                                         | Nil UUID; OR-set elements re-issued under it, tombstones dropped | Full value     |
-| Session ID                                                                                                                           | Nil UUID                                                         | Full value     |
-| Edit history (the `superseded` log of every LWW register: prior captions, ratings, capture times, flags, locations, region versions) | Emptied; only each register's current value leaves               | Retained       |
-| GPS coordinates (`gps` and every `gps_user` value, superseded ones included when the history is retained)                            | Rounded to 2 decimal places (≈1 km)                              | Full precision |
-| Personal contact tags (faces matched to a known person)                                                                              | Stripped with `regions`, the only field that names a face        | Retained       |
-| Image regions and their labels (`regions`)                                                                                           | Stripped                                                         | Retained       |
-| Original file name (`original_filename`)                                                                                             | Stripped                                                         | Retained       |
-| Sensitive-content flag (`sensitivity_ai`)                                                                                            | Stripped; the recipient's client may flag it again               | Retained       |
+| Field                                                                                                                       | Default on export                                                | Opt-in retains |
+| --------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | -------------- |
+| Camera serial number (the `serial` of `camera_id`; the model stays)                                                         | Emptied                                                          | Full value     |
+| Device identifier (`device_id`, every register stamp's device, every OR-set `add_id` device)                                | Nil UUID; OR-set elements re-issued under it, tombstones dropped | Full value     |
+| Session ID                                                                                                                  | Nil UUID                                                         | Full value     |
+| Edit history (the `superseded` log of every LWW register: prior captions, capture times, flags, locations, region versions) | Emptied; only each register's current value leaves               | Retained       |
+| GPS coordinates (`gps` and every `gps_user` value, superseded ones included when the history is retained)                   | Snapped to a 1,000 m grid (X10)                                  | Full precision |
+| Personal contact tags (faces matched to a known person)                                                                     | Stripped with `regions`, the only field that names a face        | Retained       |
+| Image regions and their labels (`regions`)                                                                                  | Stripped                                                         | Retained       |
+| Original file name (`original_filename`)                                                                                    | Stripped when sharing, the share preset included; else kept (N5) | Retained       |
+| Sensitive-content flag (`sensitivity_ai`)                                                                                   | Stripped; the recipient's client may flag it again               | Retained       |
 
 - **X2.** `capture_settings`, `video`, `media_subtype` and the camera model identify no one and leave unchanged.
-- **X3.** Keys the exporting reader does not know (`_unknown`) are always dropped, under every opt-in.
+- **X3.** Keys the exporting reader does not know (`_unknown`, at every depth) are always dropped, under every opt-in.
 - **X4.** A copy with anything stripped is unsigned.
 - **X5.** Stripping applies to the exported copy only; the library sidecar is untouched.
 - **X6.** The opt-in is chosen for one export and never stored.
 - **X7.** Syncing the same user's own devices is not a boundary crossing.
 - **X8.** Stripping is the **issuing client's** obligation, since the server holds no key. The server's half is containment: a share serves only the content addresses its record enumerates.
 - **X9.** A share link carries each covered asset's stripped sidecar inside its sealed record ([](/design/share-links/#the-share-metadata-record)). Plaintext export applies the same strip, through its presets ([](/design/export/#trust-boundary)).
+- **X10. Coarse location** snaps a fix to a grid of `P` = 1,000 metres, uniform at every latitude, in the fix's own datum. A degree of latitude is `M` = 111,195 metres, rounding is to the nearest, halves away from zero, and the cosine is the pure-Rust `libm`'s:
+
+```text
+lat_step = P / M
+lat'     = clamp(round(lat / lat_step) * lat_step, -90, 90)
+lon_step = P / (M * cos(lat'))
+lon'     = 0                                  if lat' = ±90 or lon_step >= 360
+           k * lon_step                       otherwise, k = round(lon / lon_step),
+                                              one nearer 0 if |k * lon_step| > 180
+```
+
+- **X11.** The longitude step uses the **snapped** latitude. The precision `P` is stored and sent in metres; only its display follows the user's region ([](/design/i18n/#language-and-region)).
 
 ## Collaborative Metadata
 
@@ -285,7 +297,7 @@ User-editable fields may be edited concurrently and offline, so they are CRDTs.
 ### Surfacing Concurrent Edits
 
 - **L6.** The losing value of a concurrent caption edit (one written against a head that another caption write had already superseded) is appended to `superseded_captions` (≤ 16, oldest evicted) with author and time, so the UI can offer restore.
-- **L7.** Ratings keep no log.
+- **L7.** Ratings keep no log: `rating_lww` has no `superseded` entries, in the schema or on the wire.
 - **L8.** Clients must never strip `superseded_captions` ([](/design/threat-model/schema-rules/#forbidden-client-behaviors)).
 
 ### How Operations Travel
@@ -316,16 +328,20 @@ This page owns the envelope, keying, versioning and merge; the section value sch
 
 - **Y1. Shape.** Every section is a keyed map of LWW registers over `Option<value>`; a stamped `None` is a tombstone. The document has no `signature` field: each mutation is a signed operation. An absent or `None` cover falls back to the newest constituent asset.
 - **Y2. Readers.** Readable by the owner's devices and by **no** album co-member, so it is keyed under a dedicated subkey of the account master key, not an AMK.
-- **Y3. Id.** `settings_doc_id` is an identifier, not a key, derived from the account master key ([](/design/cryptography/keys/#key-chain)) under a dedicated label.
-- **Y4. Key.** Operations use the metadata-blob wire format ([](/design/cryptography/encryption/#metadata-blob-wire-format)) with its ordinary 56-byte header, `key_epoch = 0` and the content key below, where `settings_key` is the dedicated master-key subkey.
+- **Y3. Id.** `settings_doc_id` is an identifier, not a key: a random UUIDv7 held in the sealed identity ([](/design/cryptography/keys/#registered-accounts)). It is not derived from the master key, so it survives rotation.
+- **Y4. Key.** Operations use the metadata-blob wire format ([](/design/cryptography/encryption/#metadata-blob-wire-format)) with its ordinary 56-byte header, `key_epoch = 0` and the content key below, where `settings_key` is the dedicated master-key subkey. Both derivations are **proposed**.
 
 ```text
-HKDF-SHA512(ikm = settings_key, salt = settings_doc_id || nonce, info = "library-settings/v1", length = 32)
+settings_key = HKDF-SHA512(ikm = master key, salt = settings_doc_id, info = "library-settings-key/v1", length = 32)
+content key  = HKDF-SHA512(ikm = settings_key, salt = settings_doc_id || nonce, info = "library-settings/v1", length = 32)
 ```
 
 - **Y5.** A fresh nonce per write re-rolls key and nonce; a reused nonce is refused.
 - **Y6. Versioning.** Encoding is [](#canonical-cbor-encoding), with refuse-to-write when `max_known_settings_schema < settings_schema`, as for sidecars. A `SmartAlbumDefinition` with a newer `predicate_schema` is preserved verbatim and never evaluated or stripped.
 - **Y7. Merge.** Each mutation is a device-signed, sealed `(section, key, stamped value)` operation with the `prior_provenance_hash` link. Merge is field-wise LWW by position on the document's own operation chain, as in L2, with no cross-field invariants. The `ts` inside an operation is audit-only. The server sees only the header and ciphertext.
+
+- **Y8. Rotation.** A master-key rotation re-seals every live operation under the new `settings_key`, with a fresh nonce, **before** the old master key is dropped ([](/design/cryptography/keys/#key-rotation-and-revocation)).
+- **Y9. Sponsored accounts** hold no library-settings document until they are redesigned ([](/design/cryptography/keys/#delegatedsponsored-accounts)). An operation another device sealed under the old key and delivered after the rotation is opened with the old key, which the rotating device keeps until every device has acknowledged the new one, and is re-sealed on receipt.
 
 ### Grouping Convergence (Requirement)
 
@@ -368,8 +384,10 @@ HKDF-SHA512(ikm = settings_key, salt = settings_doc_id || nonce, info = "library
 
 - A capture whose EXIF has a local time and no offset cannot be stored faithfully: `capture_timestamp` is an RFC 3339 instant, so import falls back to the import clock (`capsule-library/src/lifecycle/import.rs`, `folded_capture`). The sidecar needs a floating form before the format freeze.
 - `edits` and the batch time corrections are not implemented.
+- The rating register keeps a `superseded` log (`capsule-core/src/metadata/crdt/lww.rs`), where L7 keeps none.
+- Unknown keys nested inside a known value are dropped on re-sign: `SidecarV1` preserves them only at the top level (`capsule-core/src/sidecar/sidecar_v1.rs`), where S2 preserves them at every depth.
+- The privacy strip rounds in degrees (`round_coordinate` in `capsule-core/src/sidecar/export.rs`), not on the X10 grid.
 - Registers order writes by `(ts, device_id)` (`capsule-core/src/metadata/crdt/lww.rs`), not by chain position (L2, [](/design/threat-model/risks/)).
-- Undecided: the label and salt that derive `settings_key`, and how library settings survive a master-key rotation, which changes it.
 - Import fills neither `capture_settings` nor `camera_id` today: `camera_id` is written as `None` (`capsule-library/src/lifecycle/import.rs:1057`), and the extractor reads only Make and Model (`capsule-core/src/exif/extract.rs`) ([#1447](https://github.com/Capsulsaurus/Capsule/issues/1447)).
 
 ## Validation
@@ -391,3 +409,6 @@ Each MUST above is a unit test, and D7 is **blocking**. Notable cases:
 - **Z13.** Sidecars round-trip between schema v1 and v2 readers.
 - **Z14.** A sidecar with no `edits` encodes byte-identically to the pre-field vector; a recipe with an unknown `recipe_version` renders the unedited original and is preserved verbatim.
 - **Z15.** A batch time shift or zone change writes only `capture_timestamp_user`, commits atomically, and its undo restores every prior effective value.
+- **Z16.** An unknown key nested inside every known value survives decode, edit and re-sign at every depth.
+- **Z17.** After a master-key rotation every live library-settings operation opens under the new key, at the same `settings_doc_id`, and a rotation interrupted before the last re-seal keeps the old master key.
+- **Z18.** The X10 snap matches fixed vectors at the equator, 60°, 89.9°, both poles and the antimeridian, moves no axis more than 500 m, measured at the snapped latitude, away from the poles and the antimeridian, and snapping twice changes nothing.

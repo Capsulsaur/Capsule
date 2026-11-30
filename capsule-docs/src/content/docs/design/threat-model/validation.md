@@ -32,7 +32,7 @@ Key-free **structural** checks. This is the canonical list, and its numbers are 
 
 - **13.** Committed set = `[0, size)`, the claim's precondition.
 - **14.** Recomputed ciphertext hash = declared `hash` → else `FailedProcessing`. The server computes it with the same `capsule_core` hasher the client uses, so this check does not catch a hasher bug both share ([](/design/threat-model/risks/)).
-- **15.** 1–8 re-run inside the finalization transaction.
+- **15.** 1–8 re-run before the commit ([](/design/transfer/upload/#finalization-and-integrity)) and again inside the index transaction → else `FailedProcessing`.
 - **36.** Each blob's header agrees with the signed manifest that names it, checked without a key: known `magic` and `format_version`, reserved bytes zero, `suite_id` = `crypto_suite_id`, `key_epoch` = `0` on an asset blob whose `key_mode` is `wrapped` and `amk_version` on every other blob, a wrapped asset's metadata blob included, the STREAM nonce prefix = `nonce_prefix`, and `commitment` = the manifest's mirrored commitment ([](/design/cryptography/encryption/#header-and-manifest-agreement)) → else `FailedProcessing` with `error.upload.envelope_rejected`, nothing committed. The address already matched, so a disagreement is the signer's own inconsistency.
 
 ### In the index critical section (every manifest write, upload or lifecycle)
@@ -93,9 +93,9 @@ A drop ([](/design/web-upload/#security-contract)) has no manifest, so these rep
 Run before applying any received data; skipping one makes a client _faulty_.
 
 - **C1.** Run `verify_asset` ([](/design/cryptography/keys/#write-authorization)) on every `AssetManifest`; quarantine on failure.
-- **C2.** Refuse a `sidecar_schema` above the client's max (write never; read only by opt-in read-only mode).
-- **C3.** Refuse a `protocol_version` outside the client's `[Min, Max]`.
-- **C4.** Refuse unknown closed-enum values; preserve unknown CBOR keys, never act on them.
+- **C2.** Keep verbatim, and never apply or write, a structure whose `sidecar_schema` is above the client's max.
+- **C3.** Refuse a `protocol_version` outside the client's `[Min, Max]`. An entry above `Max` is kept verbatim and never applied or written.
+- **C4.** Refuse unknown closed-enum values; keep the bytes verbatim, never applying the value. Preserve unknown CBOR keys at every depth, never act on them.
 - **C5.** Keep `latest_provenance_hash` per asset; refuse and surface a manifest behind it.
 - **C6.** Persisted sidecar MUST equal the decrypted blob byte-for-byte, blob hash = `metadata_blob_hash`; else quarantine ([](/design/metadata/#local-and-server-metadata-equivalence)).
 - **C7.** Verify and keep every upload's `CustodyReceipt` ([](/design/transfer/durability/#custody-receipts)); failure → write unconfirmed.
@@ -134,7 +134,7 @@ Rules for any operation that changes many assets at once or runs without a per-a
 ### Fail-Closed Rules
 
 - **F2.** Protocol outside `[Min, Max]` on a write → `426`. Reads of any past version succeed ([](/design/versioning/)).
-- **F3.** Unknown crypto suite or sidecar schema above max → `400`.
+- **F3.** A write with an unknown crypto suite or a sidecar schema above max → `400`.
 - **F4.** Federation capability is an extra `401`/`403` layer; it never substitutes for the protocol header.
 
 ## Idempotency Invariants

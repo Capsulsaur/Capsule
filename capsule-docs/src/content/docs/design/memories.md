@@ -21,7 +21,7 @@ audit: none
 | **Person**      | A named person's assets ([](/design/people/)), sampled evenly across the years they appear in                                                                                         | At most once per person per quarter                         |
 | **Birthday**    | A named person with a `birth_date`: their assets spread evenly across years                                                                                                           | From 3 days before the birthday through the day             |
 
-- **M2. Ids.** A memory's id is UUIDv5 of `(generator, key)`, where the key is the date, trip span or `person_id`.
+- **M2. Ids.** A memory's id is UUIDv5 of `(generator, key)`, where the key is the date, trip span or `person_id`. Derived ids are the exception to the UUIDv7 rule for new ids.
 - **M3.** The id never reveals a creation time, and two devices derive the same id.
 - **M4. Catch-up.** A generator evaluates every day since it last ran, so a week without opening the app still produces that week's On This Day memories.
 - **M5. Selection.** Within a memory, assets are ordered by capture time.

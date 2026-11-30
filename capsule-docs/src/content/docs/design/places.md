@@ -139,6 +139,7 @@ audit: none
   - **C1.1.** **never written to a sidecar.** A place name is a function of the location and a dataset version, not something the user said, and a sidecar is signed user metadata;
   - **C1.2.** **never synced, never backed up and never sent anywhere.** Any device can derive them offline from data it already has;
   - **C1.3.** **rebuildable.** Dropping the table re-derives every name offline.
+- **C2. Hidden assets are not cached.** The cache covers only the location index, which holds no hidden asset, so a free-text place word can miss one inside the Hidden view. This is accepted.
 
 ### Reliability at Scale
 

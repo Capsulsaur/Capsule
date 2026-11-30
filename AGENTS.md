@@ -13,7 +13,7 @@
 ## Invariants
 
 - Every change must preserve the [system invariants](capsule-docs/src/content/docs/design/versioning.md#system-invariants): a version mismatch may refuse a write, never lose or corrupt data.
-- Identifiers: UUIDv7 for new ids; UUIDv4 only where creation time must not leak.
+- Identifiers: UUIDv7 for new ids; UUIDv4 only where creation time must not leak; UUIDv5 only for ids every device must derive alike.
 
 ## Workflow
 

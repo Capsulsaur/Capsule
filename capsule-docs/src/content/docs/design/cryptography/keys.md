@@ -208,7 +208,7 @@ Custody of the master key and identity depends on the account type ([](/design/a
 
 - **R1.** The master key is generated client-side and the server never holds it in the clear. Each device stores it wrapped under its DEK.
 - **R2.** A new device obtains it by cross-device recovery ([](/design/backup-recovery/#recovery-mechanisms)) or by unwrapping the server-side escrow ([](/design/backup-recovery/#master-key-escrow)) with the recovery passphrase.
-- **R3.** The IK is stored **sealed under the master key** (domain-separated) beside the escrow, at `/v1/auth/escrow/identity`, together with the default album id (K7). There is one sealed identity per account, replaced atomically and independent of the escrow: recovery-secret rotation leaves it untouched.
+- **R3.** The IK is stored **sealed under the master key** (domain-separated) beside the escrow, at `/v1/auth/escrow/identity`, together with the default album id (K7) and the library-settings document id ([](/design/metadata/#the-library-settings-document)). There is one sealed identity per account, replaced atomically and independent of the escrow: recovery-secret rotation leaves it untouched.
 - **R4. Every enrolled device holds the account root:** it stores the master key and so can open the sealed IK, which enrolling another device needs ([](/design/device-enrollment/)). A compromised enrolled device is therefore a compromised **account** (master key, IK, every AMK), not a compromised DSK. The remedy is [](#master-key-compromise).
 - **R5.** Each album's keys are escrowed beside the master-key escrow at `/v1/auth/escrow/albums/{album_id}`, also sealed under the master key (domain-separated): every epoch's AMK, the album's signing seeds, and its authority.
 - **R6.** There is one slot per album, re-stored **before** any asset of a new album or epoch is pushed ([](/design/backup-recovery/#album-key-escrow)).
@@ -241,7 +241,7 @@ Custody of the master key and identity depends on the account type ([](/design/a
 
 ## Key Rotation and Revocation
 
-- **T1. Master key:** rotation re-wraps device wraps, the AMK escrow and the sealed identity with its stored default album id ([](#registered-accounts)), **then** discards the old key. Signed-in sessions are unaffected.
+- **T1. Master key:** rotation re-wraps device wraps, the AMK escrow and the sealed identity with the ids stored in it ([](#registered-accounts)), re-seals every live library-settings operation ([](/design/metadata/#the-library-settings-document)), and only **then** discards the old key. Signed-in sessions are unaffected.
 - **T2. Identity:** a recovery-signed rotation ([](#identity-rotation)).
 - **T3. Device:** revocation certificate ([](#device-keys)) + MLS `Remove` ([](/design/cryptography/mls/#membership-operations)).
 - **T4. Album member:** MLS `Remove` + AMK epoch bump.
@@ -359,5 +359,5 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths). Rejected man
 - Key-delivery sender checks are not enforced: `OpenMlsAuthority::process_key_delivery` applies any member's message, and a joiner adopts the first write-tier key or history entry it sees (`capsule-core/src/crypto/authority/openmls_authority/mod.rs`).
 - The write-tier private half rides the group channel to every member, because the writer filter returns all members.
 - Core has no roles model, so neither the committer-role check nor the role map in the group context exists ([#1476](https://github.com/Capsulsaurus/Capsule/issues/1476)).
-- Recovery-rooted identity rotation, the recovery key in the anchor and the directory, and the stored default album id are not implemented ([#1477](https://github.com/Capsulsaurus/Capsule/issues/1477)).
+- Recovery-rooted identity rotation, the recovery key in the anchor and the directory, and the ids stored in the sealed identity are not implemented ([#1477](https://github.com/Capsulsaurus/Capsule/issues/1477)).
 - Production albums use `ReferenceAuthority`; `OpenMlsAuthority` is not wired into the library.

@@ -114,7 +114,7 @@ Stored libraries hold continuations whose `created_by_*` was copied from the cha
 - **D2.** `DerivativeManifest` differs from `AssetManifest` in:
   - `source_asset_id`;
   - `role`, a closed set: `thumbnail | preview | embedding` (LQIP lives in the signed sidecar instead);
-  - `format`, closed, where the sentinel `original` means the tier is the original (no blob);
+  - `format`, closed, where the sentinel `original` means the tier is the original (no blob), is local, and is never shipped or accepted from a peer ([](/design/thumbnails/#derivative-provenance));
   - `generated_by_*`, `generated_at`, and `model_id`/`model_version` (embeddings);
   - `amk_version` and `protocol_version`, **required on every real write** (absent only in legacy fixtures);
   - `key_commitment` of the derivative blob, present exactly when the tier has a blob;
