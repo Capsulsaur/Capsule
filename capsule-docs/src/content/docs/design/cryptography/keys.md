@@ -196,7 +196,7 @@ DeviceDirectory {
   - The anchor changes only by a recovery-signed identity rotation.
   - Global sign-out ([](/design/authentication/#explicit-revocation)) depends on this anchor.
 - **Y4. Recovery key in the directory.** The signed core carries the recovery verification public key, which a peer pins on first contact so that it can follow a later identity rotation without a trust-on-first-use reset. A peer follows a change of the recovery key only under Z7.
-- **Y5. Field presence is signature-visible.** Optional fields (e.g. `dek_public`) encode as an **absent key**, never present-`null`, so directories signed before a field existed still verify: the same wire-presence rules as for manifests ([](/design/cryptography/provenance/#asset-manifest)).
+- **Y5. Field presence is signature-visible.** Optional fields (`dek_public`, `revoked_at`) encode as an **absent key**, never present-`null`, so directories signed before a field existed still verify: the same wire-presence rules as for manifests ([](/design/cryptography/provenance/#asset-manifest)).
 - **Y6. Checked at receipt.** The server admits a manifest only if its signing device is listed and not revoked in the directory version in force when the server receives it (invariant 7 of [](/design/threat-model/validation/#server-side-validation-invariants)). It compares no `timestamp` with `added_at`: a self-asserted time cannot prove when a device was enrolled.
 - **Y7.** Adding a user to an album adds all their non-revoked listed devices. MLS orders concurrent commits and the loser re-proposes.
 

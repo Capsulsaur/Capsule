@@ -18,13 +18,9 @@
 //! `DirectoryCore::signing_bytes` is the canonical CBOR of the *whole* core, so every field of
 //! every [`DeviceEntry`] is inside the IK-signed bytes and field **presence** is part of the
 //! signature — exactly as it is for an [asset manifest](crate::crypto::provenance::AssetManifest).
-//! [`DeviceEntry::dek_public`] is therefore an **absent-key** optional
-//! (`skip_serializing_if = "Option::is_none"`): a present-`null` encoding would change
-//! `signing_bytes()` for every entry that has no DEK and silently break re-verification of every
-//! directory signed before the field existed, including the cross-platform fixtures.
-//! `added_at`/`revoked_at` predate that rule and keep their legacy present-`null` encoding — the
-//! directory carries both conventions, and reconciling them would itself be a signature-visible
-//! change to already-signed entries, not a cleanup.
+//! Every optional ([`DeviceEntry::dek_public`], [`DeviceEntry::revoked_at`]) is therefore an
+//! **absent-key** optional (`skip_serializing_if = "Option::is_none"`), so an unset one has
+//! exactly one encoding and a directory signed before a field existed still verifies.
 //!
 //! [Cryptography — Keys § Device Directory]: https://docs/design/cryptography/keys/#device-directory
 
@@ -150,7 +146,8 @@ pub struct DeviceEntry {
     pub dek_public: Option<DekPublic>,
     /// RFC3339 time the device was added (must precede any manifest it signs).
     pub added_at: String,
-    /// RFC3339 revocation time, if revoked.
+    /// RFC3339 revocation time, if revoked. Wire-absent otherwise, like `dek_public`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked_at: Option<String>,
     /// Keys a newer writer added that this build does not know, preserved verbatim and signed
     /// over as part of the core. Empty (and so wire-absent) on everything this build writes.
@@ -172,8 +169,6 @@ impl<'de> Deserialize<'de> for DeviceEntry {
             dsk_public: m.take("dsk_public")?,
             dek_public: m.take_opt("dek_public")?,
             added_at: m.take("added_at")?,
-            // Legacy present-`null`: an absent key and a `null` both read as `None`, exactly as
-            // the derived decoder did, and `None` re-emits as `null`.
             revoked_at: m.take_opt("revoked_at")?,
             unknown: m.into_unknown(),
         })
