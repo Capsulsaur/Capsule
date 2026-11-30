@@ -87,7 +87,8 @@ pub enum Adopted {
     /// The store does not hold the bytes, so there is nothing to take custody of. Nothing was
     /// written; the caller opens a session so the bytes can be uploaded again.
     Missing,
-    /// The requesting asset already holds a *different* address under this singular role.
+    /// The requesting asset already holds, or its manifest names, a *different* address under
+    /// this singular role.
     ///
     /// The same refusal finalization would make: a signed manifest names each singular role's
     /// bytes, and re-pointing one is not something a later upload may do.
@@ -163,6 +164,7 @@ pub async fn adopt(
                 address: adoption.address.clone(),
                 size: stat.size,
                 manifest_sha256: None,
+                named: None,
                 amk_version: None,
                 finalized_at: context.clock().now(),
             },
@@ -208,13 +210,13 @@ pub async fn adopt(
             .await;
             Adopted::AlreadyHeld
         }
-        BlobOutcome::Conflict => {
+        BlobOutcome::Conflict | BlobOutcome::NotNamed(_) => {
             ledger_refused(
                 context,
                 attestation,
                 adoption.owner,
                 &draft,
-                "the asset already holds another blob under this role".to_owned(),
+                "the asset holds or names another blob under this role".to_owned(),
             )
             .await;
             Adopted::Conflict

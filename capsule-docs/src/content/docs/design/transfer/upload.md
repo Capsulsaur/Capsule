@@ -172,6 +172,7 @@ F1–F7 run in this order; the order is the contract (`capsule-server::upload::f
   - The device, the album's owner and pin, and the write membership are decided under the locks their own writers take, so the write and a change to any of them have one order (`capsule-server::index::authority`). The same holds for every lifecycle op, adoption and re-announce. Upgrade quiescence is not decided again: a session opened before the freeze is what the ceremony drains.
   - Only a write that would change a row is refused: a blob already held, or an op already applied, is answered as such whatever changed since.
   - A refusal writes no row and no receipt, resolves F5's entry as `refused` and fails the session with `error.upload.envelope_rejected`; the collector takes the blob and its quota attribution.
+  - The blobs a manifest names (its original's and metadata blob's addresses) are stored with the row when the manifest lands, and an op that re-points one moves its name. Whichever of a manifest and a blob it names lands second is compared with the first inside the transaction; a disagreement is `error.upload.envelope_rejected`. An adoption is held to the same comparison.
   - A failure fails the session and leaves the committed blob unreferenced and collectable.
   - A retry is idempotent: a retry of a write that already committed returns the receipt it has.
   - A `replace` member other than its manifest writes no index row, because the manifest applies the whole bundle, so its receipt is the transaction's only write.

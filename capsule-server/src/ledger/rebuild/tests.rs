@@ -10,7 +10,7 @@ use super::*;
 use crate::attestation::{LocalAttestationKey, PublishedKey, ReceiptSigner as _};
 use crate::blob::InMemoryBlobStore;
 use crate::index::memory::InMemoryAssetIndex;
-use crate::index::{BlobOutcome, BlobRecord, PendingAsset};
+use crate::index::{BlobOutcome, BlobRecord, NamedBlobs, PendingAsset};
 use crate::ledger::directory::tests as directory_fixture;
 use crate::ledger::{InMemoryLedger, LedgerEvent};
 use crate::quota::InMemoryQuota;
@@ -48,6 +48,16 @@ fn asset(name: &str) -> AssetId {
             .expect("sixteen bytes"),
     ));
     AssetId::new(id.to_string())
+}
+
+/// What a manifest's core names, as finalization carries it to the index.
+fn names(core: &ManifestCore) -> NamedBlobs {
+    let address =
+        |hash: Hash32| ContentAddress::parse(&hash.to_hex()).expect("a digest is an address");
+    NamedBlobs {
+        original: Some(address(core.ciphertext_hash)),
+        metadata: core.metadata_blob_hash.map(address),
+    }
 }
 
 /// A really signed `create` manifest for `asset`, committing to `metadata`, in the provenance
@@ -234,6 +244,10 @@ impl Server {
                     address: address.clone(),
                     size: bytes.len() as u64,
                     manifest_sha256,
+                    named: (role == BlobRole::Provenance)
+                        .then(|| crate::ledger::manifest::parse_valid(bytes).ok())
+                        .flatten()
+                        .map(|manifest| names(&manifest.core)),
                     amk_version: (role == BlobRole::Provenance).then_some(0),
                     finalized_at: at(),
                 },
@@ -1508,6 +1522,7 @@ fn only_facts_a_rebuild_can_reconstruct_are_compared() {
         first_seq: Some(1),
         sync_seq: Some(1),
         chain_head: None,
+        named: None,
         amk_version: 0,
         superseded: Vec::new(),
         hold: None,
@@ -1663,4 +1678,44 @@ async fn a_directory_version_with_no_copy_is_reported_on_its_ledger() {
         owner.unverified_manifests[0].2,
         Refusal::DirectoryUnavailable { .. }
     ));
+}
+
+/// The original a rebuilt row holds is the one its manifest names: custody of another one, which
+/// no manifest landed for or whose refusal the ledger lost, neither displaces nor joins it.
+#[tokio::test]
+async fn a_rebuilt_row_holds_the_original_its_manifest_names() {
+    let server = Server::new();
+    let owner = OwnerId::new("alice");
+    let id = server.publish(&owner, "named", false).await;
+    server
+        .finalize(&owner, &id, BlobRole::Original, b"original", false)
+        .await;
+    // Custody of other bytes for the same asset and role, left unresolved.
+    let other = server.store(b"another original").await;
+    server
+        .append(
+            &owner,
+            LedgerEvent::Custody {
+                upload_id: "named-other".to_owned(),
+                asset_id: id.as_str().to_owned(),
+                blob_role: BlobRole::Original.as_str().to_owned(),
+                content_hash: hash_bytes(b"another original"),
+                size: 16,
+                manifest_sha256: None,
+                upload_user_id: owner.as_str().to_owned(),
+                uploader_device: None,
+                received_at: at().to_string(),
+            },
+        )
+        .await;
+    let live = server.index.read(&id).await.expect("read").expect("a row");
+
+    let empty = Arc::new(InMemoryAssetIndex::new());
+    rebuild(&server.rebuild_into(empty.clone()), Mode::Apply)
+        .await
+        .expect("a pass");
+    let rebuilt = empty.read(&id).await.expect("read").expect("a row");
+    assert_eq!(rebuilt.named, live.named);
+    assert_eq!(rebuilt.blobs, live.blobs);
+    assert!(rebuilt.blobs.iter().all(|blob| blob.address != other));
 }

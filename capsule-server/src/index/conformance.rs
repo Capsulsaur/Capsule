@@ -35,8 +35,8 @@ use uuid::Uuid;
 use super::authority::{AuthorityFault, WritePrecondition};
 use super::{
     AssetIndex, AssetRow, AssetState, BlobOutcome, BlobRecord, ChangeKind, Custody, HoldOutcome,
-    LifecycleOp, OpAction, OpBlob, OpOutcome, PendingAsset, PurgeOutcome, Receipted, Reservation,
-    RestoreOutcome, ServingHold, SizeRepair,
+    LifecycleOp, NamedBlobs, OpAction, OpBlob, OpOutcome, PendingAsset, PurgeOutcome, Receipted,
+    Reservation, RestoreOutcome, ServingHold, SizeRepair,
 };
 use crate::album::{AlbumRecord, AlbumStore};
 use crate::attestation::{ReceiptDraft, ReceiptLog, ReceiptSigner};
@@ -111,6 +111,7 @@ pub(crate) fn blob(role: BlobRole, seed: &str) -> BlobRecord {
     BlobRecord {
         manifest_sha256: (role == BlobRole::Provenance)
             .then(|| Hash32::from_hex(address.as_str()).expect("an address is a digest")),
+        named: None,
         amk_version: (role == BlobRole::Provenance).then_some(0),
         role,
         address,
@@ -762,6 +763,7 @@ pub async fn the_duplicate_lookup_is_scoped_to_owner_and_album(index: &dyn Asset
             address: held.clone(),
             size: 1024,
             manifest_sha256: None,
+            named: None,
             amk_version: None,
             finalized_at: Timestamp::UNIX_EPOCH,
         },
@@ -856,6 +858,7 @@ pub async fn a_live_holder_outranks_a_deleted_one(index: &dyn AssetIndex) {
         address: shared.clone(),
         size: 1024,
         manifest_sha256: None,
+        named: None,
         amk_version: None,
         finalized_at: Timestamp::UNIX_EPOCH,
     };
@@ -892,6 +895,7 @@ pub async fn a_shared_address_lists_every_holder_across_owners(index: &dyn Asset
         address: shared.clone(),
         size: 1024,
         manifest_sha256: None,
+        named: None,
         amk_version: None,
         finalized_at: Timestamp::UNIX_EPOCH,
     };
@@ -2092,6 +2096,7 @@ pub async fn references_are_counted_from_the_rows_that_name_them(index: &dyn Ass
                 address: shared.clone(),
                 size: 16,
                 manifest_sha256: None,
+                named: None,
                 amk_version: None,
                 finalized_at: Timestamp::UNIX_EPOCH,
             },
@@ -2842,6 +2847,97 @@ pub async fn an_album_page_is_the_owners_sequence_filtered_to_one_album(index: &
 }
 
 // ---------------------------------------------------------------------------------------
+// The blobs a manifest names
+// ---------------------------------------------------------------------------------------
+
+/// A create's manifest for `case`, naming the original and metadata blobs `seed`ed as given.
+fn naming(case: &str, original: &str, metadata: &str) -> BlobRecord {
+    BlobRecord {
+        named: Some(NamedBlobs {
+            original: Some(address(original)),
+            metadata: Some(address(metadata)),
+        }),
+        ..blob(BlobRole::Provenance, &format!("{case}-p"))
+    }
+}
+
+/// Whichever of a manifest and a blob it names lands second is compared with the first, in both
+/// roles and in either order; the refusal writes nothing, and the named blob is still admitted.
+pub async fn a_blob_its_manifest_does_not_name_is_refused_in_either_order(index: &dyn AssetIndex) {
+    for (n, role) in [BlobRole::Original, BlobRole::Metadata]
+        .into_iter()
+        .enumerate()
+    {
+        for manifest_first in [true, false] {
+            let case = format!("named-{n}-{manifest_first}");
+            let row = pending(&case, 1);
+            let asset = row.asset_id.clone();
+            ok(index.reserve(row).await, "reserve");
+            let (right, wrong) = (format!("{case}-right"), format!("{case}-wrong"));
+            let manifest = match role {
+                BlobRole::Original => naming(&case, &right, &format!("{case}-m")),
+                _ => naming(&case, &format!("{case}-o"), &right),
+            };
+            let (first, second) = if manifest_first {
+                (manifest.clone(), blob(role, &wrong))
+            } else {
+                (blob(role, &wrong), manifest.clone())
+            };
+            record(index, &asset, first).await;
+            let before = ok(index.read(&asset).await, "read");
+            assert_eq!(
+                ok(index.record_blob(&asset, second).await, "record"),
+                BlobOutcome::NotNamed(role),
+                "{case}"
+            );
+            assert_eq!(ok(index.read(&asset).await, "read"), before, "{case}");
+            if manifest_first {
+                record(index, &asset, blob(role, &right)).await;
+            }
+        }
+    }
+}
+
+/// An op that re-points a named role moves the name with it: the replaced blob's own address is
+/// what a later blob is compared with.
+pub async fn a_lifecycle_write_moves_the_names_it_repoints(index: &dyn AssetIndex) {
+    let case = "named-op";
+    let row = pending(case, 1);
+    let asset = row.asset_id.clone();
+    ok(index.reserve(row).await, "reserve");
+    record(index, &asset, naming(case, "named-op-o", "named-op-m")).await;
+    record(index, &asset, blob(BlobRole::Metadata, "named-op-m")).await;
+    let mut update = op(
+        case,
+        1,
+        OpAction::MetadataUpdate,
+        head_of(index, &asset).await,
+        capsule_core::crypto::hash::hash_bytes(b"named-op-update"),
+    );
+    update.metadata = Some(sized("named-op-m2"));
+    ok(index.apply_op(update).await, "apply");
+    let held = ok(index.read(&asset).await, "read").expect("the row exists");
+    assert_eq!(
+        held.named,
+        Some(NamedBlobs {
+            original: Some(address("named-op-o")),
+            metadata: Some(address("named-op-m2")),
+        })
+    );
+    // The original is still awaited, and still the one the create named.
+    assert_eq!(
+        ok(
+            index
+                .record_blob(&asset, blob(BlobRole::Original, "named-op-other"))
+                .await,
+            "record"
+        ),
+        BlobOutcome::NotNamed(BlobRole::Original)
+    );
+    record(index, &asset, blob(BlobRole::Original, "named-op-o")).await;
+}
+
+// ---------------------------------------------------------------------------------------
 // Custody: the rows and the receipt are one write (#693)
 // ---------------------------------------------------------------------------------------
 
@@ -3570,6 +3666,7 @@ fn rebuilt(case: &str, n: u32, sync_seq: u64) -> AssetRow {
         first_seq: Some(sync_seq),
         sync_seq: Some(sync_seq),
         chain_head: provenance.manifest_sha256,
+        named: None,
         amk_version: 0,
         superseded: Vec::new(),
         hold: None,
@@ -3650,6 +3747,8 @@ pub async fn restoring_over_an_existing_row_overwrites_nothing(index: &dyn Asset
 }
 
 pub async fn run_all(index: &dyn AssetIndex) {
+    a_blob_its_manifest_does_not_name_is_refused_in_either_order(index).await;
+    a_lifecycle_write_moves_the_names_it_repoints(index).await;
     reserving_twice_joins_the_same_row(index).await;
     a_disagreeing_reservation_is_refused_without_disclosure(index).await;
     publication_needs_both_index_tier_blobs(index).await;

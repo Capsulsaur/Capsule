@@ -46,9 +46,9 @@ use sea_orm::{
 use super::authority::{AuthorityFault, WritePrecondition};
 use super::{
     AssetIndex, AssetRow, AssetState, BlobOutcome, BlobRecord, BlobRef, BlobReference, Custody,
-    FeedEntry, HoldOutcome, IndexFuture, LifecycleOp, OpAction, OpOutcome, PendingAsset,
-    PurgeOutcome, Receipted, Reservation, RestoreOutcome, ServingHold, SizeRepair, create_epoch,
-    entry_for, is_singular, set_singular,
+    FeedEntry, HoldOutcome, IndexFuture, LifecycleOp, NamedBlobs, OpAction, OpOutcome,
+    PendingAsset, PurgeOutcome, Receipted, Reservation, RestoreOutcome, ServingHold, SizeRepair,
+    create_epoch, entry_for, is_singular, set_singular,
 };
 use crate::attestation;
 use crate::blob::ContentAddress;
@@ -184,6 +184,7 @@ fn size_from(value: i64) -> Result<u64, StoreError> {
 /// Every column of `assets`, in the order every `SELECT` below lists them.
 const ASSET_COLUMNS: &str = "asset_id, owner_id, album_id, protocol_version, crypto_suite_id, \
                              state, hold, sync_seq, first_seq, chain_head, amk_version, \
+                             named_original, named_metadata, \
                              retention_until, created_at, updated_at";
 
 /// Every holder of the address `$1`, for [`PostgresAssetIndex::find_references`].
@@ -233,6 +234,8 @@ fn asset_without_collections(row: &sea_orm::QueryResult) -> Result<AssetRow, Sto
     let first_seq: Option<i64> = row.try_get("", "first_seq").map_err(&column)?;
     let chain_head: Option<Vec<u8>> = row.try_get("", "chain_head").map_err(&column)?;
     let amk_version: i64 = row.try_get("", "amk_version").map_err(&column)?;
+    let named_original: Option<String> = row.try_get("", "named_original").map_err(&column)?;
+    let named_metadata: Option<String> = row.try_get("", "named_metadata").map_err(&column)?;
     let retention_until: Option<i64> = row.try_get("", "retention_until").map_err(&column)?;
     let created_at: i64 = row.try_get("", "created_at").map_err(&column)?;
     let updated_at: i64 = row.try_get("", "updated_at").map_err(&column)?;
@@ -250,6 +253,16 @@ fn asset_without_collections(row: &sea_orm::QueryResult) -> Result<AssetRow, Sto
         sync_seq: sync_seq.map(sequence_from).transpose()?,
         chain_head: hash_from(chain_head)?,
         amk_version: sequence_from(amk_version)?,
+        // A manifest always names an original, so the pair is present exactly when one was
+        // accepted with its names.
+        named: named_original
+            .map(|original| -> Result<NamedBlobs, StoreError> {
+                Ok(NamedBlobs {
+                    original: Some(address_from(&original)?),
+                    metadata: named_metadata.as_deref().map(address_from).transpose()?,
+                })
+            })
+            .transpose()?,
         superseded: Vec::new(),
         hold: hold_from(hold)?,
         retention_until: retention_until.map(instant_from).transpose()?,
@@ -402,11 +415,18 @@ async fn mint(transaction: &DatabaseTransaction, owner: &OwnerId) -> Result<u64,
 /// mutation did — one that can disagree with the row the caller is about to return.
 async fn persist(transaction: &DatabaseTransaction, row: &AssetRow) -> Result<(), StoreError> {
     let asset = Value::from(row.asset_id.as_str().to_owned());
+    let named = |role: fn(&NamedBlobs) -> Option<&ContentAddress>| {
+        row.named
+            .as_ref()
+            .and_then(role)
+            .map(|address| address.as_str().to_owned())
+    };
     transaction
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "UPDATE assets SET state = $2, hold = $3, sync_seq = $4, first_seq = $5, \
-             chain_head = $6, amk_version = $7, retention_until = $8, updated_at = $9 \
+             chain_head = $6, amk_version = $7, retention_until = $8, updated_at = $9, \
+             named_original = $10, named_metadata = $11 \
              WHERE asset_id = $1",
             [
                 asset.clone(),
@@ -418,6 +438,8 @@ async fn persist(transaction: &DatabaseTransaction, row: &AssetRow) -> Result<()
                 Value::from(row.amk_version as i64),
                 Value::from(row.retention_until.map(to_micros)),
                 Value::from(to_micros(row.updated_at)),
+                Value::from(named(|named| named.original.as_ref())),
+                Value::from(named(|named| named.metadata.as_ref())),
             ],
         ))
         .await
@@ -603,6 +625,9 @@ async fn record_in(
         // bytes under a signature that still verifies against the old ones.
         return Ok(BlobOutcome::Conflict);
     }
+    if let Some(role) = super::unnamed_role(&row, &blob) {
+        return Ok(BlobOutcome::NotNamed(role));
+    }
     // Invariant 18 for a create: the manifest landing here publishes its epoch, so it is checked
     // against the album's high-water mark in the critical section `apply_op` reads it in.
     if let Some(submitted) = create_epoch(&row, &blob) {
@@ -639,6 +664,7 @@ async fn record_in(
         && let Some(manifest_sha256) = blob.manifest_sha256
     {
         row.chain_head = Some(manifest_sha256);
+        row.named = blob.named;
         if let Some(amk_version) = blob.amk_version {
             row.amk_version = amk_version;
         }
@@ -849,6 +875,7 @@ async fn apply_in(
     if let Some(original) = &op.original {
         set_singular(&mut row, BlobRole::Original, original);
     }
+    super::rename(&mut row, op);
     row.chain_head = Some(op.manifest_hash);
     row.amk_version = op.amk_version;
     row.retention_until = match op.action {

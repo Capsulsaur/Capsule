@@ -61,7 +61,7 @@ use uuid::Uuid;
 use crate::attestation::AttestationContext;
 use crate::blob::ContentAddress;
 use crate::index::authority::WritePrecondition;
-use crate::index::{AssetRow, AssetState, BlobRef, OpAction, RestoreOutcome};
+use crate::index::{AssetRow, AssetState, BlobRef, NamedBlobs, OpAction, RestoreOutcome};
 use crate::ledger::{LedgerEvent, manifest};
 use crate::quota::{QuotaLimits, QuotaStore};
 use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, UserId};
@@ -515,6 +515,10 @@ async fn assemble(
         sync_seq: None,
         chain_head: Some(head.hash),
         amk_version: u64::from(core.amk_version.0),
+        named: Some(NamedBlobs {
+            original: Some(original.clone()),
+            metadata: Some(metadata.clone()),
+        }),
         // Oldest first, and never the head itself, which is the row's provenance blob.
         superseded: chain.walked[1..]
             .iter()

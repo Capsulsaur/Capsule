@@ -134,7 +134,7 @@ use super::{AlbumWriteAccess, UploadContext};
 use crate::attestation::{AttestationContext, ReceiptDraft};
 use crate::blob::{BlobError, ContentAddress, Placement};
 use crate::index::authority::{AuthorityFault, WritePrecondition};
-use crate::index::{BlobOutcome, BlobRecord, Custody, Receipted};
+use crate::index::{BlobOutcome, BlobRecord, Custody, NamedBlobs, Receipted};
 use crate::ledger::LedgerEvent;
 use crate::store::{
     FinalizeClaim, OwnerId, StoreError, UploadId, UploadSessionRecord, UploadSessionStatus,
@@ -608,9 +608,12 @@ async fn run_claimed(
     let (envelope, authority) = revalidate(context, record).await?;
 
     // 3a. A provenance blob is the signed manifest: admitted only under its signer's key.
-    if record.blob_role == crate::store::BlobRole::Provenance {
-        verify_signer(context, record, &envelope, digest.kept.as_deref()).await?;
-    }
+    //     What it names is carried to step 6, where the blobs it names are compared with it.
+    let named = if record.blob_role == crate::store::BlobRole::Provenance {
+        Some(verify_signer(context, record, &envelope, digest.kept.as_deref()).await?)
+    } else {
+        None
+    };
 
     // 4. The stage becomes a blob. `AlreadyPresent` is a success that wrote nothing: an
     //    identical ciphertext — or an identical signed manifest — is one object, which is the
@@ -649,6 +652,7 @@ async fn run_claimed(
         &envelope,
         &address,
         manifest_sha256,
+        named,
     )
     .await
     {
@@ -881,6 +885,7 @@ async fn record_against_asset(
     envelope: &ManifestEnvelope,
     address: &ContentAddress,
     manifest_sha256: Option<Hash32>,
+    named: Option<NamedBlobs>,
 ) -> Result<(Option<u64>, Option<CustodyReceipt>), FinalizeFailure> {
     // A replace is applied by the member that can carry the whole change, and the rest
     // of its bundle deliberately touches the index not at all.
@@ -902,6 +907,7 @@ async fn record_against_asset(
                 // of the manifest it publishes, and it lands with that manifest's chain head.
                 amk_version: (record.blob_role == crate::store::BlobRole::Provenance)
                     .then_some(u64::from(envelope.amk_version)),
+                named,
                 finalized_at: context.clock().now(),
             },
             custody,
@@ -946,6 +952,14 @@ async fn record_against_asset(
                 GateReject::EnvelopeMismatch("amk_version"),
             ))
         }
+        // The manifest that names this blob, or the blob this manifest names, landed first and
+        // is another one.
+        BlobOutcome::NotNamed(role) => Err(FinalizeFailure::EnvelopeRejected(
+            GateReject::EnvelopeMismatch(match role {
+                crate::store::BlobRole::Metadata => "metadata_blob_hash",
+                _ => "original_blob_hash",
+            }),
+        )),
         BlobOutcome::Unauthorized(fault) => Err(unauthorized(record, fault)),
         // The row is gone, or was never reserved. The server's own inconsistency: creation
         // reserves before it opens a session.
@@ -1249,13 +1263,13 @@ fn keeps_manifest_bytes(record: &UploadSessionRecord) -> bool {
 ///
 /// Every provenance blob, delegated or not: the server cannot tell an upload by the signing
 /// device from one by another device of the account, so it never takes the uploader's word for
-/// who signed.
+/// who signed. Answers with the blobs the manifest names.
 async fn verify_signer(
     context: &UploadContext,
     record: &UploadSessionRecord,
     envelope: &ManifestEnvelope,
     bytes: Option<&[u8]>,
-) -> Result<(), FinalizeFailure> {
+) -> Result<NamedBlobs, FinalizeFailure> {
     let directory = context
         .authority()
         .device_directory(&record.upload_user_id)
@@ -1282,7 +1296,15 @@ async fn verify_signer(
                 signer = %manifest.core.created_by_device,
                 "the provenance blob verifies under its signing device's published key"
             );
-            Ok(())
+            let address = |hash: Hash32| {
+                ContentAddress::parse(&hash.to_hex()).map_err(|error| {
+                    FinalizeFailure::Unavailable(format!("a digest is not an address: {error}"))
+                })
+            };
+            Ok(NamedBlobs {
+                original: Some(address(manifest.core.ciphertext_hash)?),
+                metadata: manifest.core.metadata_blob_hash.map(address).transpose()?,
+            })
         }
         Err(reject) => {
             tracing::warn!(

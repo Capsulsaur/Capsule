@@ -86,6 +86,7 @@ async fn record(
                 address: address.clone(),
                 size,
                 manifest_sha256: None,
+                named: None,
                 amk_version: None,
                 finalized_at: Timestamp::UNIX_EPOCH,
             },
@@ -965,7 +966,13 @@ async fn upload(fixture: &Fixture, bearer: &str, role: &str, marker: u8) -> Cont
 /// Upload the default asset's signed manifest — its provenance blob — through a session to
 /// completion, returning its address and bytes.
 async fn upload_manifest(fixture: &Fixture, bearer: &str) -> (ContentAddress, Vec<u8>) {
-    let (request, bytes) = support::provenance_upload(&fixture.clock, |_| {});
+    let (request, bytes) = support::provenance_upload(&fixture.clock, |request| {
+        // The metadata and original blobs the case uploads beside it.
+        request["manifest_envelope"]["metadata_blob_hash"] =
+            support::checksum(&support::payload(0xB2, 8192)).into();
+        request["manifest_envelope"]["original_blob_hash"] =
+            support::checksum(&support::payload(0xC3, 8192)).into();
+    });
     let (first, second) = support::two_chunks(&bytes);
     let id = fixture.open_session_with(&request, bearer).await;
     for (offset, chunk) in [(0_u64, &first), (4096, &second)] {

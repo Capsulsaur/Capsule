@@ -226,6 +226,7 @@ impl Harness {
                     address: address.clone(),
                     size: 16,
                     manifest_sha256: None,
+                    named: None,
                     amk_version: None,
                     finalized_at: Timestamp::UNIX_EPOCH,
                 },

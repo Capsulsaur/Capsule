@@ -1620,6 +1620,7 @@ async fn adopt_claimed(
                 address: entry.address.clone(),
                 size: entry.size,
                 manifest_sha256: None,
+                named: None,
                 amk_version: None,
                 finalized_at: now,
             },
@@ -1675,9 +1676,9 @@ async fn adopt_claimed(
         // The asset already holds a different original. Re-pointing it would swap the bytes
         // under a signature that still verifies against the old ones, so it is refused and the
         // drop goes back to the inbox.
-        crate::index::BlobOutcome::Conflict => {
+        crate::index::BlobOutcome::Conflict | crate::index::BlobOutcome::NotNamed(_) => {
             tracing::info!(%owner, %asset_id, "an adoption was refused: the asset already holds a different original");
-            let reason = "the asset already holds a different original";
+            let reason = "the asset already holds, or names, a different original";
             let refused = crate::ledger::LedgerEvent::Refused {
                 upload_id: draft.upload_id.as_str().to_owned(),
                 asset_id: asset_id.as_str().to_owned(),

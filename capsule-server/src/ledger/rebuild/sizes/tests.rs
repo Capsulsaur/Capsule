@@ -62,6 +62,7 @@ impl Harness {
                 asset,
                 BlobRecord {
                     manifest_sha256: (role == BlobRole::Provenance).then(|| hash_bytes(bytes)),
+                    named: None,
                     amk_version: None,
                     role,
                     address,

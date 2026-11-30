@@ -712,6 +712,7 @@ async fn a_create_below_the_albums_epoch_is_refused_at_finalization() {
                 BlobRecord {
                     manifest_sha256: (role == BlobRole::Provenance)
                         .then(|| Hash32::from_hex(address.as_str()).expect("a digest")),
+                    named: None,
                     amk_version: (role == BlobRole::Provenance).then_some(5),
                     role,
                     address,
@@ -4590,4 +4591,63 @@ async fn a_finalization_whose_authority_holds_completes() {
     let (request, whole) = provenance_upload(&fixture.clock, |_| {});
     let got = change_between_battery_and_index(&fixture, &bearer, &request, &whole, |_| {}).await;
     assert_eq!(got, ("completed", true));
+}
+
+/// Upload `whole` under `request` and return the terminal status.
+async fn drive_to_terminal(
+    fixture: &Fixture,
+    bearer: &str,
+    request: &serde_json::Value,
+    whole: &[u8],
+) -> &'static str {
+    let (first, second) = two_chunks(whole);
+    let id = fixture.open_session_with(request, bearer).await;
+    for (offset, chunk) in [(0_u64, first), (4096, second)] {
+        fixture
+            .chunk(&id, offset, &chunk, bearer)
+            .send()
+            .await
+            .assert_status(StatusCode::NO_CONTENT);
+    }
+    terminal_status(fixture, &id).await
+}
+
+/// The manifest names one original; the bytes that land are another. Whichever lands second is
+/// the one that should be refused.
+async fn mismatched_original(original_first: bool) -> Vec<&'static str> {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (_, _, original) = blob();
+    let original_request = create_request(&fixture.clock, &original, "original");
+    let (manifest_request, manifest) = provenance_upload(&fixture.clock, |request| {
+        request["manifest_envelope"]["original_blob_hash"] = "33".repeat(32).into();
+    });
+    let mut order = vec![
+        (&original_request, &original),
+        (&manifest_request, &manifest),
+    ];
+    if !original_first {
+        order.reverse();
+    }
+    let mut statuses = Vec::new();
+    for (request, bytes) in order {
+        statuses.push(drive_to_terminal(&fixture, &bearer, request, bytes).await);
+    }
+    statuses
+}
+
+#[tokio::test]
+async fn a_manifest_naming_another_original_than_the_held_one_is_refused() {
+    assert_eq!(
+        mismatched_original(true).await,
+        ["completed", "failed_processing"]
+    );
+}
+
+#[tokio::test]
+async fn an_original_the_held_manifest_does_not_name_is_refused() {
+    assert_eq!(
+        mismatched_original(false).await,
+        ["completed", "failed_processing"]
+    );
 }

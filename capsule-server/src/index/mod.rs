@@ -169,6 +169,30 @@ pub struct BlobRef {
     pub size: u64,
 }
 
+/// The blobs an asset's manifest names: what its original and metadata slots may hold.
+///
+/// Set when the manifest lands and moved by every op that re-points one of them, so whichever
+/// side of a bundle lands second is compared with the one that landed first (invariant 36's
+/// hash half). Derivatives are not here: an asset manifest does not name them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NamedBlobs {
+    /// The original the manifest commits to.
+    pub original: Option<ContentAddress>,
+    /// The metadata blob the manifest commits to.
+    pub metadata: Option<ContentAddress>,
+}
+
+impl NamedBlobs {
+    /// Whether these names admit `address` in `role`. A role they do not cover is admitted.
+    pub(crate) fn admit(&self, role: BlobRole, address: &ContentAddress) -> bool {
+        match role {
+            BlobRole::Original => self.original.as_ref() == Some(address),
+            BlobRole::Metadata => self.metadata.as_ref() == Some(address),
+            _ => true,
+        }
+    }
+}
+
 /// The durable row an upload session reserves before any byte lands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingAsset {
@@ -229,6 +253,8 @@ pub struct AssetRow {
     /// separate album table would be a second home for the same fact, and the two would
     /// eventually disagree about an album whose newest asset was rolled back.
     pub amk_version: u64,
+    /// The blobs the accepted manifest names. `None` until one has been accepted.
+    pub named: Option<NamedBlobs>,
     /// Every manifest this asset's chain has moved past, oldest first.
     ///
     /// The current manifest is **not** here — it is the [`BlobRole::Provenance`] entry in
@@ -352,6 +378,9 @@ pub struct BlobRecord {
     /// mirrored-fact check reports exactly that — and would understate the album's high-water
     /// mark, which is the maximum over its rows.
     pub amk_version: Option<u64>,
+    /// The blobs the manifest names, for a `provenance` blob, mirrored onto the row as
+    /// [`AssetRow::named`]. `None` for every other role.
+    pub named: Option<NamedBlobs>,
     /// When finalization committed it.
     pub finalized_at: Timestamp,
 }
@@ -392,6 +421,12 @@ pub enum BlobOutcome {
         /// The album's high-water mark the manifest fell below.
         stored: u64,
     },
+    /// The manifest and the blob in this role disagree: one of the two was already held and the
+    /// other is the blob being recorded. Nothing was written.
+    ///
+    /// Decided in the critical section the blob is recorded in, so of a manifest and a blob
+    /// racing each other the second to commit is compared with the first.
+    NotNamed(BlobRole),
     /// The write's authority no longer holds ([`WritePrecondition`], invariant 15). Nothing was
     /// written.
     Unauthorized(AuthorityFault),
@@ -1236,6 +1271,54 @@ pub(crate) fn create_epoch(row: &AssetRow, blob: &BlobRecord) -> Option<u64> {
         && row.chain_head.is_none()
         && blob.manifest_sha256.is_some();
     blob.amk_version.filter(|_| lands_a_create_manifest)
+}
+
+/// The role recording `blob` against `row` would leave naming one blob and holding another, if
+/// there is one.
+///
+/// Shared by both adapters, and asked for a create's manifest (against what the row holds) and
+/// for an original or metadata blob (against what the row's manifest names).
+pub(crate) fn unnamed_role(row: &AssetRow, blob: &BlobRecord) -> Option<BlobRole> {
+    let lands_a_create_manifest = blob.role == BlobRole::Provenance && row.chain_head.is_none();
+    let unnamed = if lands_a_create_manifest {
+        let named = blob.named.as_ref()?;
+        row.blobs
+            .iter()
+            .find(|held| !named.admit(held.role, &held.address))
+            .map(|held| held.role)
+    } else {
+        let named = row.named.as_ref()?;
+        (!named.admit(blob.role, &blob.address)).then_some(blob.role)
+    };
+    if let Some(role) = unnamed {
+        tracing::info!(
+            asset = %row.asset_id,
+            role = role.as_str(),
+            landing = blob.role.as_str(),
+            "a blob was refused: the asset's manifest names another one in that role"
+        );
+    }
+    unnamed
+}
+
+/// Move `row`'s names to the blobs `op` points it at.
+pub(crate) fn rename(row: &mut AssetRow, op: &LifecycleOp) {
+    if op.original.is_none() && op.metadata.is_none() {
+        return;
+    }
+    // A row whose names are unknown learns them only from an op that names both.
+    let mut named = match (&row.named, &op.original, &op.metadata) {
+        (Some(named), _, _) => named.clone(),
+        (None, Some(_), Some(_)) => NamedBlobs::default(),
+        (None, _, _) => return,
+    };
+    if let Some(original) = &op.original {
+        named.original = Some(original.address.clone());
+    }
+    if let Some(metadata) = &op.metadata {
+        named.metadata = Some(metadata.address.clone());
+    }
+    row.named = Some(named);
 }
 
 /// Point `role` at `address`, replacing whatever it held.

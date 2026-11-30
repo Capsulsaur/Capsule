@@ -107,6 +107,9 @@ impl Inner {
         if is_singular(blob.role) && row.blobs.iter().any(|held| held.role == blob.role) {
             return BlobOutcome::Conflict;
         }
+        if let Some(role) = super::unnamed_role(&row, &blob) {
+            return BlobOutcome::NotNamed(role);
+        }
         // Invariant 18 for a create: the manifest landing here publishes its epoch, so it is
         // checked against the album's high-water mark under the same lock `apply_op` reads it
         // under.
@@ -152,6 +155,7 @@ impl Inner {
             && let Some(manifest_sha256) = blob.manifest_sha256
         {
             row.chain_head = Some(manifest_sha256);
+            row.named = blob.named;
             if let Some(amk_version) = blob.amk_version {
                 row.amk_version = amk_version;
             }
@@ -284,6 +288,7 @@ impl Inner {
         if let Some(original) = &op.original {
             set_singular(&mut row, BlobRole::Original, original);
         }
+        super::rename(&mut row, &op);
         row.chain_head = Some(op.manifest_hash);
         row.amk_version = op.amk_version;
         row.retention_until = match op.action {
@@ -438,6 +443,7 @@ impl AssetIndex for InMemoryAssetIndex {
                 superseded: Vec::new(),
                 chain_head: None,
                 amk_version: 0,
+                named: None,
                 // A newly reserved asset is under no moderation hold. A hold is placed by an
                 // admin action and never by a write path, which is what keeps a hold from
                 // becoming something an upload can accidentally set.
