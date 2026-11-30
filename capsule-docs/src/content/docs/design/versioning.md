@@ -90,8 +90,8 @@ stateDiagram-v2
 
 ## Known Gaps
 
-- **The protocol date is restated.** The web client (`capsule-web/src/lib/api.ts`) and the Android app (`ServerSessions.kt`) type the literal. Neither UniFFI nor wasm exports the constant. The FFI client constructor and every generated gated operation take the date as an argument, and the hand-written upload path sends the constructor's value rather than the constant's. No CI gate compares them.
-- **The upgrade deadline is unbounded.** The server accepts any `deadline`.
+- **The protocol date is restated.** The web client (`capsule-web/src/lib/api.ts`) and the Android app (`ServerSessions.kt`) type the literal. Neither UniFFI nor wasm exports the constant. The FFI client constructor and every generated gated operation take the date as an argument, and the hand-written upload path sends the constructor's value rather than the constant's. No CI gate compares them ([#1471](https://github.com/Capsulsaurus/Capsule/issues/1471)).
+- **The upgrade deadline is unbounded.** The server accepts any `deadline` ([#1472](https://github.com/Capsulsaurus/Capsule/issues/1472)).
 
 ## Validation
 

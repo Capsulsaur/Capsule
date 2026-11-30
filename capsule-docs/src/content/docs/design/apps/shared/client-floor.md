@@ -64,7 +64,7 @@ A mode is chosen from what the device reports at that moment, never from its mod
 
 - The FFI build encodes thumbnails as AVIF alone and WebP is not enabled ([](/design/thumbnails/#thumbnail-and-preview-formats)), so F2 does not hold today.
 - `mise-tasks/build-android` still builds `armeabi-v7a` and `x86`, and ships `x86_64`.
-- Low-RAM facts are not read by the Android client.
+- The Android client reads whether the device is low-RAM and only chooses Argon2id parameters from it; no degraded mode follows.
 
 ## Open Decisions
 

@@ -94,8 +94,8 @@ Assignment = Is(person_id) | IsNot(person_id) | NotAFace
 
 ## Known Gaps
 
-- Nothing in this page is implemented: no clustering, no people section in the library-settings document, no shared person records. Face boxes and embeddings have no derivative role yet ([](/design/ai/#synced-embeddings)).
-- The library-settings document itself is deferred post-v1 ([](/design/metadata/#the-library-settings-document)); people corrections wait on it.
+- Nothing in this page is implemented: no clustering, no people section in the library-settings document, no shared person records. Face boxes and embeddings have no derivative role yet ([](/design/ai/#synced-embeddings)) ([#1454](https://github.com/Capsulsaurus/Capsule/issues/1454)).
+- The library-settings document itself is deferred post-v1 ([](/design/metadata/#the-library-settings-document)); people corrections wait on it ([#1454](https://github.com/Capsulsaurus/Capsule/issues/1454)).
 
 ## Validation
 

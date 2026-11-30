@@ -129,7 +129,7 @@ The blob root is a POSIX filesystem because the commit protocol is built from tw
   - a later record of the same chain, signed by an authorized device, is a **checkpoint** at or after it: the signed checkpoint record that [](/design/cryptography/provenance/#chained-append-only-structure) designates as the chain's v2 extension, against which a device that first sees the asset verifies instead of walking back to the create; and
   - no `delete` at or before that checkpoint still has an open retention window, since the record is the server's rebuttal in a proof-of-loss dispute until the window closes ([](/design/transfer/durability/#proof-of-loss)).
 - **UB7.** A client SHOULD checkpoint a chain once it holds more than 64 superseded records.
-- **UB8.** Until checkpoints exist, the superseded chain is bounded only by the asset's edit count, which is a known gap.
+- **UB8.** Until checkpoints exist, the superseded chain is bounded only by the asset's edit count, which is a known gap ([#1479](https://github.com/Capsulsaurus/Capsule/issues/1479)).
 - **UB9.** The blob read route serves each superseded record as a provenance blob of the asset that holds it ([](/reference/api/sync/)): byte for byte as uploaded, under the read authority of the live record, with the same refusals (an asset past its window or held: its records are `410`).
 - **UB10.** A device that first sees an asset past its `create` fetches the record each `prior_provenance_hash` names back to the create, verifies the chain in order, and holds the asset from its start. The sidecar comes from the asset's live metadata blob, since a superseded metadata blob is collected.
 
@@ -325,7 +325,7 @@ Leaving filesystem slack aside, the total is about 5 KB of metadata per blob. An
 - **No root lock.** Nothing in `capsule-server/src` takes `.server/lock`, so blob-root ownership by one `serve` process ([](#blob-root-ownership)) is an assumption, not a refusal.
 - **The per-address lock covers only federation pulls.** The collector's sweep runs inside `sweep_unless_held` (`capsule-server/src/federation/pull/pulled/postgres.rs:1068`), which excludes a pulled-metadata claim; an upload finalization's commit and index transaction take no lock on the address ([](#deletion-and-garbage-collection)).
 - **One receipt chain per server.** Receipts are chained server-wide under `LOCK TABLE custody_receipts` (`capsule-server/src/attestation/postgres.rs:127`), not per owner ([](/design/transfer/durability/#known-gaps)).
-- **No clock check.** `serve` neither compares its clock with the latest recorded instant at boot nor logs a backward step at runtime, and `CLOCK_ACKNOWLEDGE_RECORDED` does not exist ([](#server-clock)).
+- **No clock check.** `serve` neither compares its clock with the latest recorded instant at boot nor logs a backward step at runtime, and `CLOCK_ACKNOWLEDGE_RECORDED` does not exist ([](#server-clock)) ([#1480](https://github.com/Capsulsaurus/Capsule/issues/1480)).
 
 ## Validation
 

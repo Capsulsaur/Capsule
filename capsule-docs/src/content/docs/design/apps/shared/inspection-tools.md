@@ -116,9 +116,9 @@ Work runs off the main thread, in rows, and cancels when the asset changes. A pe
 
 ## Known Gaps
 
-- `capsule-core::media::DecodedImage` holds 8-bit RGBA and no HDR rendition, so the `u16` frame needs a decode change upstream first.
-- `capsule-core::media` is native-only, so the web needs a decoded frame from its own sandbox.
-- A preview rung does not exist in the app FFI build ([](/design/thumbnails/#thumbnail-and-preview-formats)).
+- `capsule-core::media::DecodedImage` holds 8-bit RGBA and no HDR rendition, so the `u16` frame needs a decode change upstream first ([#1462](https://github.com/Capsulsaurus/Capsule/issues/1462)).
+- `capsule-core::media` is native-only, so the web needs a decoded frame from its own sandbox ([#1463](https://github.com/Capsulsaurus/Capsule/issues/1463)).
+- A preview rung does not exist in the app FFI build ([](/design/thumbnails/#thumbnail-and-preview-formats)) ([#1464](https://github.com/Capsulsaurus/Capsule/issues/1464)).
 
 ## Validation
 

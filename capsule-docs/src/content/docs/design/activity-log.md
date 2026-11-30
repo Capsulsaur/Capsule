@@ -129,4 +129,4 @@ Not recorded:
 ## Known Gaps
 
 - The server still locks an account after repeated failures and writes `sign_in.locked` (`capsule-server/src/activity/mod.rs`) in place of `sign_in.throttled`.
-- The server writes no `escrow.fetched`.
+- The server writes no `escrow.fetched` ([#1437](https://github.com/Capsulsaurus/Capsule/issues/1437)).

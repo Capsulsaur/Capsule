@@ -358,6 +358,6 @@ Paths are the numbered [](/design/backup-recovery/#recovery-paths). Rejected man
 
 - Key-delivery sender checks are not enforced: `OpenMlsAuthority::process_key_delivery` applies any member's message, and a joiner adopts the first write-tier key or history entry it sees (`capsule-core/src/crypto/authority/openmls_authority/mod.rs`).
 - The write-tier private half rides the group channel to every member, because the writer filter returns all members.
-- Core has no roles model, so neither the committer-role check nor the role map in the group context exists.
-- Recovery-rooted identity rotation, the recovery key in the anchor and the directory, and the stored default album id are not implemented.
+- Core has no roles model, so neither the committer-role check nor the role map in the group context exists ([#1476](https://github.com/Capsulsaurus/Capsule/issues/1476)).
+- Recovery-rooted identity rotation, the recovery key in the anchor and the directory, and the stored default album id are not implemented ([#1477](https://github.com/Capsulsaurus/Capsule/issues/1477)).
 - Production albums use `ReferenceAuthority`; `OpenMlsAuthority` is not wired into the library.

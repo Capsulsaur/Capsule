@@ -100,10 +100,10 @@ Endpoint shapes are in [](/reference/api/moderation/). Code: `capsule-server::mo
 
 ## Known Gaps
 
-- No production path places a hold or applies a moderation action; the stores exist and only tests call them.
+- No production path places a hold or applies a moderation action; the stores exist and only tests call them ([#1455](https://github.com/Capsulsaurus/Capsule/issues/1455)).
 - The share-link serve path consults no hold.
-- The moderation record is stored unsigned and unchained.
-- The per-user block exists only as a client-side MLS removal with no caller, and the server records no block.
+- The moderation record is stored unsigned and unchained ([#1456](https://github.com/Capsulsaurus/Capsule/issues/1456)).
+- The per-user block exists only as a client-side MLS removal with no caller, and the server records no block ([#1457](https://github.com/Capsulsaurus/Capsule/issues/1457)).
 
 ## Validation
 

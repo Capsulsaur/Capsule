@@ -111,7 +111,7 @@ An embedded preview is the camera-rendered JPEG in a RAW file that Rawshift extr
 ## Known Gaps
 
 - Seekable video renditions are not implemented; they wait on `capsule-core::media::video`.
-- What each build generates. Native encoders sit behind the opt-in `media-linked-codecs` feature (CLI only); the mobile FFI and cross targets stay pure Rust.
+- What each build generates. Native encoders sit behind the opt-in `media-linked-codecs` feature (CLI only); the mobile FFI and cross targets stay pure Rust ([#1464](https://github.com/Capsulsaurus/Capsule/issues/1464)).
 
 | Build                       | Thumbnail               | Preview          | Missing                                                                  |
 | --------------------------- | ----------------------- | ---------------- | ------------------------------------------------------------------------ |

@@ -169,9 +169,9 @@ Rules for any operation that changes many assets at once or runs without a per-a
 
 ## Known Gaps
 
-- Hiding or trashing one stack member does not yet carry the rest of the stack with it; the bulk-change rules have no shared preview and cap mechanism.
-- **7** compares the device's `added_at` with the manifest's `timestamp` (`capsule-server/src/upload/authority.rs`, `capsule-server/src/album/authority.rs`) instead of reading the directory version in force at receipt.
-- **14** has no independent counterpart: the content address is checked only by the hasher both sides share ([](/design/threat-model/risks/)).
+- Hiding or trashing one stack member does not yet carry the rest of the stack with it; the bulk-change rules have no shared preview and cap mechanism ([#1482](https://github.com/Capsulsaurus/Capsule/issues/1482)).
+- **7** compares the device's `added_at` with the manifest's `timestamp` (`capsule-server/src/upload/authority.rs`, `capsule-server/src/album/authority.rs`) instead of reading the directory version in force at receipt ([#1483](https://github.com/Capsulsaurus/Capsule/issues/1483)).
+- **14** has no independent counterpart: the content address is checked only by the hasher both sides share ([](/design/threat-model/risks/)) ([#1484](https://github.com/Capsulsaurus/Capsule/issues/1484)).
 - **36** cannot run: blobs carry no header yet ([](/design/cryptography/encryption/#known-gaps)).
-- **37** is not enforced: the registration request carries no identity key (`RegisterRequest` in `capsule-server/src/routes/auth.rs`), so a password account's anchor is still pinned by its first directory publish.
-- On the client, no response body is capped after decoding ([](/design/networking/#known-gaps)), and key deliveries are applied without the sender or export check ([](/design/cryptography/keys/#known-gaps)).
+- **37** is not enforced: the registration request carries no identity key (`RegisterRequest` in `capsule-server/src/routes/auth.rs`), so a password account's anchor is still pinned by its first directory publish ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
+- On the client, no response body is capped after decoding ([](/design/networking/#known-gaps)), and key deliveries are applied without the sender or export check ([](/design/cryptography/keys/#known-gaps)) ([#1461](https://github.com/Capsulsaurus/Capsule/issues/1461)).

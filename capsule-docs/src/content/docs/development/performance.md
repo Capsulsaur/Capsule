@@ -160,11 +160,11 @@ Webhooks are not a v1 goal. A key-free server can only emit opaque events (an as
 
 ## Known Gaps
 
-- **No per-stage events.** `ImportProgressEvent` (`capsule-library/src/import/progress.rs:40-56`) has only run-start, candidate-start, candidate-complete and run-complete. The queued / processing / encrypting / uploading states the pipeline doc names are not emitted, and transfer events carry no timestamps.
-- **The local thumbnail waits for the whole commit.** The signed create commit encrypts and fsyncs the entire original before it derives the thumbnail, and nothing is indexed until the commit returns (`capsule-library/src/lifecycle/import.rs:811-1010`). The ordering is load-bearing for the signed `original` sentinel, so the fix is a provisional, local-only Thumbnail rung drawn from the already-decoded still or an embedded preview ([](/design/thumbnails/#embedded-previews)) before the commit returns, replaced by the signed derivative.
-- **No baselines.** `bench-apps` has no recorded device baseline on either platform.
+- **No per-stage events.** `ImportProgressEvent` (`capsule-library/src/import/progress.rs:40-56`) has only run-start, candidate-start, candidate-complete and run-complete. The queued / processing / encrypting / uploading states the pipeline doc names are not emitted, and transfer events carry no timestamps ([#1485](https://github.com/Capsulsaurus/Capsule/issues/1485)).
+- **The local thumbnail waits for the whole commit.** The signed create commit encrypts and fsyncs the entire original before it derives the thumbnail, and nothing is indexed until the commit returns (`capsule-library/src/lifecycle/import.rs:811-1010`). The ordering is load-bearing for the signed `original` sentinel, so the fix is a provisional, local-only Thumbnail rung drawn from the already-decoded still or an embedded preview ([](/design/thumbnails/#embedded-previews)) before the commit returns, replaced by the signed derivative ([#1486](https://github.com/Capsulsaurus/Capsule/issues/1486)).
+- **No baselines.** `bench-apps` has no recorded device baseline on either platform ([#1487](https://github.com/Capsulsaurus/Capsule/issues/1487)).
 - **SHA-256 on async workers** in the server, contradicting the upload doc ([](#blocking-on-the-async-runtime)).
-- **The Apple diagnostics uploader is still in the tree.** `RemoteTelemetryUploader` (`capsule-swift/Modules/CapsuleDiagnostics/Sources/Upload/TelemetryUploader.swift`) is removed by decision, so no client has a telemetry upload of any kind, opt-in included ([](#on-device-metrics-no-telemetry)). Its deletion is tracked by an issue yet to be filed.
+- **The Apple diagnostics uploader is still in the tree.** `RemoteTelemetryUploader` (`capsule-swift/Modules/CapsuleDiagnostics/Sources/Upload/TelemetryUploader.swift`) is removed by decision, so no client has a telemetry upload of any kind, opt-in included ([](#on-device-metrics-no-telemetry)). Its deletion is tracked by [#1392](https://github.com/Capsulsaurus/Capsule/issues/1392).
 
 ## Validation
 

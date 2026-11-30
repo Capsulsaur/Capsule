@@ -188,10 +188,10 @@ Invariants:
 
 ## Known Gaps
 
-- **No info projection.** `capsule show` builds its own view from the sidecar (`capsule-cli/src/show.rs`). The Apple panel parses EXIF from the original in Swift and reads the filename from PhotoKit. The Android detail screen is a placeholder, and the web client has none. The sidecar implementation has neither `capture_settings` nor `video`.
-- **No live metrics page** on any client.
+- **No info projection.** `capsule show` builds its own view from the sidecar (`capsule-cli/src/show.rs`). The Apple panel parses EXIF from the original in Swift and reads the filename from PhotoKit. The Android detail screen is a placeholder, and the web client has none. The sidecar implementation has neither `capture_settings` nor `video` ([#1446](https://github.com/Capsulsaurus/Capsule/issues/1446)) ([#1447](https://github.com/Capsulsaurus/Capsule/issues/1447)).
+- **No live metrics page** on any client ([#1448](https://github.com/Capsulsaurus/Capsule/issues/1448)).
 - **No map port.** The Apple info panel draws MapKit directly, with no clusters from the core.
-- **No metered prompt, and no path reports** ([](/design/networking/#known-gaps)).
+- **No metered prompt, and no path reports** ([](/design/networking/#known-gaps)) ([#1458](https://github.com/Capsulsaurus/Capsule/issues/1458)).
 
 ## Test and Performance Tooling
 

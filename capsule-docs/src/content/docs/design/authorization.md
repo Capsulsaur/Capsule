@@ -192,8 +192,8 @@ audit: none
 
 ## Known Gaps
 
-- The deep-verify budget counts requests, 4 an hour per account (`DEEP_VERIFY`, `capsule-server/src/counter/budgets.rs:148`), not bytes re-read.
-- Share serving has no byte budget ([](/design/share-links/#known-gaps)).
+- The deep-verify budget counts requests, 4 an hour per account (`DEEP_VERIFY`, `capsule-server/src/counter/budgets.rs:148`), not bytes re-read ([#1442](https://github.com/Capsulsaurus/Capsule/issues/1442)).
+- Share serving has no byte budget ([](/design/share-links/#known-gaps)) ([#1442](https://github.com/Capsulsaurus/Capsule/issues/1442)).
 - Sign-in still charges a per-account lockout budget ([](/design/authentication/#known-gaps)).
 - Partner grants are not implemented; they wait on the library-settings document and on owner devices reconciling album membership.
 

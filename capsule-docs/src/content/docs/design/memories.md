@@ -61,7 +61,7 @@ MemoryState {
 
 ## Known Gaps
 
-- Nothing in this page is implemented: `capsule-library::memories` does not exist, and the memories section waits on the library-settings document, which is deferred post-v1 ([](/design/metadata/#the-library-settings-document)).
+- Nothing in this page is implemented: `capsule-library::memories` does not exist, and the memories section waits on the library-settings document, which is deferred post-v1 ([](/design/metadata/#the-library-settings-document)) ([#1454](https://github.com/Capsulsaurus/Capsule/issues/1454)).
 - Person and birthday memories wait on people ([](/design/people/)); trips wait on the place clusters ([](/design/places/)).
 
 ## Validation

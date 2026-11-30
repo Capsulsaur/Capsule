@@ -104,9 +104,9 @@ The client decapsulates `K`, previews in the sandboxed decoder, and on approval:
 
 ## Known Gaps
 
-- `passphrase_proof` is the static Argon2id output. The browser also sends it as hex while the server decodes base64, so a passphrase-gated link refuses every honest guest, and no native client provisions a verifier.
-- Adoption decrypts and re-encrypts the whole drop in memory.
-- `DropAdopter::adopt` has no caller outside tests.
+- `passphrase_proof` is the static Argon2id output. The browser also sends it as hex while the server decodes base64, so a passphrase-gated link refuses every honest guest, and no native client provisions a verifier ([#1473](https://github.com/Capsulsaurus/Capsule/issues/1473)).
+- Adoption decrypts and re-encrypts the whole drop in memory ([#1474](https://github.com/Capsulsaurus/Capsule/issues/1474)).
+- `DropAdopter::adopt` has no caller outside tests ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)).
 
 ## Validation
 
