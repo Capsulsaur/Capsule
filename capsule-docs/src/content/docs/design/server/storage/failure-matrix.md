@@ -80,29 +80,29 @@ Detected by the structural or content check; `capsule-library::library`. Each ro
 
 ## Client: Transfer, Keys, Sync, Backup
 
-| Finding                     | Detected by             | Class | Automatic response                | Command                          | State |
-| --------------------------- | ----------------------- | ----- | --------------------------------- | -------------------------------- | ----- |
-| `transfer_stalled`          | Stall bound             | S     | Resume from server truth          | —                                | B     |
-| `session_lost`              | `404` on resume         | S     | New session, bounded              | —                                | B     |
-| `source_changed`            | Identity or chunk tags  | U     | Blob aborted; nothing sent        | Re-import, `capsule push`        | B     |
-| `hash_mismatch` (_corrupt_) | Address check           | S     | Discard, re-fetch                 | —                                | B     |
-| `blob_unsupported`          | Header                  | U     | Kept                              | Upgrade                          | P     |
-| `key_pending`               | Epoch in attested range | S     | Fetch and retry                   | —                                | B/P   |
-| `key_wrong`                 | Commitment              | U     | Refresh once, then surface        | Re-keying ceremony               | P     |
-| `sealed_bad_at_source`      | Tag fails               | U→X   | Kept; reported to the uploader    | Uploader replaces it             | P     |
-| `custody_lost`              | Verdict, feed           | S→X   | Re-upload when the bytes are held | `capsule verify`, `capsule push` | P     |
-| `not_durable`               | `capsule verify`        | U     | Release refused                   | `capsule push`                   | B     |
-| `cursor_stale`              | `409`                   | S     | Resync from zero, re-announce     | `capsule sync reannounce`        | B     |
-| `cursor_rewind`             | High-water mark         | A     | Page refused                      | Contact the operator             | B/P   |
-| `stale_revival`             | Chain                   | U     | Quarantined                       | Review                           | B/P   |
-| `album_version_newer`       | Entry version           | U     | Entry refused                     | Upgrade                          | B/P   |
-| `quota_exceeded`            | Create                  | U     | Queue paused                      | Free space or raise the limit    | B/P   |
-| `disk_full`                 | Write                   | U     | Partial kept; only `visible` runs | Free space                       | P     |
-| `mls_diverged`              | Group state             | U     | Writes held                       | Re-keying ceremony               | B/P   |
-| `recovery_check_due`        | Cadence                 | U     | Alert                             | Recovery check                   | B/P   |
-| `backup_amk_missing`        | Backup verification     | U     | Restore refused                   | Re-export                        | B/P   |
-| `backup_signature_broken`   | Backup verification     | X     | That artifact is refused          | Another artifact                 | B/P   |
-| `restore_conflict`          | Commit stage            | U     | Quarantined                       | Review                           | P     |
+| Finding                     | Detected by             | Class | Automatic response                                       | Command                          | State |
+| --------------------------- | ----------------------- | ----- | -------------------------------------------------------- | -------------------------------- | ----- |
+| `transfer_stalled`          | Stall bound             | S     | Resume from server truth                                 | —                                | B     |
+| `session_lost`              | `404` on resume         | S     | New session, bounded                                     | —                                | B     |
+| `source_changed`            | Identity or chunk tags  | U     | Blob aborted; nothing sent                               | Re-import, `capsule push`        | B     |
+| `hash_mismatch` (_corrupt_) | Address check           | S     | Discard, re-fetch; with a valid receipt, keep and report | —                                | B     |
+| `blob_unsupported`          | Header                  | U     | Kept                                                     | Upgrade                          | P     |
+| `key_pending`               | Epoch in attested range | S     | Fetch and retry                                          | —                                | B/P   |
+| `key_wrong`                 | Commitment              | U     | Refresh once, then surface                               | Re-keying ceremony               | P     |
+| `sealed_bad_at_source`      | Tag fails               | U→X   | Kept; reported to the uploader                           | Uploader replaces it             | P     |
+| `custody_lost`              | Verdict, feed           | S→X   | Re-upload when the bytes are held                        | `capsule verify`, `capsule push` | P     |
+| `not_durable`               | `capsule verify`        | U     | Release refused                                          | `capsule push`                   | B     |
+| `cursor_stale`              | `409`                   | S     | Resync from zero, re-announce                            | `capsule sync reannounce`        | B     |
+| `cursor_rewind`             | High-water mark         | A     | Page refused                                             | Contact the operator             | B/P   |
+| `stale_revival`             | Chain                   | U     | Quarantined                                              | Review                           | B/P   |
+| `album_version_newer`       | Entry version           | U     | Entry refused                                            | Upgrade                          | B/P   |
+| `quota_exceeded`            | Create                  | U     | Queue paused                                             | Free space or raise the limit    | B/P   |
+| `disk_full`                 | Write                   | U     | Partial kept; only `visible` runs                        | Free space                       | P     |
+| `mls_diverged`              | Group state             | U     | Writes held                                              | Re-keying ceremony               | B/P   |
+| `recovery_check_due`        | Cadence                 | U     | Alert                                                    | Recovery check                   | B/P   |
+| `backup_amk_missing`        | Backup verification     | U     | Restore refused                                          | Re-export                        | B/P   |
+| `backup_signature_broken`   | Backup verification     | X     | That artifact is refused                                 | Another artifact                 | B/P   |
+| `restore_conflict`          | Commit stage            | U     | Quarantined                                              | Review                           | P     |
 
 ## Doctor
 

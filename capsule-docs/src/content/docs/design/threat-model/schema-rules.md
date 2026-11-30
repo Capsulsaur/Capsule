@@ -39,7 +39,7 @@ Fields live in their owner docs; this doc fixes how they may evolve.
 | F4  | Strips `_unknown` or `superseded_captions` on write-back                                                          | [](/design/metadata/#collaborative-metadata)                             |
 | F5  | Overwrites or truncates a provenance chain                                                                        | [](/design/cryptography/provenance/#chained-append-only-structure)       |
 | F6  | Sends `revoke_all_sessions` without master-key proof                                                              | [](/design/authentication/#explicit-revocation)                          |
-| F7  | Decodes non-home-peer bytes outside the sandbox                                                                   | [](/design/clients/#sandboxed-decoder)                                   |
+| F7  | Decodes remote-origin bytes outside the sandbox                                                                   | [](/design/clients/#sandboxed-decoder)                                   |
 | F8  | Promotes an AI tag to a user tag except by a signed op                                                            | [](/design/metadata/#tag-provenance-and-namespacing)                     |
 | F9  | Retries `429`/`409`/`426` with the same payload                                                                   | [](/design/threat-model/validation/#protocol-and-capability-negotiation) |
 | F10 | Orders a merge or authorizes a write by a self-asserted `ts` or `timestamp`                                       | [](/design/metadata/#collaborative-metadata)                             |

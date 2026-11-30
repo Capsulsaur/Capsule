@@ -47,12 +47,13 @@ flowchart TB
 ### Execute
 
 - **E1.** For each planned file, in the order given by [](#upload-prioritization):
-  1. move it into its library location;
+  1. copy it into its library location;
   2. encrypt under the destination album's key and sign the manifest ([](/design/cryptography/provenance/#asset-manifest)), the signed path in `capsule-library::lifecycle::Workspace`;
   3. generate derivatives ([](/design/thumbnails/));
   4. hand each blob of the bundle to its own upload session.
 - **E2.** Steps 1–3 parallelize across files.
 - **E3.** Execution is cancellable at file boundaries, and re-running re-derives the plan and skips completed work.
+- **E4. Move mode.** An import run in Move mode also releases its sources, each only as [](/design/transfer/durability/#verify-before-destroy) allows. The local commit never deletes one.
 
 ## Import-Upload Streaming Mode
 
@@ -61,7 +62,7 @@ flowchart TB
   1. import the next file onto the signed path, deferring source release;
   2. upload its bundle;
   3. pass the release gate ([](/design/transfer/durability/#verify-before-destroy));
-  4. only then release the local original and delete any Move-mode source;
+  4. only then release the local original and any Move-mode source (E4);
   5. advance.
 - **T3.** The plan MUST have headroom for its **largest single asset**; otherwise confirmation fails with a "free _Y_ to import _X_" error.
 - **T4.** On lost connectivity or exhausted quota ([](/design/quota/#enforcement-points)) the window **pauses**, admitting no new source files, and in-flight uploads resume from the server's committed set.

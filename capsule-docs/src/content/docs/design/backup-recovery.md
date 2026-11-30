@@ -215,7 +215,7 @@ The user-invoked mechanisms among the recovery paths ([](#recovery-paths)).
 - **Q1.** **7 days** after setup, then **90 days**, backing off to **180 days** after two consecutive successes.
 - **Q2.** **Re-arm** to 7 days on: new device enrolled (prompt on the new device), secret rotated, restore from escrow.
 - **Q3.** Snooze 24 h or 7 d, at most 3 in a row.
-- **Q4.** Delivered as the pre-armed `recovery_check_due` alert class ([](/design/notifications/#alert-classes)); [](/design/notifications/) owns snooze and badge mechanics.
+- **Q4.** Delivered as the pre-armed `recovery_check_due` alert class ([](/design/notifications/#alert-classes)); [](/design/notifications/) owns the badge; its snooze lengths are this section's.
 - **Q5.** The alert's `recovery` parameter is `check` or `rewrap`; an explicit "I lost it" is due immediately.
 
 ### On Repeated Failure: Guided Re-Wrap

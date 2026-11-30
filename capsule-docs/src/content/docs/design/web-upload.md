@@ -29,7 +29,7 @@ This doc owns the upload-link capability, the drop wire object and the adoption 
 ## Security Contract
 
 - **C1. Link format.** `https://server.tld/u/{opaque_id}#{drop_pubkey}`.
-- **C2.** `{opaque_id}` follows the share-link opaque-id rule of [](/design/share-links/#security-contract) (≥128-bit CSPRNG, no structure), and `{drop_pubkey}` rides the fragment.
+- **C2.** `{opaque_id}` follows the share-link opaque-id rule of [](/design/share-links/#security-contract), and `{drop_pubkey}` rides the fragment.
 - **C3. Drops never enter the library.** A drop lives only in the provisioning user's inbox, never on any sync feed ([](/design/sync/#discovering-what-changed)), and is served only to that user's devices.
 - **C4.** A drop carries no `AssetManifest` and never reaches `verify_asset` ([](/design/cryptography/keys/#write-authorization)).
 - **C5.** Library state is reachable only through adoption by a trusted client.
@@ -111,7 +111,7 @@ The client decapsulates `K`, previews in the sandboxed decoder, and on approval:
 ## Validation
 
 - **V1.** Seal → decapsulate → STREAM-decrypt round-trips byte-identically; `kem_ct` length matches the suite.
-- **V2.** Upload-link ids are ≥128-bit and non-sequential.
+- **V2.** Upload-link ids are 128-bit and non-sequential.
 - **V3.** An adopted manifest with `key_mode = wrapped` passes `verify_asset`, and a second member unwraps and decrypts the unchanged ciphertext; a forged wrapped key or mismatched `key_mode` is rejected.
 - **V4.** A `DropDescriptor` cannot reach any album-write path, and the inbox never appears on the sync feed.
 - **V5.** Caps, quota, the per-source and per-link limiters, and the indistinguishable `404` each refuse as specified.

@@ -16,7 +16,7 @@ Every client and server implementation, of any version, MUST uphold these. Toget
 4. **The server never rewrites client-signed data.** It stores and serves signed manifests and sealed blobs byte for byte. Data leaves the server only through a signed lifecycle action followed by garbage collection after a grace window.
 5. **A client never discards data to resolve a mismatch.** An entry it cannot apply is quarantined, a write it cannot send is queued, and a catalog newer than the binary is refused and left untouched. Each resumes after the user updates.
 6. **Concurrent edits converge deterministically.** Metadata merges by CRDT ([](/design/metadata/)); album membership and moves are ordered by MLS commit order. No merge depends on wall-clock agreement between devices or on which side is newer.
-7. **Local originals are released only on server custody**: a durable verdict, a signed custody receipt and a matching read-back hash ([](/design/transfer/durability/#verify-before-destroy)). A copy on another device, including a delegate ([](/design/peering/#delegation)), is never custody.
+7. **Local originals are released only on server custody**: every condition of [](/design/transfer/durability/#verify-before-destroy). A copy on another device, including a delegate ([](/design/peering/#delegation)), is never custody.
 8. **One protocol version per binary.** A client sends the same `protocol_version` on every request it makes, and that value comes from one constant ([](#protocol-version-source)).
 9. **Evolution is additive.** New fields are optional and absent from the wire until set; new behaviour is a new `protocol_version`. A change no window can span goes through the album upgrade ceremony ([](#album-upgrade-ceremony)), never an in-place rewrite.
 
@@ -97,7 +97,7 @@ stateDiagram-v2
 
 Each invariant above has an automated test at the layer that owns it ([](/development/testing/)). The version-specific ones:
 
-- **V1.** A request outside the window is refused with `426` on every route class, and the client surfaces one typed upgrade error.
+- **V1.** A request outside the window is refused with `426` on every write route class and admitted on a read, and the client surfaces one typed upgrade error.
 - **V2.** Golden records and wire messages from every released protocol version still decode, verify and round-trip byte-identically, unknown fields included.
 - **V3.** An older reader handed a newer record stores it verbatim and refuses to modify it.
 - **V4.** A catalog at every historical `user_version` migrates to the current one; a newer catalog is refused untouched.

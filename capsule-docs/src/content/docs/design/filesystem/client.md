@@ -88,7 +88,7 @@ audit: none
 - **U1.** The client surfaces the largest consumers and lets the user delete selectively, pinned content included.
 - **U2.** User-driven reclamation never touches canonical `media/` files, and releasing a device-owned original is gated by C7.
 - **U3.** **Free Up Space** releases device copies of photos the server already holds, in bulk:
-  - **U3.1. Filters.** Captured before a cutoff date; keep chosen device albums, with messaging-app albums kept by default; keep favourites; photos, videos or both.
+  - **U3.1. Filters.** Captured before a cutoff date; keep chosen device albums, with messaging-app albums kept by default; keep favourites (Q7 in [](/design/search/#query-grammar)); photos, videos or both.
   - **U3.2. Review.** A screen lists every candidate and the total bytes it reclaims before anything happens.
   - **U3.3.** Candidates that fail the verify-before-destroy gate ([](/design/transfer/durability/#verify-before-destroy)) are listed as kept, with the reason, never released.
   - **U3.4. Release through the OS.** A copy in the system photo library goes to the OS trash ([PHAssetChangeRequest](https://developer.apple.com/documentation/photokit/phassetchangerequest) deletion on iOS, [`MediaStore.createTrashRequest`](https://developer.android.com/reference/android/provider/MediaStore) on Android 11+), so the OS's own recovery window still applies.
@@ -97,7 +97,7 @@ audit: none
 
 ## Known Gaps
 
-- Free Up Space is not implemented: there are no filters, no review screen and no OS-trash hand-off.
+- Free Up Space is partial: the Apple storage screen previews eviction by tier, and there are no filters, no per-asset review and no OS-trash hand-off.
 
 ## Validation
 

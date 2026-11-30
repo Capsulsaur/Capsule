@@ -239,7 +239,7 @@ Endpoint shapes and status codes are in [](/reference/api/auth/).
 
 ## Session Expiry and Revocation
 
-- **EX1.** A session token stops being honoured on sliding expiry, hard expiry or explicit revocation, and nothing else.
+- **EX1.** A session token stops being honoured on sliding expiry, hard expiry, rotation or reuse ([](#token-lineage-and-reuse)), a password change (PS4), or revocation by the user or the operator ([](#explicit-revocation)), and nothing else.
 - **EX2.** Expiries are enforced at access-token issuance.
 
 ### Sliding Inactivity Expiry
@@ -262,7 +262,7 @@ The session ledger supports:
 
 1. **RV1. List** active sessions with last-used time.
 2. **RV2. Revoke one** session, authenticated by any active session token.
-3. **RV3. Revoke all**, authenticated by **proof of master-key possession**, not a session token, so a stolen token cannot lock the user out of every device.
+3. **RV3. Revoke all**, authenticated by **proof of master-key possession**, which is an IK signature verified against the identity anchor (RV6), not a session token, so a stolen token cannot lock the user out of every device.
 
 - **RV4.** Revoke-all is two requests.
 - **RV5.** An authenticated `POST /v1/auth/logout/all/challenge` issues a single-use challenge; it is authenticated so it is not an account-existence oracle.

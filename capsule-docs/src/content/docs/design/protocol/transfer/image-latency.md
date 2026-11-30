@@ -11,7 +11,7 @@ How fast pixels reach a surface and what may be shown on the way. **Where it liv
 
 ## Budget
 
-Goals, all **to measure**; p95, parity phone, rung held by the server. RTT is the path's own.
+Goals, all **to measure**; p95, on the device the run names, rung held by the server. RTT is the path's own.
 
 | Stage                         | Grid thumbnail | Viewer preview, first cut | Viewer preview, full | Zoom                   |
 | ----------------------------- | -------------- | ------------------------- | -------------------- | ---------------------- |

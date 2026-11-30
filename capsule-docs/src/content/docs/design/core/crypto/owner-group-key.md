@@ -28,13 +28,13 @@ Public surface: none. No wire field, escrow slot, error code, CLI command or FFI
 
 ## v1 Substitutes
 
-| Need                                | v1 answer                                                                                                  |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| Survive loss of every device        | Master-key escrow plus album-key escrow                                                                    |
-| Survive loss of the recovery secret | A remaining device, Shamir shares, or a trusted contact                                                    |
-| Two people share everything         | A shared album per collection, or partner sharing                                                          |
-| Guest drops opened by any device    | The Drop Key is sealed under the master key, which every device of the account holds                       |
-| Library settings across devices     | Blocked: [](/design/metadata/#the-library-settings-document) is keyed by the OGK and waits for another key |
+| Need                                | v1 answer                                                                                                    |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Survive loss of every device        | Master-key escrow plus album-key escrow                                                                      |
+| Survive loss of the recovery secret | A remaining device, Shamir shares, or a trusted contact                                                      |
+| Two people share everything         | A shared album per collection, or partner sharing                                                            |
+| Guest drops opened by any device    | The Drop Key is sealed under the master key, which every device of the account holds                         |
+| Library settings across devices     | A dedicated master-key subkey ([](/design/metadata/#the-library-settings-document)); the document is post-v1 |
 
 ## Reserved Format Space
 
@@ -97,6 +97,6 @@ Any future design MUST:
 
 ## Open Decisions
 
-1. Which key carries the library-settings document in v1: a dedicated master-key subkey, or the document waits.
+1. Decided: a dedicated master-key subkey carries the library-settings document, not the OGK.
 2. Whether co-ownership is wanted at all once partner sharing ships; if not, this page and the keys section are removed.
 3. Whether the label reservations are enforced by a constant or by this table alone.
