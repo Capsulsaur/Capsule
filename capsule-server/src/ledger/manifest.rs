@@ -28,7 +28,8 @@
 //! # Decoding is not validating
 //!
 //! [`parse`] answers "is this a manifest", and [`check_structure`] answers "is it a well-formed
-//! one" ([`AssetManifest::structural_ok`]). They are separate because their callers want
+//! one, of a schema this build implements" ([`AssetManifest::structural_ok`],
+//! [`ManifestSchema`]). They are separate because their callers want
 //! different things from a malformed one: the scrub classifies a non-`create` with no
 //! predecessor as a broken chain, which needs the decoded manifest, while a rebuild refuses to
 //! replay it and quarantines the bytes. [`parse_valid`] is the two together.
@@ -39,7 +40,9 @@
 //!
 //! [Server Filesystem § Rebuild]: https://github.com/Capsulsaurus/Capsule/blob/master/capsule-docs/src/content/docs/design/filesystem/server.md#rebuild
 
-use capsule_core::crypto::provenance::{AssetManifest, ProvenanceRecord, RecordDecodeError};
+use capsule_core::crypto::provenance::{
+    AssetManifest, ManifestSchema, ProvenanceRecord, RecordDecodeError,
+};
 
 use crate::blob::{BlobError, BlobStore, ContentAddress};
 
@@ -62,11 +65,12 @@ pub enum ManifestFault {
     /// Not the CBOR encoding of a provenance record or an asset manifest.
     #[error("the bytes do not decode as a provenance record or an asset manifest")]
     Undecodable,
-    /// A provenance record of a version this build does not read: a newer client wrote it.
+    /// A provenance record, or the manifest in it, of a version this build does not read: a
+    /// newer client wrote it.
     ///
     /// Not damage. Kept verbatim and never quarantined: it becomes readable when the server is
     /// updated.
-    #[error("the provenance record is version {found}, newer than this build reads")]
+    #[error("the provenance is version {found}, newer than this build reads")]
     NewerVersion {
         /// The version it declares.
         found: u64,
@@ -74,8 +78,9 @@ pub enum ManifestFault {
     /// A record whose manifest names another asset, or another predecessor, than the record.
     #[error("the provenance record and the manifest inside it disagree")]
     RecordMismatch,
-    /// A manifest whose fields break a presence rule ([`AssetManifest::structural_ok`]).
-    #[error("the manifest breaks a structural presence rule")]
+    /// A manifest whose fields break a presence rule ([`AssetManifest::structural_ok`]), or whose
+    /// signed version is older than this build implements or is not an asset manifest's.
+    #[error("the manifest breaks a structural rule")]
     Structural,
 }
 
@@ -133,16 +138,24 @@ pub fn parse(bytes: &[u8]) -> Result<AssetManifest, ManifestFault> {
     }
 }
 
-/// Whether a decoded manifest keeps the key-free presence rules.
+/// Whether a decoded manifest is of the schema this build implements and keeps the key-free
+/// presence rules.
 ///
 /// # Errors
 ///
-/// [`ManifestFault::Structural`] when it does not.
+/// [`ManifestFault::NewerVersion`] for a later schema, and [`ManifestFault::Structural`] for an
+/// older or malformed one or a broken presence rule.
 pub fn check_structure(manifest: &AssetManifest) -> Result<(), ManifestFault> {
-    if manifest.structural_ok() {
-        Ok(())
-    } else {
-        Err(ManifestFault::Structural)
+    match ManifestSchema::of(&manifest.core.version) {
+        ManifestSchema::Newer { found } => {
+            tracing::debug!(
+                found,
+                "a manifest is of a newer schema than this build reads"
+            );
+            Err(ManifestFault::NewerVersion { found })
+        }
+        ManifestSchema::Current if manifest.structural_ok() => Ok(()),
+        ManifestSchema::Current | ManifestSchema::Unsupported => Err(ManifestFault::Structural),
     }
 }
 

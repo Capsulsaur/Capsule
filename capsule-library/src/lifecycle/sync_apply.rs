@@ -243,11 +243,12 @@ pub fn hash_ciphertext_from<R: Read>(mut ciphertext: R) -> Result<(Hash32, u64)>
 pub enum QuarantineReason {
     /// The manifest bytes are not a decodable `AssetManifest`.
     MalformedManifest(String),
-    /// The provenance record declares a version newer than this build reads. Nothing about it
+    /// The provenance record, or the manifest in it, declares a version newer than this build
+    /// reads. Nothing about it
     /// was checked or applied; the caller keeps the entry verbatim and retries it once the user
     /// updates (versioning invariants 3 and 5).
     UnsupportedRecordVersion {
-        /// The version the record declares.
+        /// The version it declares.
         found: u64,
         /// The newest version this build reads.
         max_known: u16,
@@ -344,8 +345,8 @@ pub struct RemoteAssetFacts {
 pub enum SyncApplyOutcome {
     /// Verified end to end; the facts may be upserted.
     Applied(Box<RemoteAssetFacts>),
-    /// Authorization is intact but the epoch's AMK has not arrived locally yet. Hold the entry
-    /// and retry — never quarantine (SSoT: [`PendingReason`]).
+    /// The entry cannot be judged yet, normally because the epoch's AMK has not arrived locally.
+    /// Hold it and retry — never quarantine (SSoT: [`PendingReason`]).
     Pending(PendingReason),
     /// Refused, with the reason to surface.
     Quarantined(QuarantineReason),
@@ -557,7 +558,7 @@ impl Workspace {
         ) {
             VerifyOutcome::Accept => Ok(Ok(record)),
             VerifyOutcome::Pending(reason) => {
-                tracing::info!(?reason, "sync-apply: held pending — AMK not yet local");
+                tracing::info!(?reason, "sync-apply: held pending");
                 Ok(Err(SyncApplyOutcome::Pending(reason)))
             }
             VerifyOutcome::TerminalReject(RejectReason::BadDeviceSig) => {

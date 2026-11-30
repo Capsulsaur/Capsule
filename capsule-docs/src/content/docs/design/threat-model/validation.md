@@ -94,7 +94,7 @@ Run before applying any received data; skipping one makes a client _faulty_.
 
 - **C1.** Run `verify_asset` ([](/design/cryptography/keys/#write-authorization)) on every `AssetManifest`; quarantine on failure.
 - **C2.** Keep verbatim, and never apply or write, a structure whose `sidecar_schema` is above the client's max.
-- **C3.** Refuse a `protocol_version` outside the client's `[Min, Max]`. An entry above `Max` is kept verbatim and never applied or written.
+- **C3.** Refuse a `protocol_version` outside the client's `[Min, Max]`. An entry above `Max` is kept verbatim and never applied or written. The manifest's signed `version` is held to the same rule: a newer asset-manifest schema is kept verbatim and surfaced as needing an update, and an older or malformed one is refused.
 - **C4.** Refuse unknown closed-enum values; keep the bytes verbatim, never applying the value. Preserve unknown CBOR keys at every depth, never act on them.
 - **C5.** Keep `latest_provenance_hash` per asset; refuse and surface a manifest behind it.
 - **C6.** Persisted sidecar MUST equal the decrypted blob byte-for-byte, blob hash = `metadata_blob_hash`; else quarantine ([](/design/metadata/#local-and-server-metadata-equivalence)).

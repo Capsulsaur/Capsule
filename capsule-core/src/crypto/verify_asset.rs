@@ -8,7 +8,7 @@
 //! - [`VerifyOutcome::TerminalReject`] — reader-signed / removed-writer / wrong-epoch /
 //!   forged-chain / replayed / suite-downgrade / bad device sig … → quarantine.
 //! - [`VerifyOutcome::Pending`] — epoch is within the attested range but its AMK content
-//!   key has not arrived yet → hold and retry, never quarantine.
+//!   key has not arrived yet, or the manifest is of a later schema → hold, never quarantine.
 //!
 //! Authorization authority is the album's admin-signed MLS commit chain (the
 //! [`AlbumAuthority`]), never the server. It ships with an exhaustive negative-case test
@@ -23,7 +23,7 @@ use crate::crypto::encryption::{blob_ciphertext_hash, open_blob};
 use crate::crypto::hash::{self, Hash32};
 use crate::crypto::keys::{AmkVersion, DeviceDirectory, HybridSignature};
 use crate::crypto::primitives::SuiteId;
-use crate::crypto::provenance::AssetManifest;
+use crate::crypto::provenance::{AssetManifest, ManifestSchema};
 
 /// Why a manifest was terminally rejected. Each maps to a damage scenario.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +66,9 @@ pub enum RejectReason {
 pub enum PendingReason {
     /// The epoch is attested but its AMK content key has not arrived locally yet.
     AmkNotYetLocal,
+    /// The manifest is of a later schema than this build implements. Held verbatim and checked no
+    /// further, until the user updates.
+    NewerManifestVersion,
 }
 
 /// The outcome of [`verify_asset`].
@@ -142,7 +145,16 @@ pub fn verify_asset_hashed(
     if core.album_id != authority.album_id() {
         return Reject(WrongAlbum);
     }
-    // 3. The crypto suite must be one this build implements (fail-closed).
+    // 3. The signed schema must be the one this build implements: a later one is held, anything
+    //    else is refused. Then the crypto suite must be one it implements (fail-closed).
+    match ManifestSchema::of(&core.version) {
+        ManifestSchema::Current => {}
+        ManifestSchema::Newer { found } => {
+            tracing::warn!(asset_id = %core.file_id, found, "verify_asset: manifest of a newer schema held until update");
+            return VerifyOutcome::Pending(PendingReason::NewerManifestVersion);
+        }
+        ManifestSchema::Unsupported => return Reject(Structural),
+    }
     if SuiteId::from_u16(core.crypto_suite_id).is_none() {
         return Reject(SuiteDowngrade);
     }

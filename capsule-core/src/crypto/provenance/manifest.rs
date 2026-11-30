@@ -23,8 +23,42 @@ use crate::crypto::keys::{AmkVersion, HybridSignature, Signer};
 
 /// Current asset-manifest schema string.
 pub const ASSET_MANIFEST_VERSION: &str = "asset-manifest/v1";
+/// The number [`ASSET_MANIFEST_VERSION`] ends in.
+pub const ASSET_MANIFEST_SCHEMA: u16 = 1;
 /// Current derivative-manifest schema string.
 pub const DERIVATIVE_MANIFEST_VERSION: &str = "derivative-manifest/v1";
+
+/// What a manifest's signed `version` is to this build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManifestSchema {
+    /// The schema this build implements.
+    Current,
+    /// An asset manifest of a later schema. It is held: kept verbatim and never applied, because
+    /// its fields may mean what this build cannot know, until the user updates.
+    Newer {
+        /// The schema number it declares.
+        found: u64,
+    },
+    /// An older schema, or not an asset-manifest version at all. Refused.
+    Unsupported,
+}
+
+impl ManifestSchema {
+    /// Classify a signed `version` string.
+    pub fn of(version: &str) -> Self {
+        if version == ASSET_MANIFEST_VERSION {
+            return Self::Current;
+        }
+        // Only the canonical spelling of a number counts, so one schema has one name.
+        match version
+            .strip_prefix("asset-manifest/v")
+            .and_then(|n| n.parse::<u64>().ok().filter(|v| v.to_string() == n))
+        {
+            Some(found) if found > u64::from(ASSET_MANIFEST_SCHEMA) => Self::Newer { found },
+            _ => Self::Unsupported,
+        }
+    }
+}
 
 /// How a reader obtains the asset's file key (closed enum; SSoT:
 /// [Cryptography — Provenance](https://docs/design/cryptography/provenance/)).
