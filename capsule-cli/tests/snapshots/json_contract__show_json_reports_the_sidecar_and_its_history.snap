@@ -34,6 +34,7 @@ status: 0
   "import_timestamp": "[IMPORT_TIMESTAMP]",
   "in_trash": false,
   "location": null,
+  "location_capture": null,
   "location_edited": false,
   "location_imported": null,
   "lqip": false,

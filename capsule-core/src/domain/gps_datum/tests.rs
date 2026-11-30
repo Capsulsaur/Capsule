@@ -1,6 +1,13 @@
+use geocoordinates::Height;
+use geocoordinates::china::Gcj02;
+
 use super::*;
 
-/// Separation in metres, adequate at the scale of the fold's residual (millimetres):
+/// Metres per degree of latitude on the WGS-84 mean meridian, for expressing a residual as a
+/// distance.
+const METRES_PER_DEGREE_LATITUDE: f64 = 111_320.0;
+
+/// Separation in metres, adequate at the scale of the fold's residual and of a datum shift:
 /// latitude degrees are constant-length, longitude degrees shrink by `cos(lat)`.
 fn separation_metres(a: (f64, f64), b: (f64, f64)) -> f64 {
     let d_lat = (a.0 - b.0) * METRES_PER_DEGREE_LATITUDE;
@@ -8,20 +15,22 @@ fn separation_metres(a: (f64, f64), b: (f64, f64)) -> f64 {
     d_lat.hypot(d_lon)
 }
 
-/// A deterministic sweep of GCJ-02 anchors spanning China's bounding box — the only
-/// region BD-09 is defined over — at 2° spacing.
+/// A deterministic sweep of GCJ-02 anchors spanning China's bounding box, the region BD-09
+/// is defined over, at 2° spacing.
 fn china_grid() -> Vec<(f64, f64)> {
     let mut points = Vec::new();
-    let mut lat_step = 0;
-    while lat_step <= 36 {
-        let mut lon_step = 0;
-        while lon_step <= 62 {
+    for lat_step in (0..=36).step_by(2) {
+        for lon_step in (0..=62).step_by(2) {
             points.push((18.0 + f64::from(lat_step), 73.0 + f64::from(lon_step)));
-            lon_step += 2;
         }
-        lat_step += 2;
     }
     points
+}
+
+/// The BD-09 forward image of a GCJ-02 anchor: a genuine BD-09 input whose truth is known.
+fn bd09_of(truth: (f64, f64)) -> (f64, f64) {
+    let bd = Gcj02::new(truth.0, truth.1).unwrap().try_to_bd09().unwrap();
+    (bd.lat(), bd.lon())
 }
 
 #[test]
@@ -52,150 +61,126 @@ fn default_is_wgs84() {
     assert!(!GpsDatum::Gcj02.is_wgs84());
 }
 
-/// The metadata doc's amended datum-verbatim-storage bullet, BD-09 arm: a BD-09 input
-/// folds to GCJ-02 **within the documented sub-metre bound**. Measured end to end —
-/// take a known GCJ-02 point, push it through the closed-form forward transform to get
-/// a genuine BD-09 coordinate, fold that back, and compare against the point we started
-/// from.
+/// Datum-verbatim storage: a WGS-84 or GCJ-02 entry is stored bit for bit, with no bound.
 #[test]
-fn bd09_fold_lands_within_the_documented_bound() {
+fn wgs84_and_gcj02_entries_are_stored_verbatim() {
+    let (lat, lon) = (39.908_691_234_567_8, 116.397_451_234_567_8);
+    for (entry, stored) in [
+        (EntryDatum::Wgs84, GpsDatum::Wgs84),
+        (EntryDatum::Gcj02, GpsDatum::Gcj02),
+    ] {
+        let fix = entry.to_storable(lat, lon).unwrap();
+        assert_eq!(fix.datum, stored);
+        assert_eq!(fix.lat.to_bits(), lat.to_bits());
+        assert_eq!(fix.lon.to_bits(), lon.to_bits());
+        assert_eq!(fix.max_error_m.to_bits(), 0.0_f64.to_bits());
+    }
+}
+
+/// The BD-09 arm: every BD-09 input across China folds to GCJ-02 within the documented
+/// sub-metre bound of the point it is the forward image of, and is stored as `gcj02`.
+#[test]
+fn bd09_entry_folds_to_gcj02_within_the_documented_bound() {
     let mut worst_metres: f64 = 0.0;
     for truth in china_grid() {
-        let (bd_lat, bd_lon) = gcj02_to_bd09(truth.0, truth.1);
-        let folded = fold_bd09_to_gcj02(Bd09Coord {
-            lat: bd_lat,
-            lon: bd_lon,
-        })
-        .unwrap();
-        worst_metres = worst_metres.max(separation_metres(folded, truth));
+        let (bd_lat, bd_lon) = bd09_of(truth);
+        let fix = EntryDatum::Bd09.to_storable(bd_lat, bd_lon).unwrap();
+        assert_eq!(fix.datum, GpsDatum::Gcj02, "BD-09 is stored as gcj02");
+        assert!(fix.max_error_m <= BD09_FOLD_BOUND_METRES);
+        worst_metres = worst_metres.max(separation_metres((fix.lat, fix.lon), truth));
     }
     assert!(
         worst_metres < BD09_FOLD_BOUND_METRES,
         "worst-case fold error {worst_metres} m must stay under the documented \
-             {BD09_FOLD_BOUND_METRES} m bound"
-    );
-    // The bound is a contract ceiling; the refinement is in fact sub-millimetric.
-    assert!(
-        worst_metres < 0.001,
-        "refined inverse should be sub-millimetric, got {worst_metres} m"
+         {BD09_FOLD_BOUND_METRES} m bound"
     );
 }
 
-/// Same input, same output, every run — bit-for-bit, not merely within tolerance. The
-/// iteration has a fixed schedule and no state outside its arguments.
+/// The known-answer pair the sidecar test used for the in-house fold: the same BD-09 input
+/// still lands on its GCJ-02 truth, so the swap to geocoordinates moves no stored location by
+/// more than a centimetre.
+#[test]
+fn bd09_known_answer_lands_on_its_gcj02_truth() {
+    const GCJ02_TRUTH: (f64, f64) = (39.90869, 116.39745);
+    let fix = EntryDatum::Bd09
+        .to_storable(39.915_033_233_576_175, 116.403_823_024_761_45)
+        .unwrap();
+    let error = separation_metres((fix.lat, fix.lon), GCJ02_TRUTH);
+    assert!(error < 0.01, "fold landed {error} m from its truth");
+}
+
+/// Same input, same output, every run: bit for bit, not merely within tolerance.
 #[test]
 fn bd09_fold_is_deterministic() {
     for truth in china_grid() {
-        let (bd_lat, bd_lon) = gcj02_to_bd09(truth.0, truth.1);
-        let input = Bd09Coord {
-            lat: bd_lat,
-            lon: bd_lon,
-        };
-        let first = fold_bd09_to_gcj02(input).unwrap();
-        for _ in 0..8 {
-            let again = fold_bd09_to_gcj02(input).unwrap();
-            assert_eq!(
-                (first.0.to_bits(), first.1.to_bits()),
-                (again.0.to_bits(), again.1.to_bits()),
-                "fold must be bit-identical across repeated calls"
+        let (bd_lat, bd_lon) = bd09_of(truth);
+        let first = EntryDatum::Bd09.to_storable(bd_lat, bd_lon).unwrap();
+        let again = EntryDatum::Bd09.to_storable(bd_lat, bd_lon).unwrap();
+        assert_eq!(
+            (first.lat.to_bits(), first.lon.to_bits()),
+            (again.lat.to_bits(), again.lon.to_bits()),
+        );
+    }
+}
+
+/// A coordinate that is not a position has no storable form; it is refused, never stored.
+#[test]
+fn invalid_entries_are_refused() {
+    for entry in [EntryDatum::Wgs84, EntryDatum::Gcj02, EntryDatum::Bd09] {
+        for (lat, lon) in [
+            (f64::NAN, 116.4),
+            (39.9, f64::INFINITY),
+            (90.5, 0.0),
+            (0.0, -180.5),
+        ] {
+            assert!(
+                matches!(
+                    entry.to_storable(lat, lon),
+                    Err(DatumFoldError::Invalid { .. })
+                ),
+                "{entry:?} ({lat}, {lon}) must be refused"
             );
         }
     }
 }
 
-/// The refinement is load-bearing: the naive one-shot inverse (evaluating the wobble at
-/// the BD-09 coordinate instead of the GCJ-02 one) is metres off, and the iteration is
-/// what buys the sub-metre bound. Guards against someone "simplifying" the loop away.
+/// Tokyo is not storable, so a Tokyo fix is shifted to WGS-84 (about 450 m in Tokyo) with
+/// its published Helmert accuracy as the bound, rather than stored as if it were WGS-84.
 #[test]
-fn refinement_beats_the_naive_one_shot_inverse() {
-    let truth = (39.915, 116.404); // Tiananmen, GCJ-02.
-    let (bd_lat, bd_lon) = gcj02_to_bd09(truth.0, truth.1);
-
-    let x = bd_lon - BD09_LON_OFFSET;
-    let y = bd_lat - BD09_LAT_OFFSET;
-    let z = x.hypot(y) - BD09_RADIAL_AMPLITUDE * (y * BD09_X_PI).sin();
-    let theta = y.atan2(x) - BD09_ANGULAR_AMPLITUDE * (x * BD09_X_PI).cos();
-    let naive = (z * theta.sin(), z * theta.cos());
-
-    let refined = fold_bd09_to_gcj02(Bd09Coord {
-        lat: bd_lat,
-        lon: bd_lon,
-    })
-    .unwrap();
-
-    let naive_error = separation_metres(naive, truth);
-    let refined_error = separation_metres(refined, truth);
+fn a_tokyo_fix_is_shifted_to_wgs84_with_its_bound() {
+    let tokyo = Coordinate::new(35.658_6, 139.745_4, Crs::Tokyo).unwrap();
+    let fix = storable(tokyo).unwrap();
+    assert_eq!(fix.datum, GpsDatum::Wgs84);
+    let shift = separation_metres((fix.lat, fix.lon), (tokyo.lat(), tokyo.lon()));
     assert!(
-        refined_error < naive_error,
-        "refined inverse ({refined_error} m) must beat the naive one ({naive_error} m)"
+        (300.0..600.0).contains(&shift),
+        "Tokyo → WGS-84 moved {shift} m"
     );
-    assert!(
-        refined_error < BD09_FOLD_BOUND_METRES,
-        "refined inverse must be sub-metre, got {refined_error} m"
-    );
+    assert!(fix.max_error_m > 0.0, "a datum shift carries its bound");
 }
 
-/// A non-finite coordinate has no fold; it is refused at the edge rather than stored.
+/// The shift goes the right way: Tokyo → WGS-84 lands where the Geospatial Information
+/// Authority of Japan's published approximation puts it (WGS-84 north-west of the Tokyo
+/// coordinate), not 900 m off where the reverse shift would.
 #[test]
-fn non_finite_input_is_refused() {
-    for input in [
-        Bd09Coord {
-            lat: f64::NAN,
-            lon: 116.404,
-        },
-        Bd09Coord {
-            lat: 39.915,
-            lon: f64::INFINITY,
-        },
-        Bd09Coord {
-            lat: f64::NEG_INFINITY,
-            lon: f64::NAN,
-        },
-    ] {
-        assert!(
-            matches!(
-                fold_bd09_to_gcj02(input),
-                Err(DatumFoldError::NonFinite { .. })
-            ),
-            "non-finite input must be refused, not folded"
-        );
-    }
-}
-
-/// The iteration only contracts while the forward transform's perturbation stays small.
-/// At an absurd magnitude it does not, and the fold refuses rather than returning an
-/// uncertified approximation — the postcondition is "`Ok` implies inside the bound".
-#[test]
-fn non_convergent_input_is_refused_rather_than_approximated() {
-    let input = Bd09Coord {
-        lat: 1.0e30,
-        lon: 1.0e30,
-    };
+fn a_tokyo_fix_lands_on_the_gsi_approximation() {
+    let (lat, lon) = (35.658_6, 139.745_4);
+    // GSI's linear approximation, good to a few metres across Japan.
+    let expected_lat = lat - 0.000_106_95 * lat + 0.000_017_464 * lon + 0.004_601_7;
+    let expected_lon = lon - 0.000_046_038 * lat - 0.000_083_043 * lon + 0.010_040;
+    let fix = storable(Coordinate::new(lat, lon, Crs::Tokyo).unwrap()).unwrap();
+    let off = separation_metres((fix.lat, fix.lon), (expected_lat, expected_lon));
     assert!(
-        matches!(
-            fold_bd09_to_gcj02(input),
-            Err(DatumFoldError::DidNotConverge { .. })
-        ),
-        "a non-convergent fold must refuse, never return an uncertified estimate"
+        off < 30.0,
+        "Tokyo → WGS-84 landed {off} m from the GSI point"
     );
 }
 
-/// Every `Ok` is certified: pushing the folded GCJ-02 point back through the closed-form
-/// forward transform reproduces the BD-09 input inside the enforced tolerance.
+/// An EXIF Tokyo fix carries an above-sea-level (orthometric) altitude. The horizontal shift
+/// does not need it, so it must not fail on it (justin13888/geocoordinates-rs#381).
 #[test]
-fn accepted_folds_reproduce_their_input_under_the_forward_transform() {
-    for truth in china_grid() {
-        let (bd_lat, bd_lon) = gcj02_to_bd09(truth.0, truth.1);
-        let (lat, lon) = fold_bd09_to_gcj02(Bd09Coord {
-            lat: bd_lat,
-            lon: bd_lon,
-        })
-        .unwrap();
-        let (probe_lat, probe_lon) = gcj02_to_bd09(lat, lon);
-        assert!(
-            (probe_lat - bd_lat).abs() <= BD09_FOLD_TOLERANCE_DEGREES
-                && (probe_lon - bd_lon).abs() <= BD09_FOLD_TOLERANCE_DEGREES,
-            "folded point must map forward onto its BD-09 input within tolerance"
-        );
-    }
+fn a_height_does_not_block_the_horizontal_shift() {
+    let flat = Coordinate::new(35.658_6, 139.745_4, Crs::Tokyo).unwrap();
+    let with_height = flat.with_height(Height::Orthometric(40.0)).unwrap();
+    assert_eq!(storable(with_height).unwrap(), storable(flat).unwrap());
 }

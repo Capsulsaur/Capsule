@@ -2,7 +2,7 @@
 //! parsers the CLI and the TUI forms share.
 
 use capsule_core::crypto::primitives::Argon2Params;
-use capsule_core::domain::StackType;
+use capsule_core::domain::{EntryDatum, StackType};
 use capsule_core::sidecar::{StackMembership, StackRole};
 
 use super::*;
@@ -259,7 +259,7 @@ fn a_location_is_set_then_cleared_beside_the_imported_one() {
             asset_id: asset,
             lat: 48.8584,
             lon: 2.2945,
-            datum: GpsDatum::Wgs84,
+            datum: EntryDatum::Wgs84,
         },
     )
     .expect("set location");
@@ -281,11 +281,27 @@ fn a_location_is_set_then_cleared_beside_the_imported_one() {
             asset_id: asset,
             lat: 91.0,
             lon: 0.0,
-            datum: GpsDatum::Wgs84,
+            datum: EntryDatum::Wgs84,
         },
     )
     .expect_err("out of range");
     assert!(describe_error(&refused).contains("[-90, 90]"));
+
+    // A BD-09 entry is folded, and the report names what was stored: GCJ-02.
+    let report = apply(
+        &mut fx.ws,
+        &Edit::SetLocation {
+            asset_id: asset,
+            lat: 39.915_033_233_576_175,
+            lon: 116.403_823_024_761_45,
+            datum: EntryDatum::Bd09,
+        },
+    )
+    .expect("set a BD-09 location");
+    let fix = report.location.flatten().expect("an effective fix");
+    assert_eq!(fix.datum, "GCJ-02");
+    assert!((fix.lat - 39.90869).abs() < 1e-5, "{}", fix.lat);
+    assert!((fix.lon - 116.39745).abs() < 1e-5, "{}", fix.lon);
 }
 
 #[test]
@@ -358,7 +374,9 @@ fn the_parsers_accept_the_documented_forms_and_refuse_the_rest() {
     assert!(parse_coordinate("inf").is_err());
     assert!(parse_coordinate("north").is_err());
 
-    assert_eq!(parse_datum("WGS-84"), Ok(GpsDatum::Wgs84));
-    assert_eq!(parse_datum("gcj02"), Ok(GpsDatum::Gcj02));
+    assert_eq!(parse_datum("WGS-84"), Ok(EntryDatum::Wgs84));
+    assert_eq!(parse_datum("gcj02"), Ok(EntryDatum::Gcj02));
+    assert_eq!(parse_datum("BD-09"), Ok(EntryDatum::Bd09));
+    assert_eq!(parse_datum(" bd09 "), Ok(EntryDatum::Bd09));
     assert!(parse_datum("nad83").is_err());
 }

@@ -823,15 +823,15 @@ pub(crate) enum EditCommands {
             requires = "lat"
         )]
         lon: Option<f64>,
-        /// The datum the coordinates are in (stored verbatim, never converted): WGS-84 or
-        /// GCJ-02
+        /// The datum the coordinates are in: WGS-84 or GCJ-02 (stored verbatim, never
+        /// converted), or BD-09 (folded to GCJ-02 within 1 m, as BD-09 is never stored)
         #[arg(
             long,
             value_name = "DATUM",
             value_parser = crate::edit::parse_datum,
             default_value = "WGS-84"
         )]
-        datum: capsule_core::domain::GpsDatum,
+        datum: capsule_core::domain::EntryDatum,
         /// Record that the asset has no location
         #[arg(long, conflicts_with_all = ["lat", "lon"])]
         clear: bool,

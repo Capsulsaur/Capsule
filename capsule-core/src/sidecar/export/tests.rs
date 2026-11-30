@@ -57,6 +57,7 @@ fn sidecar_with_a_named_face() -> SidecarV1 {
         device_id: Uuid::from_u128(0xD1),
         session_id: Uuid::from_u128(0x5E),
         gps: None,
+        gps_capture: None,
         gps_user: Lww::new(),
         provenance_chain_hash: None,
         unknown: BTreeMap::new(),
@@ -222,6 +223,45 @@ fn full_gps_precision_is_kept_only_on_a_per_export_opt_in() {
         sidecar_for_export(&library, ExportPrivacy::RETAIN_ALL),
         library,
         "nothing stripped, signature kept"
+    );
+}
+
+/// The capture metadata (altitude, accuracy, GPS time, direction) locates a photo more finely
+/// than a rounded fix, so it leaves with full GPS only, and its strip alone unsigns the copy.
+#[test]
+fn gps_capture_metadata_leaves_only_with_full_gps() {
+    use crate::sidecar::gps_capture::{Altitude, GpsCapture, HeightReference};
+    let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+    let mut library = sidecar_with_a_named_face();
+    library.regions.clear();
+    library.gps = Some(fix(40.71, -74.01, GpsSource::Exif)); // already coarse: nothing to round
+    library.gps_capture = Some(GpsCapture {
+        alt: Some(Altitude {
+            m: 12.0,
+            reference: HeightReference::Msl,
+        }),
+        gps_time: Some("2024-05-01T03:04:05Z".into()),
+        ..GpsCapture::default()
+    });
+    library.sign(&ik);
+    let everything_but_gps = ExportPrivacy {
+        retain_full_gps: false,
+        ..ExportPrivacy::RETAIN_ALL
+    };
+
+    let stripped = sidecar_for_export(&library, everything_but_gps);
+    assert_eq!(stripped.gps_capture, None);
+    assert_eq!(
+        stripped.gps, library.gps,
+        "the coarse fix itself leaves as is"
+    );
+    assert_eq!(stripped.signature, None, "the strip unsigns the copy");
+    assert!(!contains(&stripped.to_canonical_vec(), "gps_capture"));
+
+    assert_eq!(
+        sidecar_for_export(&library, ExportPrivacy::RETAIN_ALL),
+        library,
+        "kept, signature kept"
     );
 }
 

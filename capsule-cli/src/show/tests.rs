@@ -254,6 +254,7 @@ fn sample_view() -> AssetView {
             source: GpsSource::Exif,
             datum: GpsDatum::Wgs84,
         }),
+        gps_capture: None,
         cull: CullFlag::Neutral,
         hidden: false,
         in_trash: false,
@@ -261,6 +262,85 @@ fn sample_view() -> AssetView {
         lqip: false,
         provenance_records: 1,
     }
+}
+
+/// What the camera recorded beside the fix prints one row per value, after the GPS rows, and
+/// `--json` carries every value under `location_capture`.
+#[test]
+fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
+    use capsule_core::sidecar::GpsCapture;
+    use capsule_core::sidecar::gps_capture::{
+        AccuracyKind, Altitude, Bearing, DatumAmbiguity, GpsAccuracy, HeightReference,
+        NorthReference,
+    };
+    let view = AssetView {
+        gps_capture: Some(GpsCapture {
+            alt: Some(Altitude {
+                m: -12.5,
+                reference: HeightReference::Msl,
+            }),
+            accuracy: Some(GpsAccuracy {
+                m: 4.8,
+                kind: AccuracyKind::Bound,
+            }),
+            gps_time: Some("2021-06-07T14:03:09Z".into()),
+            direction: Some(Bearing {
+                deg: 271.25,
+                reference: Some(NorthReference::Magnetic),
+            }),
+            datum_ambiguity: Some(DatumAmbiguity::PossiblyGcj02),
+        }),
+        ..sample_view()
+    };
+    let page = render(&view);
+    assert!(
+        page.contains(
+            "  GPS:             10.000000, 20.000000 (WGS-84, EXIF)\n  \
+             GPS altitude:    -12.5 m (MSL)\n  \
+             GPS accuracy:    ±4.8 m (bound)\n  \
+             GPS time:        2021-06-07T14:03:09Z\n  \
+             GPS direction:   271.2° (magnetic north)\n  \
+             GPS datum:       possibly GCJ-02 (pin approximate)\n"
+        ),
+        "{page}"
+    );
+    assert_eq!(page.lines().count(), 23, "five more rows:\n{page}");
+
+    let json = serde_json::to_value(ShowReport::new(&view, vec![])).unwrap();
+    assert_eq!(
+        json["location_capture"],
+        serde_json::json!({
+            "altitude_m": -12.5,
+            "altitude_ref": "MSL",
+            "accuracy_m": 4.8,
+            "accuracy_kind": "bound",
+            "gps_time": "2021-06-07T14:03:09Z",
+            "direction_deg": 271.25,
+            "direction_ref": "magnetic",
+            "datum_approximate": true,
+        })
+    );
+
+    // A partial capture prints only what was recorded.
+    let partial = AssetView {
+        gps_capture: Some(GpsCapture {
+            direction: Some(Bearing {
+                deg: 90.0,
+                reference: None,
+            }),
+            ..GpsCapture::default()
+        }),
+        ..sample_view()
+    };
+    let page = render(&partial);
+    assert!(page.contains("  GPS direction:   90.0°\n"), "{page}");
+    assert_eq!(page.lines().count(), 19, "one more row:\n{page}");
+    let json = serde_json::to_value(ShowReport::new(&partial, vec![])).unwrap();
+    assert_eq!(
+        json["location_capture"]["altitude_m"],
+        serde_json::Value::Null
+    );
+    assert_eq!(json["location_capture"]["datum_approximate"], false);
 }
 
 /// Every field the guide asks a user to verify is on the page, and every absent value is

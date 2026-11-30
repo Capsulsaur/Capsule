@@ -56,6 +56,7 @@ fn signed_sidecar(uuid: Uuid, hash_byte: u8) -> SidecarV1 {
         device_id: Uuid::from_u128(0xD1),
         session_id: Uuid::from_u128(0x5E),
         gps: None,
+        gps_capture: None,
         gps_user: Lww::new(),
         provenance_chain_hash: None,
         unknown: BTreeMap::new(),

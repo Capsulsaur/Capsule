@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use capsule_core::domain::EntryDatum;
 use capsule_core::sidecar::GpsSource;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -222,7 +223,7 @@ fn a_typed_location_is_written_in_its_datum() {
             asset_id: id(1),
             lat: 31.2304,
             lon: 121.4737,
-            datum: GpsDatum::Gcj02,
+            datum: EntryDatum::Gcj02,
         })
     );
 }
@@ -261,7 +262,7 @@ fn a_neighbours_location_is_copied_onto_the_asset() {
             asset_id: id(1),
             lat: PARIS.lat,
             lon: PARIS.lon,
-            datum: PARIS.datum,
+            datum: PARIS.datum.into(),
         })
     );
 }

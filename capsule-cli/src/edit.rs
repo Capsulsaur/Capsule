@@ -21,7 +21,7 @@
 //! The parsers ([`parse_circle`], [`parse_rect`], [`parse_coordinate`]) refuse a non-finite
 //! number, so every [`Edit`] they build compares equal to itself.
 
-use capsule_core::domain::GpsDatum;
+use capsule_core::domain::EntryDatum;
 use capsule_core::sidecar::RegionShape;
 use capsule_library::lifecycle::{LifecycleError, Workspace};
 use jiff::Timestamp;
@@ -90,7 +90,8 @@ pub enum Edit {
         /// The corrected instant.
         capture: Timestamp,
     },
-    /// Record the user's location: a manual fix in `datum`, stored verbatim.
+    /// Record the user's location: a manual fix entered in `datum`, stored verbatim when the
+    /// datum is storable and folded to GCJ-02 when it is BD-09.
     SetLocation {
         /// The asset.
         asset_id: Uuid,
@@ -98,8 +99,8 @@ pub enum Edit {
         lat: f64,
         /// Longitude, in `datum`.
         lon: f64,
-        /// The datum the coordinates are in.
-        datum: GpsDatum,
+        /// The datum the coordinates are entered in.
+        datum: EntryDatum,
     },
     /// Record that the asset has no location, as the user's edit.
     ClearLocation {
@@ -521,12 +522,13 @@ pub fn parse_rect(text: &str) -> Result<RegionShape, String> {
     Ok(RegionShape::Rect { x, y, w, h })
 }
 
-/// Parse a datum name: `wgs84`/`WGS-84` or `gcj02`/`GCJ-02`, in any case.
+/// Parse a datum name a location is entered in: `wgs84`/`WGS-84`, `gcj02`/`GCJ-02` or
+/// `bd09`/`BD-09`, in any case. BD-09 is folded to GCJ-02 when stored.
 ///
 /// # Errors
 ///
-/// Neither datum.
-pub fn parse_datum(text: &str) -> Result<GpsDatum, String> {
+/// None of the three.
+pub fn parse_datum(text: &str) -> Result<EntryDatum, String> {
     let key: String = text
         .trim()
         .chars()
@@ -534,10 +536,11 @@ pub fn parse_datum(text: &str) -> Result<GpsDatum, String> {
         .collect::<String>()
         .to_ascii_lowercase();
     match key.as_str() {
-        "wgs84" => Ok(GpsDatum::Wgs84),
-        "gcj02" => Ok(GpsDatum::Gcj02),
+        "wgs84" => Ok(EntryDatum::Wgs84),
+        "gcj02" => Ok(EntryDatum::Gcj02),
+        "bd09" => Ok(EntryDatum::Bd09),
         _ => Err(format!(
-            "{:?} is not a datum; use WGS-84 or GCJ-02",
+            "{:?} is not a datum; use WGS-84, GCJ-02 or BD-09",
             text.trim()
         )),
     }

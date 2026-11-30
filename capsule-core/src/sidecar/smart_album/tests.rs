@@ -46,6 +46,7 @@ fn sidecar() -> SidecarV1 {
         device_id: DEV,
         session_id: Uuid::from_u128(0x5E),
         gps: None,
+        gps_capture: None,
         gps_user: Lww::new(),
         provenance_chain_hash: None,
         unknown: BTreeMap::new(),

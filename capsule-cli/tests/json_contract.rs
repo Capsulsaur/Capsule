@@ -1174,6 +1174,35 @@ fn edit_location_json_reports_the_fix_beside_the_imported_none() {
     ));
 }
 
+/// BD-09 is accepted on entry and never stored: the report names the stored fix, which is the
+/// GCJ-02 point the Baidu coordinates name, folded within the documented bound.
+#[test]
+fn edit_location_json_folds_a_bd09_entry_to_gcj02() {
+    let scratch = Scratch::new();
+    library(&scratch, 1);
+    let asset = only_asset(&scratch);
+    insta::assert_snapshot!(run_redacted(
+        &scratch,
+        &[
+            "edit",
+            "location",
+            "--asset",
+            &asset,
+            "--lat",
+            "39.915033233576175",
+            "--lon",
+            "116.40382302476145",
+            "--datum",
+            "BD-09",
+            "--library",
+            path(&scratch.library()),
+            "--passphrase-stdin",
+            "--json",
+        ],
+        &asset,
+    ));
+}
+
 #[test]
 fn edit_capture_time_json_with_a_malformed_time_is_a_usage_error() {
     let scratch = Scratch::new();

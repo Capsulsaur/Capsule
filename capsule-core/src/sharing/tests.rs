@@ -169,6 +169,7 @@ fn sidecar_for(tag: u8) -> crate::sidecar::SidecarV1 {
         device_id: Uuid::nil(),
         session_id: Uuid::nil(),
         gps: None,
+        gps_capture: None,
         gps_user: Lww::new(),
         provenance_chain_hash: None,
         unknown: BTreeMap::new(),

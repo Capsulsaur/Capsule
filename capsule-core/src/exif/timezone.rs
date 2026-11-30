@@ -36,9 +36,10 @@ pub fn resolve_timezone(extract: &ExifExtract) -> TimezoneResolution {
         };
     }
 
-    // Case 2: GPS coordinates present → offline timezone lookup
-    if let (Some(lat), Some(lon)) = (extract.gps_lat, extract.gps_lon)
-        && let Some((tz_name, tz_db_ver)) = lookup_timezone(lat, lon)
+    // Case 2: GPS coordinates present → offline timezone lookup. A GCJ-02 fix is at most ~700 m
+    // off its WGS-84 position, far below a time zone's resolution, so it is looked up as is.
+    if let Some(gps) = &extract.gps
+        && let Some((tz_name, tz_db_ver)) = lookup_timezone(gps.lat, gps.lon)
     {
         return TimezoneResolution {
             capture_timestamp,

@@ -673,7 +673,7 @@
               "default_values": [
                 "WGS-84"
               ],
-              "help": "The datum the coordinates are in (stored verbatim, never converted): WGS-84 or GCJ-02",
+              "help": "The datum the coordinates are in: WGS-84 or GCJ-02 (stored verbatim, never converted), or BD-09 (folded to GCJ-02 within 1 m, as BD-09 is never stored)",
               "id": "datum",
               "long": "datum",
               "positional": false,

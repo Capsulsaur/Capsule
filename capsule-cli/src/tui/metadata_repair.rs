@@ -341,7 +341,7 @@ impl MetadataRepair {
                             asset_id,
                             lat: place.lat,
                             lon: place.lon,
-                            datum: place.datum,
+                            datum: place.datum.into(),
                         },
                         library,
                         busy,

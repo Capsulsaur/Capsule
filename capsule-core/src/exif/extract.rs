@@ -3,12 +3,14 @@ use std::io::{BufRead, Cursor, Read, Seek, SeekFrom};
 use exif::{DateTime as ExifDateTime, In, Reader, Tag, Value};
 use jiff::civil;
 
+use super::gps::{ExifLocation, read_location};
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExifExtract {
     pub date_time_original: Option<civil::DateTime>,
     pub offset_time_original: Option<String>, // e.g. "+09:00"
-    pub gps_lat: Option<f64>,
-    pub gps_lon: Option<f64>,
+    /// The GPS IFD's location, in a storable datum; `None` without a valid fix.
+    pub gps: Option<ExifLocation>,
     pub make: Option<String>,
     pub model: Option<String>,
     pub width: Option<u32>,
@@ -38,8 +40,7 @@ pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtrac
         return ExifExtract {
             date_time_original: None,
             offset_time_original: None,
-            gps_lat: None,
-            gps_lon: None,
+            gps: None,
             make: None,
             model: None,
             width: None,
@@ -95,63 +96,8 @@ pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtrac
             }
         });
 
-    // GPS Latitude
-    let gps_lat_decimal = exif
-        .get_field(Tag::GPSLatitude, In::PRIMARY)
-        .and_then(|field| {
-            if let Value::Rational(ref rationals) = field.value {
-                if rationals.len() >= 3 {
-                    let deg = rationals[0].to_f64();
-                    let min = rationals[1].to_f64();
-                    let sec = rationals[2].to_f64();
-                    Some(deg + min / 60.0 + sec / 3600.0)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        });
-
-    let gps_lat = gps_lat_decimal.map(|decimal| {
-        let ref_str = exif
-            .get_field(Tag::GPSLatitudeRef, In::PRIMARY)
-            .map_or_default(|f| f.display_value().to_string());
-        if ref_str.to_uppercase().contains('S') {
-            -decimal
-        } else {
-            decimal
-        }
-    });
-
-    // GPS Longitude
-    let gps_lon_decimal = exif
-        .get_field(Tag::GPSLongitude, In::PRIMARY)
-        .and_then(|field| {
-            if let Value::Rational(ref rationals) = field.value {
-                if rationals.len() >= 3 {
-                    let deg = rationals[0].to_f64();
-                    let min = rationals[1].to_f64();
-                    let sec = rationals[2].to_f64();
-                    Some(deg + min / 60.0 + sec / 3600.0)
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        });
-
-    let gps_lon = gps_lon_decimal.map(|decimal| {
-        let ref_str = exif
-            .get_field(Tag::GPSLongitudeRef, In::PRIMARY)
-            .map_or_default(|f| f.display_value().to_string());
-        if ref_str.to_uppercase().contains('W') {
-            -decimal
-        } else {
-            decimal
-        }
-    });
+    // GPS: tag values to a validated, storable location (`exif::gps`, through geocoordinates).
+    let gps = read_location(&exif);
 
     // Make
     let make = exif
@@ -190,8 +136,7 @@ pub fn extract_exif_from_reader<R: BufRead + Seek>(reader: &mut R) -> ExifExtrac
     ExifExtract {
         date_time_original,
         offset_time_original,
-        gps_lat,
-        gps_lon,
+        gps,
         make,
         model,
         width,

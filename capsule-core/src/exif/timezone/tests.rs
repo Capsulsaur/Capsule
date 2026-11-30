@@ -1,15 +1,14 @@
 use jiff::civil;
 
 use super::*;
-use crate::domain::CaptureTzSource;
-use crate::exif::ExifExtract;
+use crate::domain::{CaptureTzSource, GpsDatum};
+use crate::exif::{ExifExtract, ExifLocation};
 
 fn extract_with_offset(dt: &str, offset: &str) -> ExifExtract {
     ExifExtract {
         date_time_original: civil::DateTime::strptime("%Y:%m:%d %H:%M:%S", dt).ok(),
         offset_time_original: Some(offset.to_string()),
-        gps_lat: None,
-        gps_lon: None,
+        gps: None,
         make: None,
         model: None,
         width: None,
@@ -23,8 +22,12 @@ fn extract_with_gps(dt: &str, lat: f64, lon: f64) -> ExifExtract {
     ExifExtract {
         date_time_original: civil::DateTime::strptime("%Y:%m:%d %H:%M:%S", dt).ok(),
         offset_time_original: None,
-        gps_lat: Some(lat),
-        gps_lon: Some(lon),
+        gps: Some(ExifLocation {
+            lat,
+            lon,
+            datum: GpsDatum::Wgs84,
+            capture: None,
+        }),
         make: None,
         model: None,
         width: None,
@@ -38,8 +41,7 @@ fn extract_floating(dt: &str) -> ExifExtract {
     ExifExtract {
         date_time_original: civil::DateTime::strptime("%Y:%m:%d %H:%M:%S", dt).ok(),
         offset_time_original: None,
-        gps_lat: None,
-        gps_lon: None,
+        gps: None,
         make: None,
         model: None,
         width: None,
@@ -108,8 +110,7 @@ fn test_no_datetime_at_all() {
     let extract = ExifExtract {
         date_time_original: None,
         offset_time_original: None,
-        gps_lat: None,
-        gps_lon: None,
+        gps: None,
         make: None,
         model: None,
         width: None,

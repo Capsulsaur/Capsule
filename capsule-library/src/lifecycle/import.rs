@@ -861,15 +861,32 @@ impl Workspace {
         let enrichment = opts.enrichment.as_ref();
         let (capture_utc, capture_source) =
             folded_capture(tz.capture_utc, enrichment.and_then(|e| e.capture_time));
-        // EXIF GPS is the near-universal WGS-84 camera datum (metadata doc, Geolocation);
-        // stored verbatim, so the wire-absent default datum applies.
-        let embedded_gps = exif.gps_lat.zip(exif.gps_lon).map(|(lat, lon)| Gps {
-            lat,
-            lon,
-            source: GpsSource::Exif,
-            datum: capsule_core::domain::GpsDatum::Wgs84,
-        });
+        // The EXIF fix is stored in the datum the file stated (metadata doc, Geolocation): WGS-84
+        // when it stated none, GCJ-02 verbatim, a BD-09 fix folded to GCJ-02. Its capture
+        // metadata (altitude, accuracy, GPS time, direction) belongs to that fix alone, so it
+        // is kept only when the embedded fix is the one stored.
+        let (embedded_gps, gps_capture) = exif
+            .gps
+            .as_ref()
+            .map(|location| {
+                let gps = Gps {
+                    lat: location.lat,
+                    lon: location.lon,
+                    source: GpsSource::Exif,
+                    datum: location.datum,
+                };
+                (gps, location.capture.clone())
+            })
+            .unzip();
+        let gps_capture = gps_capture.flatten();
         let gps = folded_gps(embedded_gps, enrichment.and_then(|e| e.gps.as_ref()));
+        tracing::debug!(
+            asset_id = %asset_id,
+            gps = gps.is_some(),
+            datum = ?gps.as_ref().map(|g| g.datum),
+            gps_capture = gps_capture.is_some(),
+            "import: location resolved"
+        );
 
         // Exporter-authoritative registers: the description, favorite flag, and album
         // membership the file bytes never carried. Each is stamped `(now, device_id)` exactly as
@@ -1057,6 +1074,7 @@ impl Workspace {
             camera_id: None,
             device_id: self.account.device.device_id,
             session_id: Uuid::now_v7(),
+            gps_capture,
             gps,
             gps_user: Lww::new(),
             provenance_chain_hash: None,
