@@ -94,7 +94,7 @@ AlbumActivity {
 ## Validation
 
 - **V1. Round trip:** add user, add device, remove user, remove device and AMK rotation, with all members' views agreeing after each commit.
-- **V2. Welcome:** `Full` delivers every prior AMK and decrypts every prior asset; `Capped(n)` delivers exactly the last _n_.
+- **V2. Welcome:** `Full` delivers every prior AMK and decrypts every prior asset; `Capped(n)` leaves exactly the last _n_ epochs readable, the joined epoch, which the joiner exports itself, included.
 - **V3. Policy consistency:** the same user added through different devices or in different orders receives an identical AMK range.
 - **V4. Epoch ceiling:** a manifest claiming an epoch above the chain's attested ceiling is rejected.
 - **V5. Idempotency:** a replayed commit is rejected and leaves state unchanged.

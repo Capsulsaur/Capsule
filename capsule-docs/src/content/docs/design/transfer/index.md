@@ -25,7 +25,7 @@ Every implementation, on either side, MUST uphold:
 - **I4. Finalize re-hashes before commit.** The server recomputes the content hash over the staged bytes and re-runs the envelope checks before the blob is committed to its address. A mismatch is corruption, never retried server-side.
 - **I5. An index row never points at a missing blob.** The blob is committed (atomic rename plus directory fsync) before any index row references it. The failure direction is an unreferenced blob, which GC collects, never a dangling reference.
 - **I6. Custody and receipt are one fact.** A receipt is written in the same transaction that indexes the committed blob; neither exists without the other.
-- **I7. A client releases a local original only on server custody**: a `durable` storage verdict, a verified signed custody receipt whose server-recomputed hash matches the bytes the client sent (the read-back hash), and `verify_asset` acceptance ([](/design/cryptography/keys/#write-authorization); [](/design/transfer/durability/#verify-before-destroy)).
+- **I7. A client releases a local original only on server custody**, when every condition of [](/design/transfer/durability/#verify-before-destroy) holds.
 - **I8. Resume is driven by server truth, not client state.** The committed set comes from `HEAD`, in-flight sessions from `GET /v1/upload/sessions`, held tiers from the sync feed. Client-side queues are rebuildable caches.
 - **I9. Every transfer step is idempotent.** Re-creating a session, re-sending a chunk, re-finalizing, re-fetching a range and re-verifying all converge on the same state.
 - **I10. Every session terminates.** A session is driven to `Completed` or `FailedProcessing`, or discarded, and no staged file or reserved row outlives it.

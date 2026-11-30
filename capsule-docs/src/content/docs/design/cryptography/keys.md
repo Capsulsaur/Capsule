@@ -40,8 +40,8 @@ flowchart TB
 ## Key Generation
 
 - **G1.** All keys are generated client-side from the OS CSPRNG ([](/design/cryptography/primitives/#randomness)).
-- **G2.** Every asymmetric key is hybrid classical + PQ, and both halves must verify.
-- **G3.** The exception is the project's release keys, which no user holds; their rules are [](#project-release-keys).
+- **G2.** Every asymmetric key a user or device holds is hybrid classical + PQ, and both halves must verify, except the MLS leaf signature key (D7). Which signatures are hybrid: [](/design/cryptography/primitives/#signature-scheme).
+- **G3.** The exception to G1 is the project's release keys, which no user holds; their rules are [](#project-release-keys).
 
 ### User Identity Keys (User IKs)
 
@@ -54,10 +54,10 @@ flowchart TB
 
 ### Device Keys
 
-| Key | Algorithm           | Purpose                                    |
-| --- | ------------------- | ------------------------------------------ |
-| DSK | Ed25519 + ML-DSA-65 | Signs manifests and commits as this device |
-| DEK | X25519 + ML-KEM-768 | Receives encapsulated keys                 |
+| Key | Algorithm                                   | Purpose                                    |
+| --- | ------------------------------------------- | ------------------------------------------ |
+| DSK | Ed25519 (P-256 in hardware, D3) + ML-DSA-65 | Signs manifests and commits as this device |
+| DEK | X25519 (P-256 in hardware, D3) + ML-KEM-768 | Receives encapsulated keys                 |
 
 - **D1.** The IK cross-signs both public halves via the [](#device-directory).
 - **D2.** The **classical half** is generated in hardware and never leaves it (Secure Enclave, StrongBox/Keystore, TPM via Windows TBS). The **PQ half** is software-sealed under hardware-protected material.
@@ -78,7 +78,7 @@ flowchart TB
 
 ### Owner Group Keys (OGKs)
 
-- **O1. Deferred post-v1.** Nothing implements the owner MLS group; master-key escrow is the v1 recovery path. Also deferred: library-settings keying ([](/design/metadata/#the-library-settings-document)), OGK-escrow recovery and Drop-Key multi-device re-wrap.
+- **O1. Deferred post-v1.** Nothing implements the owner MLS group; master-key escrow is the v1 recovery path. Also deferred: OGK-escrow recovery and Drop-Key multi-device re-wrap.
 - **O2.** One MLS group per `owner_id` (its user set), with an AES-256 group root key.
 - **O3.** It escrows every album's AMK versions ([](#album-master-keys-amks)), never individual file keys, so any owner member can recover every asset independent of album membership.
 - **O4.** Its epoch bumps on any owner-set change. Removal is an MLS `Remove`, after which the removed user gets no future OGK or AMK escrow.

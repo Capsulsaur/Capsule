@@ -39,7 +39,7 @@ SidecarV1 {
 
   // organization (semantics owned by Asset Organization); LWW, wire-absent when never written
   stack_membership:      Lww<Option<StackMembership>>,  // leave = a stamped None
-  regions:               Map<UUIDv7, Lww<Option<Region>>>,  // labelled image regions; delete = a stamped None
+  regions:               Map<UUIDv7, Lww<Option<Region>>>,  // labelled image regions; delete = a stamped None, final
   cull:                  Lww<CullFlag>,                 // pick | neutral | reject
   hidden:                Lww<bool>,
   edits:                 Lww<Option<EditRecipe>>,  // R1–R5; wire-absent when never written
@@ -277,7 +277,7 @@ Sealing order:
 User-editable fields may be edited concurrently and offline, so they are CRDTs.
 
 - **L1.** Tags are OR-sets with `add_id` binding ([](#add-id-binding)).
-- **L2.** Single-value fields (`caption_lww`, `rating_lww`, `capture_timestamp_user`, `gps_user`, `stack_membership`, `cull`, `hidden`) are LWW registers in which the **later write on the asset's provenance chain wins**. The chain is the only order ([](/design/authorization/#authorizing-a-lifecycle-operation)).
+- **L2.** Single-value fields (`caption_lww`, `rating_lww`, `capture_timestamp_user`, `gps_user`, `stack_membership`, `cull`, `hidden`, `edits`, `sensitivity_ai`) are LWW registers in which the **later write on the asset's provenance chain wins**. The chain is the only order ([](/design/authorization/#authorizing-a-lifecycle-operation)).
 - **L3.** A writer extends the chain only at its head. A write made offline against an old head is re-signed on the new head before it is accepted.
 - **L4.** A register's `ts` and `by` record who wrote it and when they said they did, and are audit-only: no merge compares them ([](/design/threat-model/schema-rules/)).
 - **L5.** `stack_membership` admits a stamped `None`, so join, move and leave are each one LWW write.
@@ -297,7 +297,7 @@ User-editable fields may be edited concurrently and offline, so they are CRDTs.
 
 ### The Library-Settings Document
 
-**Deferred post-v1** with the OGK cluster it is keyed under ([](/design/cryptography/keys/#owner-group-keys-ogks)). The schema is normative as written.
+**Deferred post-v1.** The schema is normative as written.
 
 ```rust
 LibrarySettingsV1 {
@@ -315,30 +315,30 @@ LibrarySettingsV1 {
 This page owns the envelope, keying, versioning and merge; the section value schemas are owned by [](/design/organization/#smart-album-definition-schema), [](/design/organization/#scope-grammar-local-source--album-mapping), [](/design/federation/#membership-and-rendering), [](/design/people/#corrections) and [](/design/memories/#synced-state).
 
 - **Y1. Shape.** Every section is a keyed map of LWW registers over `Option<value>`; a stamped `None` is a tombstone. The document has no `signature` field: each mutation is a signed operation. An absent or `None` cover falls back to the newest constituent asset.
-- **Y2. Readers.** Readable by the owner's devices and owner-set members and by **no** album co-member, so it is keyed under the OGK, not an AMK.
+- **Y2. Readers.** Readable by the owner's devices and by **no** album co-member, so it is keyed under a dedicated subkey of the account master key, not an AMK.
 - **Y3. Id.** `settings_doc_id` is an identifier, not a key, derived from the account master key ([](/design/cryptography/keys/#key-chain)) under a dedicated label.
-- **Y4. Key.** Operations use the metadata-blob wire format ([](/design/cryptography/encryption/#metadata-blob-wire-format)) with the key below and a server-visible big-endian `u32` `ogk_version` before the nonce.
+- **Y4. Key.** Operations use the metadata-blob wire format ([](/design/cryptography/encryption/#metadata-blob-wire-format)) with its ordinary 56-byte header, `key_epoch = 0` and the content key below, where `settings_key` is the dedicated master-key subkey.
 
 ```text
-HKDF-SHA512(ikm = OGK_v{n}, salt = settings_doc_id || nonce, info = "library-settings/v1", length = 32)
+HKDF-SHA512(ikm = settings_key, salt = settings_doc_id || nonce, info = "library-settings/v1", length = 32)
 ```
 
-- **Y5.** A fresh nonce per write re-rolls key and nonce; a reused nonce is refused. Rewrites use the current epoch, and removed owner-set members derive no future epoch.
+- **Y5.** A fresh nonce per write re-rolls key and nonce; a reused nonce is refused.
 - **Y6. Versioning.** Encoding is [](#canonical-cbor-encoding), with refuse-to-write when `max_known_settings_schema < settings_schema`, as for sidecars. A `SmartAlbumDefinition` with a newer `predicate_schema` is preserved verbatim and never evaluated or stripped.
-- **Y7. Merge.** Each mutation is a device-signed, OGK-sealed `(section, key, stamped value)` operation with the `prior_provenance_hash` link. Merge is field-wise LWW by position on the document's own operation chain, as in L2, with no cross-field invariants. The `ts` inside an operation is audit-only. The server sees only ciphertext and `ogk_version`.
+- **Y7. Merge.** Each mutation is a device-signed, sealed `(section, key, stamped value)` operation with the `prior_provenance_hash` link. Merge is field-wise LWW by position on the document's own operation chain, as in L2, with no cross-field invariants. The `ts` inside an operation is audit-only. The server sees only the header and ciphertext.
 
 ### Grouping Convergence (Requirement)
 
 - **F1.** **Every grouping operation, manual or AI, is idempotent and order-independent**:
 
-| Structure                                                                                                            | Mechanism                                              | Why it converges                                                                                                                                               |
-| -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tags (`tags_user` / `tags_ai`)                                                                                       | OR-set                                                 | Add/remove keyed by `add_id`; commutative, associative, idempotent                                                                                             |
-| Regions (`regions`)                                                                                                  | Map of LWW registers, each holding an OR-set of labels | Merged as a semilattice: a delete is final, live writes keep the later shape and the union of labels                                                           |
-| Caption / rating / `capture_timestamp_user` / `gps_user` / `stack_membership` / `cull` / `hidden` / `sensitivity_ai` | LWW register                                           | Total order by provenance-chain position; replay is a no-op                                                                                                    |
-| Smart albums, unnamed people clusters, aggregated federated albums ([](/design/federation/))                         | Computed views                                         | Nothing stored; membership is a deterministic function of inputs ([](/design/organization/#system--smart-albums-views), [](/design/ai/#ai-output-containment)) |
-| People corrections (names, merges, assignments)                                                                      | LWW maps in the library-settings document              | People are a pure function of faces plus corrections, so devices that hold the same corrections show the same people ([](/design/people/))                     |
-| Container-album membership                                                                                           | Single home + ordered lifecycle ops                    | One container per asset; a replayed move no-ops ([](/design/organization/#container-albums)); concurrency ordered by MLS commits                               |
+| Structure                                                                                                                      | Mechanism                                              | Why it converges                                                                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tags (`tags_user` / `tags_ai`)                                                                                                 | OR-set                                                 | Add/remove keyed by `add_id`; commutative, associative, idempotent                                                                                             |
+| Regions (`regions`)                                                                                                            | Map of LWW registers, each holding an OR-set of labels | Merged as a semilattice: a delete is final, live writes keep the later shape and the union of labels                                                           |
+| Caption / rating / `capture_timestamp_user` / `gps_user` / `stack_membership` / `cull` / `hidden` / `edits` / `sensitivity_ai` | LWW register                                           | Total order by provenance-chain position; replay is a no-op                                                                                                    |
+| Smart albums, unnamed people clusters, aggregated federated albums ([](/design/federation/))                                   | Computed views                                         | Nothing stored; membership is a deterministic function of inputs ([](/design/organization/#system--smart-albums-views), [](/design/ai/#ai-output-containment)) |
+| People corrections (names, merges, assignments)                                                                                | LWW maps in the library-settings document              | People are a pure function of faces plus corrections, so devices that hold the same corrections show the same people ([](/design/people/))                     |
+| Container-album membership                                                                                                     | Single home + ordered lifecycle ops                    | One container per asset; a replayed move no-ops ([](/design/organization/#container-albums)); concurrency ordered by MLS commits                               |
 
 - **F2.** Album membership is not a CRDT: MLS commits ([](/design/cryptography/mls/)) already give a total order.
 
@@ -368,6 +368,8 @@ HKDF-SHA512(ikm = OGK_v{n}, salt = settings_doc_id || nonce, info = "library-set
 
 - A capture whose EXIF has a local time and no offset cannot be stored faithfully: `capture_timestamp` is an RFC 3339 instant, so import falls back to the import clock (`capsule-library/src/lifecycle/import.rs`, `folded_capture`). The sidecar needs a floating form before the format freeze.
 - `edits` and the batch time corrections are not implemented.
+- Registers order writes by `(ts, device_id)` (`capsule-core/src/metadata/crdt/lww.rs`), not by chain position (L2, [](/design/threat-model/risks/)).
+- Undecided: the label and salt that derive `settings_key`, and how library settings survive a master-key rotation, which changes it.
 - Import fills neither `capture_settings` nor `camera_id` today: `camera_id` is written as `None` (`capsule-library/src/lifecycle/import.rs:1057`), and the extractor reads only Make and Model (`capsule-core/src/exif/extract.rs`).
 
 ## Validation

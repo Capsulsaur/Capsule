@@ -28,7 +28,7 @@ All ML runs **client-side**, and only after the user opts in. The stable contrac
 ## AI Output Containment
 
 - **O1.** **AI outputs live in a separate namespace from user metadata, structurally, not by policy.** [](/design/metadata/#tag-provenance-and-namespacing) owns the shape (`tags_ai` vs `tags_user`, plus AI-only sidecar fields).
-- **O2.** An AI output can never overwrite a user field. Each AI facet ships in its own AI-namespaced sidecar field ([](/design/metadata/#sidecar-schema-v1)), user corrections write user fields, and AI re-runs leave them alone.
+- **O2.** An AI output can never overwrite a user field. Each AI facet ships in its own AI-namespaced sidecar field ([](/design/metadata/#sidecar-schema-v1)), user corrections write user fields, and AI re-runs leave them alone. The one exception is dismissing the sensitive-content flag (C4).
 - **O3.** Every AI output carries `(model_id, model_version)`. Outputs of a superseded generation (G7) are stale and are excluded from queries until regenerated.
 - **O4.** Promoting an AI tag to a user tag is an explicit, signed lifecycle operation ([](/design/authorization/#the-closed-action-set)), never automatic.
 - **O5.** **AI grouping is a pure function** of `(input asset set, model_id, model_version)`. Inputs are processed in sorted asset-id order and stochastic steps use fixed seeds, so re-running yields byte-identical output, as [](/design/metadata/#grouping-convergence-requirement) requires.
@@ -127,7 +127,7 @@ Face detection and clustering use the face rows of the [](#feature-map). [](/des
 
 ### Identity Refinement
 
-- **I1.** Known people are the user's **corrections** ([](/design/people/#corrections)): names, merges, splits and "not this person", in the people section of the library-settings document, which only the owner set reads. They are user input to the clustering view, not the view itself, which stays computed ([](/design/metadata/#grouping-convergence-requirement)).
+- **I1.** Known people are the user's **corrections** ([](/design/people/#corrections)): names, merges, splits and "not this person", in the people section of the library-settings document, which only the owner's devices read. They are user input to the clustering view, not the view itself, which stays computed ([](/design/metadata/#grouping-convergence-requirement)).
 - **I2.** A correction is anchored by an asset id and a box rather than by a vector, so a new release re-embeds the faces it names ([](/design/people/#corrections-outlive-models)).
 - **I3.** A model never learns on the device.
 - **I4.** Feedback (confirm, reject, merge, split) writes corrections, never weights. Clustering constants stay per-release, never per-person or per-user ([](/design/people/#clustering)).
