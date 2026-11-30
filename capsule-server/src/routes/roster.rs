@@ -61,8 +61,7 @@ use crate::album::AlbumContext;
 use crate::auth::AccessToken;
 use crate::directory::DeviceDirectoryContext;
 use crate::federation::{self, FederationContext};
-use crate::membership::{MemberRole, Membership, MembershipContext, RosterOutcome, RosterRecord};
-use crate::moderation::{self, ModerationContext, NotActive};
+use crate::membership::{MemberRole, MembershipContext, RosterOutcome, RosterRecord};
 use crate::routes::albums::AlbumsTag;
 use crate::routes::upgrade::AlbumPath;
 use crate::store::{AlbumId, UserId};
@@ -200,17 +199,6 @@ pub enum RosterRejection {
     },
 }
 
-impl From<NotActive> for RosterRejection {
-    fn from(refusal: NotActive) -> Self {
-        match refusal {
-            NotActive::Suspended => Self::AccountSuspended {
-                code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
-            },
-            NotActive::Unavailable => Self::unavailable(),
-        }
-    }
-}
-
 impl RosterRejection {
     /// The request was not a well-formed roster for this album.
     fn malformed(detail: impl Into<String>) -> Self {
@@ -309,38 +297,6 @@ fn decode(
     Ok((signed, bytes))
 }
 
-/// Whether a roster naming `members` gives any of them access they do not hold now: an account
-/// that is not live on the held roster, or a reader made a writer.
-///
-/// What a suspended owner may not publish. A roster that only removes members or lowers roles
-/// grants nothing, and withdrawing access is never refused for standing.
-async fn grants(
-    membership: &MembershipContext,
-    album: &AlbumId,
-    members: &[(UserId, MemberRole)],
-) -> Result<bool, RosterRejection> {
-    for (user, role) in members {
-        let held = membership
-            .members()
-            .membership(album, user)
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, %album, "the membership store could not answer a roster publish");
-                RosterRejection::unavailable()
-            })?;
-        let covered = match held {
-            Membership::Member { role: held, .. } => {
-                held == MemberRole::Writer || *role == MemberRole::Reader
-            }
-            Membership::Revoked(_) | Membership::Never => false,
-        };
-        if !covered {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 /// Publish the caller's roster for one of their albums.
 ///
 /// A suspended account is refused a roster that adds a member or raises a role,
@@ -350,17 +306,12 @@ async fn grants(
     operation_id = "publish_album_roster",
     tag = AlbumsTag
 )]
-#[allow(
-    clippy::too_many_arguments,
-    reason = "one extractor per argument; Kynos resolves each one, and bundling them would hide which the contract declares"
-)]
 pub async fn publish_album_roster(
     Auth(credential): Auth<AccessToken>,
     Inject(albums): Inject<AlbumContext>,
     Inject(directories): Inject<DeviceDirectoryContext>,
     Inject(membership): Inject<MembershipContext>,
     Inject(federation): Inject<FederationContext>,
-    Inject(moderation): Inject<ModerationContext>,
     Path(path): Path<AlbumPath>,
     Json(request): Json<RosterRequest>,
 ) -> Result<Json<RosterResponse>, RosterRejection> {
@@ -422,13 +373,10 @@ pub async fn publish_album_roster(
         .iter()
         .map(|member| (UserId::new(member.user_id.to_string()), member.role))
         .collect();
-    if grants(&membership, &album, &members).await? {
-        moderation::require_active(&moderation, &user, "publish a roster that grants access")
-            .await?;
-    }
     let outcome = membership
         .members()
-        .apply_roster(
+        .apply_roster_by(
+            &user,
             RosterRecord {
                 album_id: album.clone(),
                 roster_version: signed.roster.roster_version,
@@ -490,6 +438,12 @@ pub async fn publish_album_roster(
                 current_version,
                 max_version,
                 code: error_codes::ALBUM_ROSTER_VERSION_LEAP.into(),
+            })
+        }
+        RosterOutcome::Suspended => {
+            tracing::info!(%user, %album, "a roster was refused: it grants access and the account is suspended");
+            Err(RosterRejection::AccountSuspended {
+                code: error_codes::MODERATION_ACCOUNT_SUSPENDED.into(),
             })
         }
         RosterOutcome::EpochRegressed {

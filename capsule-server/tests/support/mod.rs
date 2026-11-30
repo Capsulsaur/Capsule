@@ -1768,6 +1768,19 @@ impl SwitchableModeration {
     }
 }
 
+impl capsule_server::moderation::StandingFacts for SwitchableModeration {
+    fn while_held(
+        &self,
+        user: &UserId,
+        write: &mut dyn FnMut(&Standing),
+    ) -> Result<(), StoreError> {
+        if self.is_down() {
+            return Self::refuse();
+        }
+        self.inner.while_held(user, write)
+    }
+}
+
 impl ModerationStore for SwitchableModeration {
     fn apply(&self, event: ModerationEvent, standing: Option<Standing>) -> StoreFuture<'_, ()> {
         if self.is_down() {
@@ -3718,9 +3731,12 @@ pub(crate) struct SwitchableMembership {
 }
 
 impl SwitchableMembership {
-    /// A working store.
-    pub(crate) fn new() -> Self {
-        Self::default()
+    /// A working store, deciding an owner's roster on `standing`.
+    pub(crate) fn new(standing: Arc<SwitchableModeration>) -> Self {
+        Self {
+            inner: InMemoryMembership::new().with_standing(standing),
+            unavailable: AtomicBool::new(false),
+        }
     }
 
     /// Make every subsequent operation fail, or stop.
@@ -3750,6 +3766,18 @@ impl MembershipStore for SwitchableMembership {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.apply_roster(roster, members)
+    }
+
+    fn apply_roster_by<'a>(
+        &'a self,
+        owner: &'a UserId,
+        roster: RosterRecord,
+        members: Vec<(UserId, MemberRole)>,
+    ) -> StoreFuture<'a, RosterOutcome> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.apply_roster_by(owner, roster, members)
     }
 
     fn membership<'a>(
@@ -4598,7 +4626,8 @@ impl Fixture {
         let cursors = Arc::new(CursorCodec::new(&CURSOR_KEY));
         let directories = Arc::new(SwitchableDirectories::new());
         let albums = Arc::new(SwitchableAlbums::new());
-        let members = Arc::new(SwitchableMembership::new());
+        let moderation = Arc::new(SwitchableModeration::new());
+        let members = Arc::new(SwitchableMembership::new(moderation.clone()));
         let quotas = Arc::new(SwitchableQuota::new());
         let marks = Arc::new(InMemoryCollection::new());
         // The log the index appends custody receipts to in finalization's one critical section
@@ -4625,7 +4654,6 @@ impl Fixture {
         let cohorts = Arc::new(SwitchableCohorts::new());
         let enrollments = Arc::new(SwitchableEnrollments::new(clock.clone()));
         let channels = Arc::new(SwitchableChannels::new(clock.clone()));
-        let moderation = Arc::new(SwitchableModeration::new());
         let shares = Arc::new(SwitchableShares::new());
         let dropstore = Arc::new(SwitchableDrops::new());
         let counters = Arc::new(match counter_ceiling {

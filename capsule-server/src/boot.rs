@@ -116,7 +116,7 @@ use crate::ledger::replay::LedgerKeys;
 use crate::ledger::{AnchoredLedger, FilesystemLedger};
 use crate::membership::{MembershipContext, MembershipStore, PostgresMembership};
 use crate::moderation::postgres::PostgresModeration;
-use crate::moderation::{InMemoryModeration, ModerationContext, ModerationStore};
+use crate::moderation::{ModerationContext, ModerationStore};
 use crate::quota::{InMemoryQuota, PostgresQuota, QuotaContext, QuotaLimits, QuotaStore};
 use crate::scrub::ScrubContext;
 use crate::serve::ServeContext;
@@ -786,7 +786,7 @@ impl Base {
         );
         Stores {
             index: Arc::new(
-                InMemoryAssetIndex::with_receipts(receipts).with_authority(Arc::new(facts)),
+                InMemoryAssetIndex::with_receipts(receipts).with_authority(Arc::new(facts.clone())),
             ),
             uploads: Arc::new(InMemoryUploadSessions::with_default_ttl(self.clock.clone())),
             marks: Arc::new(InMemoryCollection::new()),
@@ -801,7 +801,7 @@ impl Base {
             reads: pulled,
             subscriptions,
             rejected: Arc::new(InMemoryRejectedHashes::new(self.rejected_bounds)),
-            moderation: Arc::new(InMemoryModeration::new()),
+            moderation: facts.moderation.clone(),
             activity: Arc::new(InMemoryActivity::new()),
             expiry: None,
             root: self.root,

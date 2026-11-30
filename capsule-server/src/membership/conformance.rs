@@ -24,6 +24,7 @@ use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
 
 use super::{MemberRole, Membership, MembershipStore, Revocation, RosterOutcome, RosterRecord};
+use crate::moderation::{ModerationAction, ModerationEvent, ModerationStore, Standing};
 use crate::store::{AlbumId, StoreError, UserId};
 
 /// The store under test.
@@ -666,6 +667,92 @@ pub async fn membership_does_not_leak_between_albums(h: &dyn Harness) {
             granted_epoch: 1,
         }
     );
+}
+
+// ===========================================================================================
+// The owner's standing
+// ===========================================================================================
+
+/// A suspension of `owner` now in force.
+pub(crate) async fn suspend(moderation: &dyn ModerationStore, owner: &UserId) {
+    let since = Timestamp::UNIX_EPOCH;
+    let event = ModerationEvent {
+        user_id: owner.clone(),
+        action: ModerationAction::Suspended,
+        asset_id: None,
+        at: since,
+        reason: None,
+    };
+    let suspended = Standing::Suspended { since };
+    ok(
+        moderation.apply(event, Some(suspended)).await,
+        "suspend an account",
+    );
+}
+
+/// A suspended owner's roster applies when it only withdraws access and is refused, changing
+/// nothing, when it gives any; the version rules answer first, and another owner is unaffected.
+///
+/// Apart from [`run_all`] because it needs the moderation store the adapter decides on.
+pub async fn a_suspended_owner_publishes_only_rosters_that_grant_nothing(
+    h: &dyn Harness,
+    moderation: &dyn ModerationStore,
+) {
+    let case = "standing";
+    let (owner, bob, carol) = (user(case, "owner"), user(case, "bob"), user(case, "carol"));
+    let (reader, writer) = (MemberRole::Reader, MemberRole::Writer);
+    let publish = async |version: u64, members: Vec<(UserId, MemberRole)>| {
+        ok(
+            h.members()
+                .apply_roster_by(&owner, roster(case, version, version, ""), members)
+                .await,
+            "publish a roster",
+        )
+    };
+    let both = vec![(bob.clone(), writer), (carol.clone(), reader)];
+    let first = publish(1, both.clone()).await;
+    assert!(matches!(first, RosterOutcome::Applied(_)), "{first:?}");
+    suspend(moderation, &owner).await;
+
+    let before = ok(h.members().current_roster(&album(case)).await, "read");
+    for granting in [
+        vec![(bob.clone(), writer), (carol.clone(), writer)],
+        vec![(user(case, "dave"), reader)],
+    ] {
+        assert_eq!(publish(2, granting).await, RosterOutcome::Suspended);
+    }
+    let after = ok(h.members().current_roster(&album(case)).await, "read");
+    assert_eq!(after, before);
+    let dave = membership(h, case, &user(case, "dave")).await;
+    assert_eq!(dave, Membership::Never);
+
+    let replayed = publish(1, both.clone()).await;
+    assert!(
+        matches!(replayed, RosterOutcome::Replayed(_)),
+        "{replayed:?}"
+    );
+    let lowered = vec![(bob.clone(), reader), (carol.clone(), reader)];
+    for (version, withdrawing) in [(2, lowered), (3, vec![(bob.clone(), reader)]), (4, vec![])] {
+        let outcome = publish(version, withdrawing).await;
+        assert!(matches!(outcome, RosterOutcome::Applied(_)), "{outcome:?}");
+    }
+    // What was removed is not held any more, so listing it again gives access.
+    assert_eq!(
+        publish(5, vec![(bob.clone(), reader)]).await,
+        RosterOutcome::Suspended
+    );
+
+    let other = ok(
+        h.members()
+            .apply_roster_by(
+                &user(case, "other"),
+                roster("standing-other", 1, 1, ""),
+                vec![(bob, reader)],
+            )
+            .await,
+        "publish another owner's roster",
+    );
+    assert!(matches!(other, RosterOutcome::Applied(_)), "{other:?}");
 }
 
 // ===========================================================================================

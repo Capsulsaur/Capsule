@@ -35,30 +35,6 @@ mod postgres_conformance {
         }
     }
 
-    /// Wait until some backend waits on a lock in a statement matching `pattern`.
-    async fn until_waiting(database: &testing::TestDatabase, pattern: &str) {
-        use sea_orm::{ConnectionTrait, DbBackend, Statement, Value};
-        for _ in 0..1000 {
-            let waiting = database
-                .connection()
-                .query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "SELECT count(*) AS waiting FROM pg_stat_activity \
-                         WHERE wait_event_type = 'Lock' AND query LIKE $1",
-                    [Value::from(pattern.to_owned())],
-                ))
-                .await
-                .expect("read the lock waits")
-                .and_then(|row| row.try_get::<i64>("", "waiting").ok())
-                .unwrap_or(0);
-            if waiting > 0 {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        panic!("no statement matching {pattern} ever waited on a lock");
-    }
-
     /// A change to a write's authority that is committing when the index transaction starts is
     /// waited for and seen: the write is refused, and leaves neither row nor receipt.
     ///
@@ -161,7 +137,7 @@ mod postgres_conformance {
                     },
                 ),
                 async {
-                    until_waiting(&database, waits).await;
+                    testing::until_waiting(&database, waits).await;
                     transaction.rollback().await.expect("roll the change back");
                 }
             );
@@ -189,7 +165,7 @@ mod postgres_conformance {
                     },
                 ),
                 async {
-                    until_waiting(&database, waits).await;
+                    testing::until_waiting(&database, waits).await;
                     transaction.commit().await.expect("commit the change");
                 }
             );
@@ -322,11 +298,11 @@ mod postgres_conformance {
         let (applied, published, ()) = tokio::join!(
             index.apply_op_under(delete, &authority),
             async {
-                until_waiting(&database, "%FROM assets WHERE asset_id%FOR UPDATE%").await;
+                testing::until_waiting(&database, "%FROM assets WHERE asset_id%FOR UPDATE%").await;
                 stores.directories.publish(revoked).await
             },
             async {
-                until_waiting(&database, "%xact_lock(hashtext('device_directories%").await;
+                testing::until_waiting(&database, "%xact_lock(hashtext('device_directories%").await;
                 holder.commit().await.expect("release the asset row");
             }
         );

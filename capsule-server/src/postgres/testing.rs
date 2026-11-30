@@ -118,3 +118,33 @@ pub(crate) async fn start(case: &str) -> Option<TestDatabase> {
         url,
     })
 }
+
+/// Wait until some backend waits on a lock in a statement matching `pattern`.
+pub(crate) async fn until_waiting(database: &TestDatabase, pattern: &str) {
+    until_waiting_for(database, pattern, 1).await;
+}
+
+/// Wait until `count` backends wait on a lock in a statement matching `pattern`.
+pub(crate) async fn until_waiting_for(database: &TestDatabase, pattern: &str, count: i64) {
+    use sea_orm::{ConnectionTrait as _, DbBackend, Statement, Value};
+
+    for _ in 0..1000 {
+        let waiting = database
+            .connection()
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT count(*) AS waiting FROM pg_stat_activity \
+                     WHERE wait_event_type = 'Lock' AND query LIKE $1",
+                [Value::from(pattern.to_owned())],
+            ))
+            .await
+            .expect("read the lock waits")
+            .and_then(|row| row.try_get::<i64>("", "waiting").ok())
+            .unwrap_or(0);
+        if waiting >= count {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("no statement matching {pattern} ever waited on a lock");
+}

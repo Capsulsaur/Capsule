@@ -245,6 +245,9 @@ pub enum RosterOutcome {
         /// How many live members the roster omits.
         removed: u64,
     },
+    /// The owner is suspended and the roster gives an account access it does not hold. Nothing
+    /// was written.
+    Suspended,
 }
 
 /// Where membership is kept.
@@ -269,6 +272,21 @@ pub trait MembershipStore: fmt::Debug + Send + Sync {
         roster: RosterRecord,
         members: Vec<(UserId, MemberRole)>,
     ) -> StoreFuture<'_, RosterOutcome>;
+
+    /// [`apply_roster`](Self::apply_roster) on behalf of `owner`, whose standing is decided in
+    /// the same critical section, under the lock a suspension is written under.
+    ///
+    /// A suspended owner's roster that [`grants`] an account access it does not hold is
+    /// [`RosterOutcome::Suspended`]; one that only withdraws access applies, and one the version
+    /// rules refuse or answer as a replay is answered so first. Judged on the members held inside
+    /// the section, so a roster that removes an account and one that lists it again are ordered
+    /// and the second is refused.
+    fn apply_roster_by<'a>(
+        &'a self,
+        owner: &'a UserId,
+        roster: RosterRecord,
+        members: Vec<(UserId, MemberRole)>,
+    ) -> StoreFuture<'a, RosterOutcome>;
 
     /// What `user` is to `album`.
     fn membership<'a>(
@@ -305,6 +323,18 @@ impl MembershipContext {
     /// The clock a roster's `received_at` is stamped from.
     pub fn clock(&self) -> &dyn crate::store::Clock {
         self.clock.as_ref()
+    }
+}
+
+/// Whether listing an account as `listed` gives it access it does not hold: it is not a live
+/// member, or it is a reader being made a writer.
+#[must_use]
+pub(crate) fn grants(held: &Membership, listed: MemberRole) -> bool {
+    match held {
+        Membership::Member { role, .. } => {
+            *role != MemberRole::Writer && listed != MemberRole::Reader
+        }
+        Membership::Revoked(_) | Membership::Never => true,
     }
 }
 

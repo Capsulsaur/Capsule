@@ -38,9 +38,10 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::{
-    MemberRole, Membership, MembershipStore, Revocation, RosterOutcome, RosterRecord, precheck,
-    role_from_token, role_token,
+    MemberRole, Membership, MembershipStore, Revocation, RosterOutcome, RosterRecord, grants,
+    precheck, role_from_token, role_token,
 };
+use crate::moderation::Standing;
 use crate::postgres::error::Port;
 use crate::postgres::time::{from_micros, stored, to_micros};
 use crate::store::{AlbumId, StoreError, StoreFuture, UserId};
@@ -224,143 +225,177 @@ pub(crate) async fn membership_held(
     membership_through(transaction, album, user).await
 }
 
+/// [`MembershipStore::apply_roster`] and [`MembershipStore::apply_roster_by`], one transaction.
+async fn apply(
+    connection: &DatabaseConnection,
+    roster: RosterRecord,
+    members: Vec<(UserId, MemberRole)>,
+    owner: Option<&UserId>,
+) -> Result<RosterOutcome, StoreError> {
+    let transaction = begin(connection).await?;
+
+    // The owner's standing first, and held: a suspension commits wholly before this is decided
+    // or wholly after this commits. Standing, then the album's roster, in every writer that
+    // takes both.
+    let standing = match owner {
+        Some(owner) => crate::moderation::postgres::standing_held(&transaction, owner).await?,
+        None => Standing::Active,
+    };
+
+    // The critical section starts here: everything below runs under the album's lock,
+    // and the lock is released with the transaction.
+    //
+    // `hashtext` is 32 bits in a key space shared with every other advisory-lock user in
+    // this database, so an unrelated caller can collide with an album. The cost of a
+    // collision is serialization and nothing else — two unrelated operations take turns
+    // — because equal album ids always hash equal, which is the only guarantee this lock
+    // is asked for. See the module docs for the two-argument repair if it ever matters.
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_advisory_xact_lock(hashtext($1))",
+            [Value::from(roster.album_id.as_str().to_owned())],
+        ))
+        .await
+        .map_err(PORT.failing("locking an album's roster"))?;
+
+    let held = roster_of(&transaction, &roster.album_id).await?;
+    let live = live_members(&transaction, &roster.album_id).await?;
+    if let Some(outcome) = precheck(held.as_ref(), &live, &roster, &members) {
+        // Nothing to write; the rollback releases the lock.
+        return Ok(outcome);
+    }
+
+    if !standing.may_write() {
+        for (user, role) in &members {
+            let held = membership_through(&transaction, &roster.album_id, user).await?;
+            if grants(&held, *role) {
+                return Ok(RosterOutcome::Suspended);
+            }
+        }
+    }
+
+    // Column widths are decided **after** the port's own rule, never before it. A version
+    // past what a `BIGINT` holds is exactly the wedge `precheck`'s window refuses, and
+    // converting first would answer it as this adapter's storage failure — a `500` where
+    // the in-memory store answers a typed refusal, which is the divergence the shared
+    // conformance suite exists to catch. Anything that reaches here is inside the window
+    // above a version this column already held, so these conversions are a guard on an
+    // earlier check's promise rather than a decision.
+    let roster_version = counter_to_column(roster.roster_version)?;
+    let amk_epoch = counter_to_column(roster.amk_epoch)?;
+
+    let roster = RosterRecord {
+        received_at: stored(roster.received_at),
+        ..roster
+    };
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO album_rosters \
+               (album_id, roster_version, amk_epoch, attested_by_device, received_at, \
+                document) \
+             VALUES ($1, $2, $3, $4, $5, $6) \
+             ON CONFLICT (album_id) DO UPDATE SET \
+               roster_version = EXCLUDED.roster_version, \
+               amk_epoch = EXCLUDED.amk_epoch, \
+               attested_by_device = EXCLUDED.attested_by_device, \
+               received_at = EXCLUDED.received_at, \
+               document = EXCLUDED.document",
+            [
+                Value::from(roster.album_id.as_str().to_owned()),
+                Value::from(roster_version),
+                Value::from(amk_epoch),
+                Value::from(roster.attested_by_device.to_string()),
+                Value::from(to_micros(roster.received_at)),
+                Value::from(roster.document.clone()),
+            ],
+        ))
+        .await
+        .map_err(PORT.failing("replacing an album's roster"))?;
+
+    // Everyone live who is not on the new list vanished at this version and epoch. The
+    // list is bound as a text array so one statement covers any roster size.
+    let listed: Vec<String> = members
+        .iter()
+        .map(|(user, _)| user.as_str().to_owned())
+        .collect();
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE album_members \
+             SET revoked_at_version = $2, revoked_epoch = $3 \
+             WHERE album_id = $1 AND revoked_at_version IS NULL \
+               AND NOT (user_id = ANY($4))",
+            [
+                Value::from(roster.album_id.as_str().to_owned()),
+                Value::from(roster_version),
+                Value::from(amk_epoch),
+                Value::from(listed),
+            ],
+        ))
+        .await
+        .map_err(PORT.failing("revoking the members a roster omits"))?;
+
+    // One statement per listed member, so a user listed twice is taken once, last entry
+    // winning, exactly as the in-memory store's map does. A continuing member keeps
+    // their grant and takes the new role; a new or re-admitted one gets a fresh grant.
+    for (user, role) in members {
+        transaction
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO album_members \
+                   (album_id, user_id, role, since_version, granted_epoch, \
+                    revoked_at_version, revoked_epoch) \
+                 VALUES ($1, $2, $3, $4, $5, NULL, NULL) \
+                 ON CONFLICT (album_id, user_id) DO UPDATE SET \
+                   role = EXCLUDED.role, \
+                   since_version = CASE \
+                     WHEN album_members.revoked_at_version IS NULL \
+                     THEN album_members.since_version ELSE EXCLUDED.since_version END, \
+                   granted_epoch = CASE \
+                     WHEN album_members.revoked_at_version IS NULL \
+                     THEN album_members.granted_epoch ELSE EXCLUDED.granted_epoch END, \
+                   revoked_at_version = NULL, \
+                   revoked_epoch = NULL",
+                [
+                    Value::from(roster.album_id.as_str().to_owned()),
+                    Value::from(user.as_str().to_owned()),
+                    Value::from(role_token(role).to_owned()),
+                    Value::from(roster_version),
+                    Value::from(amk_epoch),
+                ],
+            ))
+            .await
+            .map_err(PORT.failing("recording a roster member"))?;
+    }
+
+    commit(transaction).await?;
+    tracing::info!(
+        album = %roster.album_id,
+        roster_version = roster.roster_version,
+        amk_epoch = roster.amk_epoch,
+        "an album roster was applied"
+    );
+    Ok(RosterOutcome::Applied(roster))
+}
+
 impl MembershipStore for PostgresMembership {
     fn apply_roster(
         &self,
         roster: RosterRecord,
         members: Vec<(UserId, MemberRole)>,
     ) -> StoreFuture<'_, RosterOutcome> {
-        Box::pin(async move {
-            let transaction = begin(&self.connection).await?;
+        Box::pin(async move { apply(&self.connection, roster, members, None).await })
+    }
 
-            // The critical section starts here: everything below runs under the album's lock,
-            // and the lock is released with the transaction.
-            //
-            // `hashtext` is 32 bits in a key space shared with every other advisory-lock user in
-            // this database, so an unrelated caller can collide with an album. The cost of a
-            // collision is serialization and nothing else — two unrelated operations take turns
-            // — because equal album ids always hash equal, which is the only guarantee this lock
-            // is asked for. See the module docs for the two-argument repair if it ever matters.
-            transaction
-                .execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "SELECT pg_advisory_xact_lock(hashtext($1))",
-                    [Value::from(roster.album_id.as_str().to_owned())],
-                ))
-                .await
-                .map_err(PORT.failing("locking an album's roster"))?;
-
-            let held = roster_of(&transaction, &roster.album_id).await?;
-            let live = live_members(&transaction, &roster.album_id).await?;
-            if let Some(outcome) = precheck(held.as_ref(), &live, &roster, &members) {
-                // Nothing to write; the rollback releases the lock.
-                return Ok(outcome);
-            }
-
-            // Column widths are decided **after** the port's own rule, never before it. A version
-            // past what a `BIGINT` holds is exactly the wedge `precheck`'s window refuses, and
-            // converting first would answer it as this adapter's storage failure — a `500` where
-            // the in-memory store answers a typed refusal, which is the divergence the shared
-            // conformance suite exists to catch. Anything that reaches here is inside the window
-            // above a version this column already held, so these conversions are a guard on an
-            // earlier check's promise rather than a decision.
-            let roster_version = counter_to_column(roster.roster_version)?;
-            let amk_epoch = counter_to_column(roster.amk_epoch)?;
-
-            let roster = RosterRecord {
-                received_at: stored(roster.received_at),
-                ..roster
-            };
-            transaction
-                .execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "INSERT INTO album_rosters \
-                       (album_id, roster_version, amk_epoch, attested_by_device, received_at, \
-                        document) \
-                     VALUES ($1, $2, $3, $4, $5, $6) \
-                     ON CONFLICT (album_id) DO UPDATE SET \
-                       roster_version = EXCLUDED.roster_version, \
-                       amk_epoch = EXCLUDED.amk_epoch, \
-                       attested_by_device = EXCLUDED.attested_by_device, \
-                       received_at = EXCLUDED.received_at, \
-                       document = EXCLUDED.document",
-                    [
-                        Value::from(roster.album_id.as_str().to_owned()),
-                        Value::from(roster_version),
-                        Value::from(amk_epoch),
-                        Value::from(roster.attested_by_device.to_string()),
-                        Value::from(to_micros(roster.received_at)),
-                        Value::from(roster.document.clone()),
-                    ],
-                ))
-                .await
-                .map_err(PORT.failing("replacing an album's roster"))?;
-
-            // Everyone live who is not on the new list vanished at this version and epoch. The
-            // list is bound as a text array so one statement covers any roster size.
-            let listed: Vec<String> = members
-                .iter()
-                .map(|(user, _)| user.as_str().to_owned())
-                .collect();
-            transaction
-                .execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "UPDATE album_members \
-                     SET revoked_at_version = $2, revoked_epoch = $3 \
-                     WHERE album_id = $1 AND revoked_at_version IS NULL \
-                       AND NOT (user_id = ANY($4))",
-                    [
-                        Value::from(roster.album_id.as_str().to_owned()),
-                        Value::from(roster_version),
-                        Value::from(amk_epoch),
-                        Value::from(listed),
-                    ],
-                ))
-                .await
-                .map_err(PORT.failing("revoking the members a roster omits"))?;
-
-            // One statement per listed member, so a user listed twice is taken once, last entry
-            // winning, exactly as the in-memory store's map does. A continuing member keeps
-            // their grant and takes the new role; a new or re-admitted one gets a fresh grant.
-            for (user, role) in members {
-                transaction
-                    .execute_raw(Statement::from_sql_and_values(
-                        DbBackend::Postgres,
-                        "INSERT INTO album_members \
-                           (album_id, user_id, role, since_version, granted_epoch, \
-                            revoked_at_version, revoked_epoch) \
-                         VALUES ($1, $2, $3, $4, $5, NULL, NULL) \
-                         ON CONFLICT (album_id, user_id) DO UPDATE SET \
-                           role = EXCLUDED.role, \
-                           since_version = CASE \
-                             WHEN album_members.revoked_at_version IS NULL \
-                             THEN album_members.since_version ELSE EXCLUDED.since_version END, \
-                           granted_epoch = CASE \
-                             WHEN album_members.revoked_at_version IS NULL \
-                             THEN album_members.granted_epoch ELSE EXCLUDED.granted_epoch END, \
-                           revoked_at_version = NULL, \
-                           revoked_epoch = NULL",
-                        [
-                            Value::from(roster.album_id.as_str().to_owned()),
-                            Value::from(user.as_str().to_owned()),
-                            Value::from(role_token(role).to_owned()),
-                            Value::from(roster_version),
-                            Value::from(amk_epoch),
-                        ],
-                    ))
-                    .await
-                    .map_err(PORT.failing("recording a roster member"))?;
-            }
-
-            commit(transaction).await?;
-            tracing::info!(
-                album = %roster.album_id,
-                roster_version = roster.roster_version,
-                amk_epoch = roster.amk_epoch,
-                "an album roster was applied"
-            );
-            Ok(RosterOutcome::Applied(roster))
-        })
+    fn apply_roster_by<'a>(
+        &'a self,
+        owner: &'a UserId,
+        roster: RosterRecord,
+        members: Vec<(UserId, MemberRole)>,
+    ) -> StoreFuture<'a, RosterOutcome> {
+        Box::pin(async move { apply(&self.connection, roster, members, Some(owner)).await })
     }
 
     fn membership<'a>(

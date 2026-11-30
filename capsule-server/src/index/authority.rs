@@ -33,6 +33,7 @@ use crate::album::{AlbumRecord, InMemoryAlbums};
 use crate::directory::{InMemoryDeviceDirectory, PublishedDirectory};
 use crate::membership::memory::InMemoryMembership;
 use crate::membership::{MemberRole, Membership};
+use crate::moderation::InMemoryModeration;
 use crate::store::{AlbumId, OwnerId, StoreError, UserId};
 
 /// Who is writing, with which device, to which album — and what the caller was told about that
@@ -155,7 +156,7 @@ pub trait AuthorityFacts: std::fmt::Debug + Send + Sync {
 }
 
 /// [`AuthorityFacts`] over the in-memory stores.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct InMemoryFacts {
     /// Device directories.
     pub directories: Arc<InMemoryDeviceDirectory>,
@@ -163,6 +164,20 @@ pub struct InMemoryFacts {
     pub albums: Arc<InMemoryAlbums>,
     /// Rosters.
     pub members: Arc<InMemoryMembership>,
+    /// Account standing, which the rosters are decided on.
+    pub moderation: Arc<InMemoryModeration>,
+}
+
+impl Default for InMemoryFacts {
+    fn default() -> Self {
+        let moderation = Arc::new(InMemoryModeration::new());
+        Self {
+            directories: Arc::default(),
+            albums: Arc::default(),
+            members: Arc::new(InMemoryMembership::new().with_standing(moderation.clone())),
+            moderation,
+        }
+    }
 }
 
 impl AuthorityFacts for InMemoryFacts {
