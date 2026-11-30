@@ -1,6 +1,8 @@
 use super::*;
 use crate::crypto::keys::AmkVersion;
 
+const DEVICE: Uuid = Uuid::from_u128(0xD1);
+
 fn signing_key(a: u8, b: u8) -> HybridSigningKey {
     HybridSigningKey::from_seed_bytes(&[a; 32], &[b; 32])
 }
@@ -45,7 +47,7 @@ fn fixture() -> (AlbumStore, Uuid, Uuid) {
 fn album_store_round_trips_under_master_key() {
     let master = MasterKey::generate();
     let (store, writable, recovered) = fixture();
-    let sealed = store.seal(&master).unwrap();
+    let sealed = store.seal(&master, DEVICE).unwrap();
 
     // The sealed bytes are not the plaintext.
     assert!(
@@ -53,7 +55,7 @@ fn album_store_round_trips_under_master_key() {
         "a raw AMK must never appear in the sealed file"
     );
 
-    let back = AlbumStore::open_sealed(&sealed, &master).unwrap();
+    let back = AlbumStore::open_sealed(&sealed, &master, DEVICE).unwrap();
     assert_eq!(back.version, ALBUM_STORE_VERSION);
     assert_eq!(back.albums().len(), 2);
 
@@ -98,9 +100,9 @@ fn album_store_round_trips_under_master_key() {
 #[test]
 fn album_store_rejects_wrong_master_key() {
     let master = MasterKey::generate();
-    let mut bytes = fixture().0.seal(&master).unwrap();
+    let mut bytes = fixture().0.seal(&master, DEVICE).unwrap();
 
-    let err = AlbumStore::open_sealed(&bytes, &MasterKey::generate()).unwrap_err();
+    let err = AlbumStore::open_sealed(&bytes, &MasterKey::generate(), DEVICE).unwrap_err();
     assert!(
         matches!(err, AlbumStoreError::Crypto(CryptoError::Auth(_))),
         "wrong master key must authenticate-fail, got {err:?}"
@@ -108,7 +110,15 @@ fn album_store_rejects_wrong_master_key() {
 
     // Tampering with a sealed byte is equally rejected (AES-GCM tag).
     *bytes.last_mut().unwrap() ^= 0x01;
-    assert!(AlbumStore::open_sealed(&bytes, &master).is_err());
+    assert!(AlbumStore::open_sealed(&bytes, &master, DEVICE).is_err());
+}
+
+/// The keystore file is bound to the device it was sealed for.
+#[test]
+fn album_store_rejects_another_device() {
+    let master = MasterKey::generate();
+    let sealed = fixture().0.seal(&master, DEVICE).unwrap();
+    assert!(AlbumStore::open_sealed(&sealed, &master, Uuid::from_u128(0xD2)).is_err());
 }
 
 /// The sealed bytes differ every write (fresh nonce — the whole reason this does not reuse
@@ -149,8 +159,8 @@ fn album_store_is_canonical_cbor_stable() {
 
     // And the sealed bytes *are* fresh-nonced: two seals of identical state differ.
     let master = MasterKey::generate();
-    let first = ordered.seal(&master).unwrap();
-    let second = ordered.seal(&master).unwrap();
+    let first = ordered.seal(&master, DEVICE).unwrap();
+    let second = ordered.seal(&master, DEVICE).unwrap();
     assert_ne!(
         first, second,
         "the store is rewritten on every album mutation, so the nonce MUST be fresh per seal"
@@ -281,10 +291,10 @@ fn mls_authority_state_on_a_non_mls_build_is_a_typed_error() {
         vec![(album_id, 1, [3; 32])],
         Some(PersistedAuthority::OpenMls(ByteBuf::from(vec![1, 2, 3, 4]))),
     ));
-    let sealed = store.seal(&master).unwrap();
+    let sealed = store.seal(&master, DEVICE).unwrap();
 
     // The store still loads — the album is present, only its authority is unusable here.
-    let back = AlbumStore::open_sealed(&sealed, &master).unwrap();
+    let back = AlbumStore::open_sealed(&sealed, &master, DEVICE).unwrap();
     let album = back.get(&album_id).unwrap();
     match album
         .authority
@@ -309,7 +319,11 @@ fn a_store_from_a_newer_format_version_is_refused_not_misread() {
     let plaintext = cbor::to_canonical_vec(&store).unwrap();
 
     assert!(matches!(
-        AlbumStore::open_sealed(&master.seal(&plaintext), &master).unwrap_err(),
+        AlbumStore::open_sealed(
+            &master.seal(SealPurpose::AlbumStore { device_id: DEVICE }, &plaintext),
+            &master,
+            DEVICE
+        ).unwrap_err(),
         AlbumStoreError::UnsupportedVersion(v) if v == ALBUM_STORE_VERSION + 1
     ));
 }
@@ -354,11 +368,16 @@ fn an_album_key_escrow_refuses_the_wrong_key_the_wrong_kind_and_the_wrong_album(
         PersistedAlbum::open_escrow(&blob, &MasterKey::generate(), writable),
         Err(AlbumStoreError::Crypto(_))
     ));
-    let keystore_shaped = master.seal(&cbor::to_canonical_vec(&store).unwrap());
-    assert!(matches!(
-        PersistedAlbum::open_escrow(&keystore_shaped, &master, writable),
-        Err(AlbumStoreError::NotAnAlbumKeyEscrow)
-    ));
+    let keystore = store.seal(&master, DEVICE).unwrap();
+    for not_an_escrow in [
+        keystore.clone(),
+        [writable.as_bytes().as_slice(), &keystore].concat(),
+    ] {
+        assert!(matches!(
+            PersistedAlbum::open_escrow(&not_an_escrow, &master, writable),
+            Err(AlbumStoreError::Crypto(_))
+        ));
+    }
     assert!(matches!(
         PersistedAlbum::open_escrow(&blob, &master, recovered),
         Err(AlbumStoreError::EscrowAlbumMismatch { expected, found })

@@ -33,14 +33,10 @@ use super::hardware::{HardwareKeyAgreement, HardwareSignerError};
 use super::hybrid_sig::HybridSigningKey;
 use super::kem::DekKeypair;
 use super::kem_p256::P256HybridDek;
-use super::master::MasterKey;
+use super::master::{MasterKey, SealPurpose};
 use crate::ambient::IdSource;
 use crate::crypto::primitives::{Argon2Params, DeviceTier};
 use crate::crypto::{CryptoError, pwkdf};
-
-/// Prefix sealed in front of the user IK seeds by [`Account::sealed_identity`], so no other
-/// 64-byte seed sealed under the same master key (an `AccountFile`'s DSK) opens as an identity.
-const SEALED_IDENTITY_DOMAIN: &[u8] = b"capsule-sealed-user-ik/v1\0";
 
 /// This device's Device Encryption Key, in whichever of the two compositions the design allows.
 ///
@@ -255,8 +251,8 @@ impl Account {
         }
     }
 
-    /// The user identity key's private seeds sealed under the master key, in a
-    /// domain-separated form a client may store off-device (e.g. beside the master-key escrow).
+    /// The user identity key's private seeds sealed under the master key for this
+    /// account's id, in the form a client may store off-device (e.g. beside the master-key escrow).
     ///
     /// The user IK is drawn at random at account creation, not derived from the master key —
     /// rotating the master key must not rotate the identity, and the server pins the identity
@@ -265,30 +261,35 @@ impl Account {
     /// account it has already anchored. This blob is a wrap *reachable from* the master key, not
     /// a second root: whoever recovers the master key opens it, nobody else can.
     pub fn sealed_identity(&self) -> Vec<u8> {
-        let seed = self.user_ik.to_seed_bytes();
-        let mut plaintext = Vec::with_capacity(SEALED_IDENTITY_DOMAIN.len() + seed.len());
-        plaintext.extend_from_slice(SEALED_IDENTITY_DOMAIN);
-        plaintext.extend_from_slice(&seed);
-        self.master.seal(&plaintext)
+        self.master.seal(
+            SealPurpose::IdentityEscrow {
+                user_id: self.user_id,
+            },
+            &self.user_ik.to_seed_bytes(),
+        )
     }
 
-    /// Open a [`sealed_identity`](Self::sealed_identity) blob under `master`.
+    /// Open the [`sealed_identity`](Self::sealed_identity) blob of the account `user_id` under
+    /// `master`.
     ///
-    /// Returns [`CryptoError::Auth`] when `master` is not the key that sealed it (or the blob was
-    /// tampered with), and [`CryptoError::Malformed`] when it opens but is not a sealed user IK —
-    /// e.g. an `AccountFile`'s sealed *device* key, which the domain prefix keeps from being
-    /// accepted as an identity.
+    /// Returns [`CryptoError::Auth`] when `master` is not the key that sealed it, when it was
+    /// sealed for another account or another purpose (e.g. an `AccountFile`'s device key), or
+    /// when it was tampered with.
     pub fn open_sealed_identity(
         master: &MasterKey,
+        user_id: Uuid,
         sealed: &[u8],
     ) -> Result<HybridSigningKey, CryptoError> {
-        let plaintext = master.open(sealed)?;
-        let seed = plaintext
-            .strip_prefix(SEALED_IDENTITY_DOMAIN)
-            .ok_or(CryptoError::Malformed(
-                "sealed identity lacks its domain prefix",
-            ))?;
-        Ok(HybridSigningKey::from_seed64(&seed64(seed.to_vec())?))
+        let seed = master.open(SealPurpose::IdentityEscrow { user_id }, sealed)?;
+        Ok(HybridSigningKey::from_seed64(&seed64(seed)?))
+    }
+
+    /// The user IK seeds as the account file of `user_id` stores them.
+    fn sealed_account_identity(&self, user_id: Uuid) -> Vec<u8> {
+        self.master.seal(
+            SealPurpose::AccountIdentity { user_id },
+            &self.user_ik.to_seed_bytes(),
+        )
     }
 
     /// Encrypt the account for persistence: master under `passphrase` (cost = `tier`),
@@ -304,13 +305,20 @@ impl Account {
         passphrase: &[u8],
         params: Argon2Params,
     ) -> Result<AccountFile, CryptoError> {
+        let device_id = self.device.device_id;
         Ok(AccountFile {
             user_id: self.user_id,
-            device_id: self.device.device_id,
+            device_id,
             wrapped_master: pwkdf::wrap_with(self.master.as_bytes(), passphrase, params)?,
-            sealed_ik: self.master.seal(&self.user_ik.to_seed_bytes()),
-            sealed_dsk: self.master.seal(&self.device.dsk.to_seed_bytes()),
-            sealed_dek: self.master.seal(&self.device.dek.sealed_seed()),
+            sealed_ik: self.sealed_account_identity(self.user_id),
+            sealed_dsk: self.master.seal(
+                SealPurpose::DeviceSigning { device_id },
+                &self.device.dsk.to_seed_bytes(),
+            ),
+            sealed_dek: self.master.seal(
+                SealPurpose::DeviceEncryption { device_id },
+                &self.device.dek.sealed_seed(),
+            ),
             dek_binding: self.device.dek.binding(),
         })
     }
@@ -331,6 +339,14 @@ fn seed32(bytes: Vec<u8>) -> Result<[u8; 32], CryptoError> {
 }
 
 impl AccountFile {
+    /// Rename this file to the account id `user_id`, re-sealing what is bound to that id.
+    /// `account` is the file's own unlocked account, whose id the caller changes once the file is
+    /// written.
+    pub fn rebind(&mut self, account: &Account, user_id: Uuid) {
+        self.user_id = user_id;
+        self.sealed_ik = account.sealed_account_identity(user_id);
+    }
+
     /// Decrypt the account with `passphrase`. Returns [`CryptoError::Auth`] on a wrong
     /// passphrase (master unwrap fails) or tampering.
     ///
@@ -359,9 +375,17 @@ impl AccountFile {
             .map_err(|_| CryptoError::Malformed("master key wrong length"))?;
         let master = MasterKey::from_bytes(master_bytes);
 
-        let user_ik = HybridSigningKey::from_seed64(&seed64(master.open(&self.sealed_ik)?)?);
-        let dsk = HybridSigningKey::from_seed64(&seed64(master.open(&self.sealed_dsk)?)?);
-        let dek_seed = seed32(master.open(&self.sealed_dek)?)?;
+        let (user_id, device_id) = (self.user_id, self.device_id);
+        let user_ik = HybridSigningKey::from_seed64(&seed64(
+            master.open(SealPurpose::AccountIdentity { user_id }, &self.sealed_ik)?,
+        )?);
+        let dsk = HybridSigningKey::from_seed64(&seed64(
+            master.open(SealPurpose::DeviceSigning { device_id }, &self.sealed_dsk)?,
+        )?);
+        let dek_seed = seed32(master.open(
+            SealPurpose::DeviceEncryption { device_id },
+            &self.sealed_dek,
+        )?)?;
         let dek = match &self.dek_binding {
             DekBinding::Software => DeviceDek::Software(DekKeypair::from_seed(&dek_seed)),
             DekBinding::Hardware { key_alias } => {

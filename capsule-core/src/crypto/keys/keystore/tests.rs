@@ -42,7 +42,8 @@ fn account_create_save_unlock_round_trip() {
 fn from_parts_keeps_the_account_and_mints_a_new_device() {
     let original = Account::create(TestIds::new(102).ids());
     let sealed = original.sealed_identity();
-    let user_ik = Account::open_sealed_identity(&original.master, &sealed).unwrap();
+    let user_ik =
+        Account::open_sealed_identity(&original.master, original.user_id, &sealed).unwrap();
 
     let recovered = Account::from_parts(
         TestIds::new(103).ids(),
@@ -81,12 +82,59 @@ fn a_sealed_identity_refuses_a_foreign_master_key() {
     let acct = Account::create(TestIds::new(104).ids());
     let sealed = acct.sealed_identity();
     assert!(matches!(
-        Account::open_sealed_identity(&MasterKey::generate(), &sealed),
+        Account::open_sealed_identity(&MasterKey::generate(), acct.user_id, &sealed),
         Err(CryptoError::Auth(_))
     ));
 }
 
-/// The domain prefix keeps another 64-byte seed sealed under the same master key — the
+/// A sealed identity is bound to the account it was sealed for.
+#[test]
+fn a_sealed_identity_refuses_another_account_id() {
+    let acct = Account::create(TestIds::new(107).ids());
+    let sealed = acct.sealed_identity();
+    let other = TestIds::new(108).ids().uuid_v7();
+    assert!(matches!(
+        Account::open_sealed_identity(&acct.master, other, &sealed),
+        Err(CryptoError::Auth(_))
+    ));
+}
+
+/// Each seal in the account file opens only in its own place.
+#[test]
+fn exchanged_identity_and_device_seals_do_not_unlock() {
+    let acct = Account::create(TestIds::new(109).ids());
+    let mut file = acct.to_file_with(b"pw", fast()).unwrap();
+    std::mem::swap(&mut file.sealed_ik, &mut file.sealed_dsk);
+    assert!(matches!(file.unlock(b"pw"), Err(CryptoError::Auth(_))));
+}
+
+/// The ids the account file names in the clear are authenticated by the seals.
+#[test]
+fn an_account_file_naming_other_ids_does_not_unlock() {
+    let acct = Account::create(TestIds::new(110).ids());
+    let file = acct.to_file_with(b"pw", fast()).unwrap();
+    let other = TestIds::new(111).ids().uuid_v7();
+    let mut renamed_user = file.clone();
+    renamed_user.user_id = other;
+    assert!(renamed_user.unlock(b"pw").is_err());
+    let mut renamed_device = file;
+    renamed_device.device_id = other;
+    assert!(renamed_device.unlock(b"pw").is_err());
+}
+
+/// Rebinding a file re-seals what the account id binds, so it still unlocks.
+#[test]
+fn a_rebound_account_file_unlocks_under_the_new_id() {
+    let acct = Account::create(TestIds::new(112).ids());
+    let mut file = acct.to_file_with(b"pw", fast()).unwrap();
+    let user_id = TestIds::new(113).ids().uuid_v7();
+    file.rebind(&acct, user_id);
+    let back = file.unlock(b"pw").unwrap();
+    assert_eq!(back.user_id, user_id);
+    assert_eq!(back.user_ik.verifying_key(), acct.user_ik.verifying_key());
+}
+
+/// The purpose keeps another 64-byte seed sealed under the same master key — the
 /// account file's sealed DSK — from being accepted as the user IK.
 #[test]
 fn a_sealed_device_key_is_not_accepted_as_an_identity() {
@@ -94,8 +142,8 @@ fn a_sealed_device_key_is_not_accepted_as_an_identity() {
     let file = acct.to_file_with(b"pw", fast()).unwrap();
     for not_an_identity in [&file.sealed_dsk, &file.sealed_ik] {
         assert!(matches!(
-            Account::open_sealed_identity(&acct.master, not_an_identity),
-            Err(CryptoError::Malformed(_))
+            Account::open_sealed_identity(&acct.master, acct.user_id, not_an_identity),
+            Err(CryptoError::Auth(_))
         ));
     }
 }

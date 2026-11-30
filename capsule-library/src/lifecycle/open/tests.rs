@@ -1381,7 +1381,7 @@ fn a_record_left_by_an_interrupted_creation_is_removed_on_first_open() {
     let (_, stale) = DeviceSignerRecord::enroll(
         mock_signer_binding(&element),
         &[1; 32],
-        &capsule_core::crypto::keys::MasterKey::generate(),
+        &capsule_core::crypto::keys::Account::create(crate::ambient::system_ids()),
     )
     .unwrap();
     stale.persist(lib.path()).unwrap();

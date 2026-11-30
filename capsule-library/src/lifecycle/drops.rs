@@ -8,7 +8,7 @@ use capsule_core::crypto::encryption::{
     seal_metadata_blob,
 };
 use capsule_core::crypto::hash;
-use capsule_core::crypto::keys::{Amk, AmkVersion, DekKeypair};
+use capsule_core::crypto::keys::{Amk, AmkVersion, DekKeypair, SealPurpose};
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, PROTOCOL_VERSION};
 use capsule_core::crypto::provenance::{
     ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore, ProvenanceChain, ProvenanceRecord,
@@ -158,7 +158,10 @@ impl Workspace {
         let seed = self
             .account
             .master
-            .open(&issued.escrowed_drop_seed)
+            .open(
+                SealPurpose::DropKey { link_id: link.0 },
+                &issued.escrowed_drop_seed,
+            )
             .map_err(|_| DropError::Crypto("drop key escrow unseal failed"))?;
         let seed: [u8; 32] = seed
             .as_slice()
@@ -184,12 +187,15 @@ impl capsule_core::drop::UploadLinkIssuer for Workspace {
     ) -> std::result::Result<UploadLink, DropError> {
         let drop_key = DekKeypair::generate();
         let drop_pubkey = drop_key.public_bytes();
-        let escrowed_drop_seed = self.account.master.seal(&drop_key.to_seed_bytes());
         let opaque_id = generate_drop_id();
         let passphrase = passphrase
             .map(|pw| PassphraseVerifier::derive(pw, self.argon2_params))
             .transpose()?;
         let link_id = UploadLinkId(Uuid::now_v7());
+        let escrowed_drop_seed = self.account.master.seal(
+            SealPurpose::DropKey { link_id: link_id.0 },
+            &drop_key.to_seed_bytes(),
+        );
         self.upload_links.insert(
             link_id,
             IssuedLink {

@@ -110,7 +110,7 @@ backup.tar
 
 - **K1.** The master key and the sealed identity ([](/design/cryptography/keys/#registered-accounts)) open a recovered library as the account, but AMKs ([](/design/cryptography/keys/#album-master-keys-amks)) are exported from each album's MLS group for its epoch and then only stored: MLS deletes the epoch secret, so nothing can re-derive them (an album under the offline reference authority mints them at random).
 - **K2.** Each album's key state is therefore escrowed beside the master-key escrow, so a device recovered from the recovery secret alone can open every album.
-- **K3. What is escrowed.** One blob per album: every epoch's AMK, the album's write-tier and admin seeds, and its authority, prefixed with a domain separator and sealed under the master key.
+- **K3. What is escrowed.** One blob per album: every epoch's AMK, the album's write-tier and admin seeds, and its authority, sealed under the master key for that album ([](/design/cryptography/primitives/#key-derivation), K3) and carried after the 16 bytes of the album id it was sealed for.
 - **K4.** The album blob adds no root ([](#single-root-invariant)).
 - **K5.** A recovered device holds the album as the device that escrowed it did, so it can still write to it.
 - **K6. Where.** One opaque slot per album per account, stored or replaced individually in one operation and listed together ([](/reference/api/auth/)), under the device-signed write rule of [](#master-key-escrow).
@@ -126,7 +126,7 @@ backup.tar
 - **K16.** If another device rotated further, the escrow holds epochs this device lacks, and this device's push leaves it alone; its own epochs are already covered.
 - **K17. Adopted before any album is resolved.** `capsule auth recover` fetches the escrows before deriving anything and, once the library is created, adopts every escrowed album before anything calls `ensure_album`.
 - **K18.** Adopting before `ensure_album` stops a recovered library minting a fresh AMK under the stored default-album id, which the account's other devices already wrote under.
-- **K19. Failure handling.** An escrow that opens but is inconsistent (served under another album's id, not an album escrow, or with an authority that does not re-verify) refuses the recovery, and the new library is removed.
+- **K19. Failure handling.** An escrow that opens but is inconsistent (sealed for an album other than the id it is served under, or with an authority that does not re-verify) refuses the recovery, and the new library is removed.
 - **K20.** An escrow that does not open under the recovered master key is skipped: another library sealed it before the escrow was replaced, its albums belong to that library's key, and refusing them would lock the account out for good.
 - **K21. Known limit.** Two devices can each hold an album and rotate it independently, so each holds an epoch the other lacks, or the same epoch under another key.
 - **K22.** Neither device may replace the other's escrow: the escrow stays as the first writer left it, and the album is uncovered on the other device.

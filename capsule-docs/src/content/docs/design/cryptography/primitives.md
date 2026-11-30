@@ -48,6 +48,25 @@ audit: none
 
 - **K1.** HKDF-SHA512, for a ~256-bit margin under Grover.
 - **K2.** Every derivation MUST use a versioned `info` string and a scope-unique salt.
+- **K3. Master-key seals.** The master key never keys an AEAD directly. Each kind of secret it seals has its own subkey, and the kind and the id the secret belongs to (user, device, album or upload link) are authenticated, so a seal opens only as the kind and for the id it was made for:
+
+```text
+aad      = label || id(16)
+seal_key = HKDF-SHA512(ikm = master_key, salt = id, info = label, L = 32)
+sealed   = nonce(12) || AES-256-GCM(seal_key, nonce, aad, plaintext)
+```
+
+| `label`                             | Seals                                           | `id`        |
+| ----------------------------------- | ----------------------------------------------- | ----------- |
+| `master-seal/account-identity/v1`   | IK seeds in the account file                    | `user_id`   |
+| `master-seal/identity-escrow/v1`    | The sealed identity beside the escrow           | `user_id`   |
+| `master-seal/device-signing/v1`     | Software DSK seeds in the account file          | `device_id` |
+| `master-seal/device-encryption/v1`  | Software DEK seed in the account file           | `device_id` |
+| `master-seal/device-signer-seed/v1` | ML-DSA seed of a hardware-bound device signer   | `device_id` |
+| `master-seal/album-store/v1`        | The device's album keystore file                | `device_id` |
+| `master-seal/album-escrow/v1`       | One album's key escrow                          | `album_id`  |
+| `master-seal/drop-key/v1`           | Private half of an upload link's Drop Key       | `link_id`   |
+
 
 ### Password-based KDF
 

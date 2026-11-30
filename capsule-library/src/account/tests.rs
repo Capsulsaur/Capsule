@@ -110,6 +110,10 @@ fn binding(element: &Arc<MockP256Signer>) -> HardwareSignerBinding {
     }
 }
 
+fn account() -> Account {
+    Account::create(crate::ambient::system_ids())
+}
+
 fn library_root() -> TempDir {
     let dir = TempDir::new().unwrap();
     fs::create_dir_all(dir.path().join(".library")).unwrap();
@@ -119,9 +123,9 @@ fn library_root() -> TempDir {
 #[test]
 fn an_enrolled_record_reattaches_to_the_same_published_key() {
     let element = Arc::new(MockP256Signer::new(3));
-    let master = MasterKey::generate();
+    let account = account();
     let (signer, record) =
-        DeviceSignerRecord::enroll(binding(&element), &[9; 32], &master).unwrap();
+        DeviceSignerRecord::enroll(binding(&element), &[9; 32], &account).unwrap();
     assert_eq!(
         signer.verifying_key().classical_algorithm(),
         ClassicalAlgorithm::EcdsaP256
@@ -132,7 +136,7 @@ fn an_enrolled_record_reattaches_to_the_same_published_key() {
     let loaded = DeviceSignerRecord::load(root.path()).unwrap().unwrap();
     assert_eq!(loaded, record);
 
-    let reattached = loaded.reattach(&master, element.clone()).unwrap();
+    let reattached = loaded.reattach(&account, element.clone()).unwrap();
     assert_eq!(reattached.verifying_key(), signer.verifying_key());
     let sig = reattached.sign(b"manifest").unwrap();
     assert!(signer.verifying_key().verify(b"manifest", &sig));
@@ -141,9 +145,9 @@ fn an_enrolled_record_reattaches_to_the_same_published_key() {
 #[test]
 fn the_seed_is_sealed_rather_than_written_in_the_clear() {
     let element = Arc::new(MockP256Signer::new(3));
-    let master = MasterKey::generate();
+    let account = account();
     let seed = [0xA5; 32];
-    let (_, record) = DeviceSignerRecord::enroll(binding(&element), &seed, &master).unwrap();
+    let (_, record) = DeviceSignerRecord::enroll(binding(&element), &seed, &account).unwrap();
     let root = library_root();
     record.persist(root.path()).unwrap();
     let bytes = fs::read(DeviceSignerRecord::path(root.path())).unwrap();
@@ -170,7 +174,7 @@ fn an_undecodable_or_unknown_version_record_is_an_error_not_an_absence() {
 
     let element = Arc::new(MockP256Signer::new(3));
     let (_, mut record) =
-        DeviceSignerRecord::enroll(binding(&element), &[9; 32], &MasterKey::generate()).unwrap();
+        DeviceSignerRecord::enroll(binding(&element), &[9; 32], &account()).unwrap();
     record.version = 2;
     record.persist(root.path()).unwrap();
     assert!(matches!(
@@ -182,12 +186,12 @@ fn an_undecodable_or_unknown_version_record_is_an_error_not_an_absence() {
 #[test]
 fn reattaching_never_mints_a_key_the_element_lost() {
     let element = Arc::new(MockP256Signer::new(3));
-    let master = MasterKey::generate();
-    let (_, record) = DeviceSignerRecord::enroll(binding(&element), &[9; 32], &master).unwrap();
+    let account = account();
+    let (_, record) = DeviceSignerRecord::enroll(binding(&element), &[9; 32], &account).unwrap();
     element.forget(ALIAS);
 
     assert!(matches!(
-        record.reattach(&master, element.clone()),
+        record.reattach(&account, element.clone()),
         Err(LifecycleError::Crypto(CryptoError::Key(_)))
     ));
     assert_eq!(element.key_count(), 0, "no replacement key was minted");
@@ -196,14 +200,14 @@ fn reattaching_never_mints_a_key_the_element_lost() {
 #[test]
 fn reattaching_to_another_key_under_the_alias_is_refused() {
     let element = Arc::new(MockP256Signer::new(3));
-    let master = MasterKey::generate();
-    let (_, record) = DeviceSignerRecord::enroll(binding(&element), &[9; 32], &master).unwrap();
+    let account = account();
+    let (_, record) = DeviceSignerRecord::enroll(binding(&element), &[9; 32], &account).unwrap();
     // The alias now names a different key: the old one was cleared and a new one minted.
     element.forget(ALIAS);
     element.enroll(ALIAS.into()).unwrap();
 
     assert!(matches!(
-        record.reattach(&master, element),
+        record.reattach(&account, element),
         Err(LifecycleError::Crypto(CryptoError::Key(_)))
     ));
 }
@@ -211,10 +215,9 @@ fn reattaching_to_another_key_under_the_alias_is_refused() {
 #[test]
 fn reattaching_under_another_master_key_is_refused() {
     let element = Arc::new(MockP256Signer::new(3));
-    let (_, record) =
-        DeviceSignerRecord::enroll(binding(&element), &[9; 32], &MasterKey::generate()).unwrap();
+    let (_, record) = DeviceSignerRecord::enroll(binding(&element), &[9; 32], &account()).unwrap();
     assert!(matches!(
-        record.reattach(&MasterKey::generate(), element),
+        record.reattach(&account(), element),
         Err(LifecycleError::Crypto(CryptoError::Auth(_)))
     ));
 }
@@ -224,7 +227,7 @@ fn an_unavailable_element_refuses_enrollment() {
     let element = Arc::new(MockP256Signer::new(3));
     element.set_unavailable(true);
     assert!(matches!(
-        DeviceSignerRecord::enroll(binding(&element), &[9; 32], &MasterKey::generate()),
+        DeviceSignerRecord::enroll(binding(&element), &[9; 32], &account()),
         Err(LifecycleError::Crypto(CryptoError::Key(_)))
     ));
 }
@@ -233,8 +236,7 @@ fn an_unavailable_element_refuses_enrollment() {
 fn removing_a_stale_record_is_idempotent() {
     let root = library_root();
     let element = Arc::new(MockP256Signer::new(3));
-    let (_, record) =
-        DeviceSignerRecord::enroll(binding(&element), &[9; 32], &MasterKey::generate()).unwrap();
+    let (_, record) = DeviceSignerRecord::enroll(binding(&element), &[9; 32], &account()).unwrap();
     record.persist(root.path()).unwrap();
     DeviceSignerRecord::remove_stale(root.path()).unwrap();
     assert!(!DeviceSignerRecord::path(root.path()).exists());
