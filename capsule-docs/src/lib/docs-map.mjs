@@ -875,3 +875,15 @@ export const PAGES = [
         'Developer-reference generation',
     ]),
 ];
+
+/**
+ * Retired routes and where their content went. Kept for good: a link to a
+ * retired page outlives it.
+ */
+export const REDIRECTS = {
+    '/design/module-map/': '/design/principles/',
+    '/design/dependencies/': '/design/licensing/',
+    '/design/cryptography/failure-modes/':
+        '/design/backup-recovery/#recovery-paths',
+    '/reference/crates/': '/reference/sdk/rust/',
+};

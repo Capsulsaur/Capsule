@@ -1,87 +1,33 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
+    authoredPages,
+    dependencies,
+    MAP,
+    treeFindings,
+} from '../../scripts/lib/docs-tree.mjs';
+import {
     affectedBy,
     componentOf,
+    designSidebar,
     mapFindings,
+    ownerTable,
     pagesForFile,
     requiredBy,
-    sidebarGroups,
 } from './docs-graph.mjs';
-import { COMPONENTS, PAGES, SUBSYSTEMS } from './docs-map.mjs';
+import { PAGES, REDIRECTS } from './docs-map.mjs';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
 const CONTENT = resolve(ROOT, 'capsule-docs/src/content/docs');
 
-/** Crates that are bindings, harnesses or tooling: no design page describes them. */
-const UNMAPPED = [
-    'capsule-core-ffi',
-    'capsule-e2e',
-    'capsule-server/migration',
-    'capsule-test-postgres',
-    'capsule-wasm',
-    'xtask',
-];
-
-/**
- * Slugs of every authored page under design/ and development/, by Starlight's
- * own rule: its Markdown extensions, and no path segment starting with `_`.
- */
-function authoredSlugs() {
-    return ['design', 'development'].flatMap((section) =>
-        readdirSync(resolve(CONTENT, section), { recursive: true })
-            .map((path) => String(path).replaceAll('\\', '/'))
-            .filter((path) =>
-                /\.(md|mdx|markdown|mdown|mkdn|mkd|mdwn)$/.test(path),
-            )
-            .filter((path) => !/(^|\/)_/.test(path))
-            .map((path) =>
-                `${section}/${path}`
-                    .replace(/\.\w+$/, '')
-                    .replace(/\/index$/, ''),
-            ),
-    );
-}
-
-/** The crates a manifest links normally or at build time, on any target. */
-function dependencies(manifest) {
-    const toml = Bun.TOML.parse(manifest);
-    return [toml, ...Object.values(toml.target ?? {})].flatMap((table) =>
-        ['dependencies', 'build-dependencies'].flatMap((kind) =>
-            Object.entries(table[kind] ?? {}).map(
-                ([name, spec]) => spec.package ?? name,
-            ),
-        ),
-    );
-}
-
-/** `<dir>/<module>` for each root-level module of each mapped directory. */
-function rootModules() {
-    return COMPONENTS.flatMap(({ dirs }) => dirs).flatMap((dir) => {
-        const names = readdirSync(resolve(ROOT, dir, 'src'))
-            .map((name) => name.replace(/\.rs$/, ''))
-            .filter((name) => !['lib', 'main', 'bin'].includes(name));
-        return [...new Set(names)].map((name) => `${dir}/${name}`);
-    });
-}
-
 describe('the docs map', () => {
-    test('matches the pages and modules in the tree', () => {
-        expect(
-            mapFindings(
-                {
-                    components: COMPONENTS,
-                    subsystems: SUBSYSTEMS,
-                    pages: PAGES,
-                },
-                { slugs: authoredSlugs(), modules: rootModules() },
-            ),
-        ).toEqual([]);
+    test('matches the pages, modules and crates in the tree', () => {
+        expect(treeFindings(ROOT)).toEqual([]);
     });
 
     test('names pages whose file path is their slug', () => {
-        for (const slug of authoredSlugs())
+        for (const { slug } of authoredPages(ROOT))
             expect(slug).toMatch(/^[a-z0-9/-]+$/);
         for (const section of ['design', 'development'])
             for (const path of readdirSync(resolve(CONTENT, section), {
@@ -94,33 +40,46 @@ describe('the docs map', () => {
                     ).not.toMatch(/^---\n(?:(?!---).*\n)*slug:/);
     });
 
-    test('maps or exempts every workspace crate', () => {
-        const { workspace } = Bun.TOML.parse(
-            readFileSync(resolve(ROOT, 'Cargo.toml'), 'utf8'),
+    test('puts every design page in the sidebar exactly once', () => {
+        const walk = (items) =>
+            items.flatMap((item) => item.slug ?? walk(item.items));
+        expect(walk(designSidebar(MAP)).sort()).toEqual(
+            authoredPages(ROOT)
+                .map(({ slug }) => slug)
+                .filter((slug) => /^design(\/|$)/.test(slug))
+                .sort(),
         );
-        const known = [...COMPONENTS.flatMap(({ dirs }) => dirs), ...UNMAPPED];
-        expect(workspace.members.filter((m) => !known.includes(m))).toEqual([]);
     });
 
-    test('orders components so every crate dependency points down', () => {
-        const owner = new Map(
-            COMPONENTS.flatMap((c) => c.dirs.map((dir) => [dir, c])),
-        );
-        for (const [dir, component] of owner) {
-            const names = dependencies(
-                readFileSync(resolve(ROOT, dir, 'Cargo.toml'), 'utf8'),
-            );
-            for (const name of names) {
-                expect(UNMAPPED, `${dir} depends on ${name}`).not.toContain(
-                    name,
-                );
-                const rank = owner.get(name)?.rank ?? 0;
-                expect(rank, `${dir} depends on ${name}`).toBeLessThanOrEqual(
-                    component.rank,
-                );
-            }
+    test('redirects only retired routes, to pages that exist', () => {
+        const live = authoredPages(ROOT).map(({ slug }) => `/${slug}/`);
+        for (const [from, to] of Object.entries(REDIRECTS)) {
+            expect(live, from).not.toContain(from);
+            if (/^\/(design|development)\//.test(to))
+                expect(live, to).toContain(to.replace(/#.*/, ''));
         }
     });
+});
+
+// UPDATE_MAP=1 rewrites the table from the map.
+test('the owner table on the principles page is the map', () => {
+    const path = resolve(CONTENT, 'design/principles.md');
+    const page = readFileSync(path, 'utf8');
+    const BLOCK = /(<!-- map:start -->\n)[\s\S]*?(<!-- map:end -->)/;
+    const cells = (text) =>
+        text.replace(/ *\| */g, '|').replace(/-{3,}/g, '---');
+    const proposed = new Set(
+        authoredPages(ROOT)
+            .filter(({ maturity }) => maturity)
+            .map(({ slug }) => slug),
+    );
+    const table = ownerTable(PAGES, proposed);
+    if (process.env.UPDATE_MAP) {
+        const fill = (_, a, b) => `${a}\n${table}\n\n${b}`;
+        writeFileSync(path, page.replace(BLOCK, fill));
+        return;
+    }
+    expect(cells(BLOCK.exec(page)?.[0] ?? '')).toContain(cells(table));
 });
 
 test('dependencies reads every form a manifest may use', () => {
@@ -258,12 +217,51 @@ test('pagesForFile finds the pages of a changed module', () => {
     expect(pagesForFile(SMALL, 'README.md')).toEqual([]);
 });
 
-test('sidebarGroups groups pages by subsystem and drops empty groups', () => {
-    expect(sidebarGroups(SMALL, 'design')).toEqual([
-        { label: 'A', items: [{ slug: 'design/a' }] },
-        { label: 'B', items: [{ slug: 'design/b' }, { slug: 'design/c' }] },
+test('designSidebar nests subsystems only where a component has several', () => {
+    const group = (label, ...slugs) => ({
+        label,
+        collapsed: true,
+        items: slugs.map((slug) => ({ slug })),
+    });
+    expect(designSidebar(SMALL)).toEqual([
+        group('low', 'design/a'),
+        group('high', 'design/b', 'design/c'),
     ]);
-    expect(sidebarGroups(SMALL, 'development')).toEqual([]);
+    expect(
+        designSidebar({
+            ...SMALL,
+            subsystems: [
+                ...SMALL.subsystems,
+                { id: 'high/c', label: 'C', modules: [] },
+            ],
+            pages: [
+                row('design/high', 'high/b'),
+                ...SMALL.pages.slice(0, 2),
+                row('design/c', 'high/c'),
+            ],
+        })[1],
+    ).toEqual({
+        label: 'high',
+        collapsed: true,
+        items: [
+            { slug: 'design/high' },
+            group('B', 'design/b'),
+            group('C', 'design/c'),
+        ],
+    });
+});
+
+test('ownerTable leaves out proposed pages and pages that own nothing', () => {
+    const pages = [
+        row('design/a', 'low/a', [], ['One', 'Two']),
+        row('design/b', 'low/a'),
+        row('design/c', 'low/a', [], ['Three']),
+    ];
+    expect(ownerTable(pages, new Set(['design/c'])).split('\n')).toEqual([
+        '| Domain | Owner doc |',
+        '| --- | --- |',
+        '| One, Two | [](/design/a/) |',
+    ]);
 });
 
 test('componentOf reads the id prefix', () => {

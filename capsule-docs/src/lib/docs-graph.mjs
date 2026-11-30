@@ -177,22 +177,60 @@ export function pagesForFile({ subsystems, pages }, file) {
 }
 
 /**
- * Sidebar groups for the pages under `prefix`, one per subsystem that has any.
+ * The Design section's sidebar: one group per component in map order, its
+ * index page first, then one group per subsystem. A component with a single
+ * subsystem lists its pages directly.
  *
  * @param {DocsMap} map
- * @param {string} prefix `design` or `development`.
+ * @param {string} [prefix]
  */
-export function sidebarGroups({ subsystems, pages }, prefix) {
-    return subsystems
-        .map(({ id, label }) => ({
-            label,
-            items: pages
-                .filter(
-                    ({ slug, subsystem }) =>
-                        subsystem === id &&
-                        (slug === prefix || slug.startsWith(`${prefix}/`)),
-                )
-                .map(({ slug }) => ({ slug })),
-        }))
+export function designSidebar(
+    { components, subsystems, pages },
+    prefix = 'design',
+) {
+    return components
+        .map(({ id, label }) => {
+            const index = `${prefix}/${id}`;
+            const groups = subsystems
+                .filter((subsystem) => componentOf(subsystem.id) === id)
+                .map((subsystem) => ({
+                    label: subsystem.label,
+                    collapsed: true,
+                    items: pages
+                        .filter(
+                            ({ slug, subsystem: owner }) =>
+                                owner === subsystem.id &&
+                                slug !== index &&
+                                (slug === prefix ||
+                                    slug.startsWith(`${prefix}/`)),
+                        )
+                        .map(({ slug }) => ({ slug })),
+                }))
+                .filter(({ items }) => items.length > 0);
+            return {
+                label,
+                collapsed: true,
+                items: [
+                    ...(pages.some(({ slug }) => slug === index)
+                        ? [{ slug: index }]
+                        : []),
+                    ...(groups.length === 1 ? groups[0].items : groups),
+                ],
+            };
+        })
         .filter(({ items }) => items.length > 0);
+}
+
+/**
+ * Rows of the owner table: each settled page that owns a subject, in map order.
+ *
+ * @param {Page[]} pages
+ * @param {ReadonlySet<string>} proposed Slugs whose maturity is draft or tentative.
+ * @returns {string} Markdown.
+ */
+export function ownerTable(pages, proposed) {
+    const rows = pages
+        .filter(({ slug, owns }) => owns.length > 0 && !proposed.has(slug))
+        .map(({ slug, owns }) => `| ${owns.join(', ')} | [](/${slug}/) |`);
+    return ['| Domain | Owner doc |', '| --- | --- |', ...rows].join('\n');
 }
