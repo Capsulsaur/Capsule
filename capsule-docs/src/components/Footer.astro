@@ -3,7 +3,9 @@
 // pagination) and appends the site footer to every page.
 import Default from '@astrojs/starlight/components/Footer.astro';
 import SiteFooter from './SiteFooter.astro';
+import WhyCard from './WhyCard.astro';
 ---
 
+<WhyCard />
 <Default><slot /></Default>
 <SiteFooter />

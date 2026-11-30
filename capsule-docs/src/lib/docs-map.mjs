@@ -885,3 +885,20 @@ export const REDIRECTS = {
         '/design/backup-recovery/#recovery-paths',
     '/reference/crates/': '/reference/sdk/rust/',
 };
+
+/**
+ * The post that tells the story of a page's contract, by blog entry id. Shown
+ * on the page once the post is published; a draft shows nothing.
+ *
+ * @type {Record<string, string>}
+ */
+export const WHY = {
+    'design/cryptography/encryption': 'blog/the-blob-format-part-by-part',
+    'design/transfer': 'blog/transfers-on-bad-networks',
+    'design/transfer/upload': 'blog/transfers-on-bad-networks',
+    'design/library/lifecycle/search-quality': 'blog/measuring-semantic-search',
+    'design/search': 'blog/measuring-semantic-search',
+    'design/thumbnails': 'blog/thumbnails-previews-and-jxl',
+    'design/apps/platform/push-relay': 'blog/why-no-relay-became-a-relay',
+    'design/principles': 'blog/docs-you-can-audit',
+};

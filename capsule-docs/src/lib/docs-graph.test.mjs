@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
@@ -16,7 +16,7 @@ import {
     pagesForFile,
     requiredBy,
 } from './docs-graph.mjs';
-import { PAGES, REDIRECTS } from './docs-map.mjs';
+import { PAGES, REDIRECTS, WHY } from './docs-map.mjs';
 
 const ROOT = resolve(import.meta.dirname, '../../..');
 const CONTENT = resolve(ROOT, 'capsule-docs/src/content/docs');
@@ -49,6 +49,14 @@ describe('the docs map', () => {
                 .filter((slug) => /^design(\/|$)/.test(slug))
                 .sort(),
         );
+    });
+
+    test('points every page with a story at a post that exists', () => {
+        const slugs = authoredPages(ROOT).map(({ slug }) => slug);
+        for (const [slug, post] of Object.entries(WHY)) {
+            expect(slugs).toContain(slug);
+            expect(existsSync(resolve(CONTENT, `${post}.md`)), post).toBe(true);
+        }
     });
 
     test('redirects only retired routes, to pages that exist', () => {

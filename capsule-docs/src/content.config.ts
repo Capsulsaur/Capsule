@@ -46,6 +46,11 @@ export const collections = {
                                         z.string().regex(DATE_PATTERN),
                                     ),
                                     digest: z.string().regex(DIGEST_PATTERN),
+                                    // What the page rests on (page-basis.mjs).
+                                    basis: z
+                                        .string()
+                                        .regex(DIGEST_PATTERN)
+                                        .optional(),
                                 })
                                 .strict(),
                         ])

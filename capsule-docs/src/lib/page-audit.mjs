@@ -7,6 +7,7 @@
 //       commit: <40-hex sha>      the commit whose copy of the page was audited
 //       date: YYYY-MM-DD          when, in UTC
 //       digest: sha256:<64-hex>   of the page with this block removed
+//       basis: sha256:<64-hex>    optional, of what it rests on (page-basis.mjs)
 //
 // The status is never written down: it is computed by comparing the stamped
 // digest with the page as it is now, so an edit after an audit shows at once
@@ -19,7 +20,7 @@ import { createHash } from 'node:crypto';
 /**
  * @typedef {{ state: 'absent' }
  *   | { state: 'none' }
- *   | { state: 'stamp', commit: string, date: string, digest: string }
+ *   | { state: 'stamp', commit: string, date: string, digest: string, basis?: string }
  *   | { state: 'malformed', reason: string }} ParsedAudit
  */
 /**
@@ -43,6 +44,7 @@ const FIELDS = /** @type {const} */ ({
     date: DATE_PATTERN,
     digest: DIGEST_PATTERN,
 });
+const OPTIONAL_FIELDS = /** @type {const} */ ({ basis: DIGEST_PATTERN });
 // Fences may carry trailing blanks, as Astro's own frontmatter reader allows.
 const FRONTMATTER = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?=\n|$)/;
 const AUDIT_KEY = /^audit:(.*)$/;
@@ -163,7 +165,10 @@ export function parseAudit(source) {
                 reason: `unreadable line "${line.trim()}"`,
             };
         const [, key, raw] = field;
-        if (!Object.hasOwn(FIELDS, key)) {
+        if (
+            !Object.hasOwn(FIELDS, key) &&
+            !Object.hasOwn(OPTIONAL_FIELDS, key)
+        ) {
             return { state: 'malformed', reason: `unknown field audit.${key}` };
         }
         if (Object.hasOwn(stamp, key)) {
@@ -185,6 +190,14 @@ export function parseAudit(source) {
             };
         }
     }
+    for (const [key, pattern] of Object.entries(OPTIONAL_FIELDS)) {
+        if (Object.hasOwn(stamp, key) && !pattern.test(stamp[key])) {
+            return {
+                state: 'malformed',
+                reason: `audit.${key} "${stamp[key]}" does not match ${pattern}`,
+            };
+        }
+    }
     if (!isCalendarDate(stamp.date)) {
         return {
             state: 'malformed',
@@ -196,6 +209,7 @@ export function parseAudit(source) {
         commit: stamp.commit,
         date: stamp.date,
         digest: stamp.digest,
+        ...(stamp.basis ? { basis: stamp.basis } : {}),
     };
 }
 
@@ -206,9 +220,11 @@ export function parseAudit(source) {
  *
  * @param {string} source
  * @param {string} [page] Named in the error.
+ * @param {() => string | undefined} [basis] What the page rests on now, read
+ *   only for a stamp that pins one.
  * @returns {PageAudit | undefined}
  */
-export function pageAudit(source, page = 'page') {
+export function pageAudit(source, page = 'page', basis = undefined) {
     const audit = parseAudit(source);
     switch (audit.state) {
         case 'absent':
@@ -220,7 +236,8 @@ export function pageAudit(source, page = 'page') {
         case 'stamp':
             return {
                 status:
-                    audit.digest === auditDigest(source)
+                    audit.digest === auditDigest(source) &&
+                    (!audit.basis || !basis || audit.basis === basis())
                         ? 'audited'
                         : 'outdated',
                 commit: audit.commit,
@@ -245,10 +262,10 @@ export function auditStatus(source) {
  * LF-terminated and computes to `audited`.
  *
  * @param {string} source
- * @param {{ commit: string, date: string }} at
+ * @param {{ commit: string, date: string, basis?: string }} at
  * @returns {string}
  */
-export function stampAudit(source, { commit, date }) {
+export function stampAudit(source, { commit, date, basis }) {
     if (!COMMIT_PATTERN.test(commit)) {
         throw new Error(`audit commit "${commit}" is not a full 40-hex sha`);
     }
@@ -264,6 +281,7 @@ export function stampAudit(source, { commit, date }) {
         `  commit: ${commit}`,
         `  date: ${date}`,
         `  digest: ${auditDigest(source)}`,
+        ...(basis ? [`  basis: ${basis}`] : []),
     ];
     const range = auditRange(parts.lines) ?? {
         start: parts.lines.length,
