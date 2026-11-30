@@ -31,8 +31,8 @@ pub use keywrap::{
 };
 pub use rekey::{
     RekeyStreamError, encrypt_asset_rekey, encrypt_asset_rekey_stream,
-    encrypt_asset_rekey_stream_with_prefix, encrypt_asset_rekey_with_prefix, seal_metadata_blob,
-    seal_metadata_blob_with_nonce,
+    encrypt_asset_rekey_stream_with_prefix, encrypt_asset_rekey_with_prefix, open_document,
+    seal_document, seal_metadata_blob, seal_metadata_blob_with_nonce,
 };
 pub use stream::{
     AssetEncryption, CIPHERTEXT_CHUNK, CiphertextReader, NONCE_PREFIX_LEN, PLAINTEXT_CHUNK,

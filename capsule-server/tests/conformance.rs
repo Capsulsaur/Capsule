@@ -6121,8 +6121,17 @@ async fn upgrade_block(
     // impostor — which is the check working, in the middle of a walk about something else.
     let dsk = support::identity_key();
     let intent = uuid::Uuid::parse_str("019a0000-0000-7000-8000-0000000000c0").expect("a uuid");
-    let signed =
-        || support::signed_upgrade_intent(&dsk, support::device(), intent, "2030-01-01", 300);
+    let signed_for = |album: &str| {
+        support::signed_upgrade_intent(
+            &dsk,
+            support::device(),
+            &capsule_server::store::AlbumId::new(album),
+            intent,
+            "2030-01-01",
+            300,
+        )
+    };
+    let signed = || signed_for(album);
 
     // 401 and 403 are the scheme's, on all three.
     for (method, uri) in [("POST", path.clone()), ("GET", path.clone())] {
@@ -6251,7 +6260,14 @@ async fn upgrade_block(
         .header("authorization", bearer)
         .body(
             "application/cbor",
-            support::signed_upgrade_intent(&dsk, support::device(), other, "2030-01-01", 300),
+            support::signed_upgrade_intent(
+                &dsk,
+                support::device(),
+                &capsule_server::store::AlbumId::new(album),
+                other,
+                "2030-01-01",
+                300,
+            ),
         )
         .send()
         .await
@@ -6291,7 +6307,7 @@ async fn upgrade_block(
     client
         .post(&format!("/v1/albums/{stranger}/upgrade"))
         .header("authorization", bearer)
-        .body("application/cbor", signed())
+        .body("application/cbor", signed_for(stranger))
         .send()
         .await
         .assert_status(StatusCode::NOT_FOUND);

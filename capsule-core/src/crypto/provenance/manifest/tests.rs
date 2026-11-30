@@ -181,6 +181,7 @@ fn derivative_chain_is_independent() {
         model_version: None,
         generated_at: "2026-05-31T12:00:00Z".into(),
         prior_provenance_hash: None,
+        unknown: Default::default(),
     }
     .sign(&device, &write)
     .unwrap();
@@ -285,6 +286,7 @@ fn an_absent_lineage_is_wire_absent_and_does_not_move_the_signature() {
         frozen_state_hash: Hash32([0xEE; 32]),
         from_suite_id: 1,
         to_suite_id: 1,
+        unknown: Default::default(),
     });
     let present = forked.signing_bytes();
     assert_ne!(

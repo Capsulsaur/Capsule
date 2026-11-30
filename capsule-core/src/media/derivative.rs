@@ -572,6 +572,7 @@ pub(super) fn sign_derivative(
         model_version: None,
         generated_at: ctx.generated_at.clone(),
         prior_provenance_hash: *prior,
+        unknown: Default::default(),
     };
     let manifest = core
         .sign(ctx.device_signer, ctx.write_tier_signer)

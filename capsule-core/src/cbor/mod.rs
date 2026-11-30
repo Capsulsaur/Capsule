@@ -12,6 +12,8 @@
 //!
 //! [Metadata — Canonical CBOR Encoding]: https://docs/design/metadata/#canonical-cbor-encoding
 
+#[cfg(test)]
+pub(crate) mod arbitrary;
 mod encode;
 mod open_map;
 

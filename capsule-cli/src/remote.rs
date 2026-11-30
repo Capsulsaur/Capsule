@@ -635,7 +635,7 @@ async fn recover_with(
         library,
         passphrase,
         params,
-        MasterKey::from_bytes(master),
+        MasterKey::from_bytes(*master),
         user_id,
         &sealed,
     )?;

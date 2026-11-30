@@ -26,7 +26,7 @@ audit: none
 backup.tar
 ├── VERSION                    # plaintext: format version, crypto_suite_id, min_protocol_version, wrap salt + Argon2id cost
 ├── MANIFEST.cbor              # entry list, hashes, sizes, exporter identity; HMAC + hybrid signature
-├── keys/amk-ledger.cbor       # every needed AMK version, wrapped under the backup wrap key
+├── keys/amk-ledger.cbor       # nonce(12) || every needed AMK version, sealed under the ledger key (C2)
 ├── library/attestation-keys.cbor # pinned server attestation-key history, verbatim (optional)
 └── <sorted by (album_id, asset_id, blob_role)>
     ├── blobs/{hash}           # ciphertext blobs
@@ -39,12 +39,12 @@ backup.tar
     └── docs/{album|stack}/{id} # album/stack label record, sealed under its album's AMK (optional)
 ```
 
-- **C2. Self-sufficient.** The AMK ledger ([](/design/cryptography/keys/#album-master-keys-amks)) is wrapped under the passphrase-derived backup wrap key, not a device key, so the passphrase alone decrypts every included blob with no server or MLS state.
+- **C2. Self-sufficient.** The AMK ledger ([](/design/cryptography/keys/#album-master-keys-amks)) is sealed under a key of the passphrase-derived backup wrap key, not a device key, so the passphrase alone decrypts every included blob with no server or MLS state. The wrap key is only expanded, never used directly: `HKDF-SHA512(wrap_key, salt = wrap_salt)` yields the ledger key under `backup-ledger-seal/v1` and the MANIFEST key under `backup-manifest-mac/v1`. The ledger seal draws a fresh random nonce, stored in front of it, and every export draws a fresh `wrap_salt`.
 - **C3.** **Uncompressed** (ciphertext is incompressible) and **streamable**: no central directory, so terabyte exports need no seeking.
 - **C4.** Restore MUST stream too: it verifies the artifact in one forward pass and commits in a second, holding the manifest, the AMK ledger and one STREAM chunk at a time, never a whole entry or the whole artifact.
-- **C5. Deterministic.** Sorted entries and normalized ustar headers (`mtime`/`uid`/`gid` = 0, empty names, fixed modes, no PAX), so re-exports of the same content are byte-identical.
+- **C5. Deterministic.** Sorted entries and normalized ustar headers (`mtime`/`uid`/`gid` = 0, empty names, fixed modes, no PAX), so re-exports of the same content hold the same entries in the same order. They differ only in `VERSION` (a fresh salt), the sealed ledger (a fresh nonce) and the MANIFEST that covers it, and are equal once opened.
 - **C6. Manifest first.** `MANIFEST.cbor` follows `VERSION` and precedes every blob, so a streaming reader has the integrity list up front. Both checks MUST pass before restore:
-  - **C6.1.** **HMAC** under the wrap key ([](/design/cryptography/primitives/#password-based-kdf)) catches truncation, reordering and corruption before decrypt.
+  - **C6.1.** **HMAC** under the MANIFEST key of C2 ([](/design/cryptography/primitives/#password-based-kdf)) catches truncation, reordering and corruption before decrypt.
   - **C6.2.** **Hybrid signature** ([](/design/cryptography/primitives/#signature-scheme)) by the exporter's DSK ([](/design/cryptography/keys/#device-keys)) defeats a wrap-key thief who re-HMACs.
   - **C6.3.** Restore resolves the exporter's key from the account's pinned device directory ([](/design/cryptography/keys/#device-directory)) by the manifest's `exporter_device`, never from a key the caller supplies.
   - **C6.4.** An exporter absent from the directory is refused.
@@ -110,7 +110,7 @@ backup.tar
 
 - **K1.** The master key and the sealed identity ([](/design/cryptography/keys/#registered-accounts)) open a recovered library as the account, but AMKs ([](/design/cryptography/keys/#album-master-keys-amks)) are exported from each album's MLS group for its epoch and then only stored: MLS deletes the epoch secret, so nothing can re-derive them (an album under the offline reference authority mints them at random).
 - **K2.** Each album's key state is therefore escrowed beside the master-key escrow, so a device recovered from the recovery secret alone can open every album.
-- **K3. What is escrowed.** One blob per album: every epoch's AMK, the album's write-tier and admin seeds, and its authority, prefixed with a domain separator and sealed under the master key.
+- **K3. What is escrowed.** One blob per album: every epoch's AMK, the album's write-tier and admin seeds, and its authority, sealed under the master key for that album ([](/design/cryptography/primitives/#key-derivation), K3) and carried after the 16 bytes of the album id it was sealed for.
 - **K4.** The album blob adds no root ([](#single-root-invariant)).
 - **K5.** A recovered device holds the album as the device that escrowed it did, so it can still write to it.
 - **K6. Where.** One opaque slot per album per account, stored or replaced individually in one operation and listed together ([](/reference/api/auth/)), under the device-signed write rule of [](#master-key-escrow).
@@ -126,7 +126,7 @@ backup.tar
 - **K16.** If another device rotated further, the escrow holds epochs this device lacks, and this device's push leaves it alone; its own epochs are already covered.
 - **K17. Adopted before any album is resolved.** `capsule auth recover` fetches the escrows before deriving anything and, once the library is created, adopts every escrowed album before anything calls `ensure_album`.
 - **K18.** Adopting before `ensure_album` stops a recovered library minting a fresh AMK under the stored default-album id, which the account's other devices already wrote under.
-- **K19. Failure handling.** An escrow that opens but is inconsistent (served under another album's id, not an album escrow, or with an authority that does not re-verify) refuses the recovery, and the new library is removed.
+- **K19. Failure handling.** An escrow that opens but is inconsistent (sealed for an album other than the id it is served under, or with an authority that does not re-verify) refuses the recovery, and the new library is removed.
 - **K20.** An escrow that does not open under the recovered master key is skipped: another library sealed it before the escrow was replaced, its albums belong to that library's key, and refusing them would lock the account out for good.
 - **K21. Known limit.** Two devices can each hold an album and rotate it independently, so each holds an epoch the other lacks, or the same epoch under another key.
 - **K22.** Neither device may replace the other's escrow: the escrow stays as the first writer left it, and the album is uncovered on the other device.
@@ -287,7 +287,7 @@ The stages run in this order, and a stage reads nothing an earlier one has not p
 - **V1.** Local verify is offline and side-effect free; stale-cache refresh after rotation; cadence and re-arm under a mocked clock.
 - **V2.** Guided re-wrap keeps the master key (hashes unchanged) and rejects the old escrow.
 - **V3.** Single-root tripwire: no second secret class in the schema.
-- **V4.** Artifact round-trip; byte-identical re-export; deterministic dry-run report.
+- **V4.** Artifact round-trip; a re-export is equal once opened; deterministic dry-run report.
 - **V5.** Tampering is caught by HMAC, then signature, then directory membership; a missing AMK version is caught at dry-run.
 - **V6.** A revoked exporter's artifact restores whatever its `export_timestamp`, backdated or not, and an asset inside it that its provenance refuses is refused; an exporter absent from the directory history is refused.
 - **V7.** Restore of an artifact larger than the test's memory cap completes within the cap.

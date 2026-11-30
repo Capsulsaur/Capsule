@@ -53,6 +53,12 @@ impl OpenMap {
         Ok(Self { record, fields })
     }
 
+    /// Whether the map still holds `key`.
+    #[must_use]
+    pub fn contains(&self, key: &str) -> bool {
+        self.fields.contains_key(key)
+    }
+
     /// Take a required field.
     ///
     /// # Errors

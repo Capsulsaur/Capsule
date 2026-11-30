@@ -1,4 +1,7 @@
+use proptest::prelude::*;
+
 use super::*;
+use crate::cbor::arbitrary::{from_newer_writer, unknown_keys};
 
 fn setup() -> (Uuid, HybridSigningKey, HybridSigningKey, HybridSigningKey) {
     // album, admin key, write-tier epoch 1 key, write-tier epoch 2 key
@@ -70,13 +73,19 @@ fn attestation_signed_by_wrong_admin_fails() {
     let mut auth = ReferenceAuthority::new(album, admin.verifying_key());
     // Bypass the debug_assert by inserting a wrongly-signed entry directly.
     let wt = w1.verifying_key();
-    let sig = imposter.sign(&attestation_bytes(album, AmkVersion(1), &wt));
+    let sig = imposter.sign(&attestation_bytes(
+        album,
+        AmkVersion(1),
+        &wt,
+        &BTreeMap::new(),
+    ));
     auth.entries.insert(
         1,
         Entry {
             write_tier_pub: wt,
             admin_sig: sig,
             amk_present: true,
+            unknown: BTreeMap::new(),
         },
     );
     auth.ceiling = AmkVersion(1);
@@ -136,4 +145,43 @@ fn tampered_ledger_is_rejected_on_reload() {
     let mut ledger = auth.to_ledger();
     ledger.entries[0].write_tier_pub = w2.verifying_key();
     assert!(ReferenceAuthority::from_ledger(&ledger, &BTreeSet::from([1])).is_none());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// An epoch attested by a newer writer verifies over the keys it added, and not without them.
+    /// The album is the ledger's alone to name.
+    #[test]
+    fn a_ledger_entry_keeps_unknown_keys_under_the_signature(unknown in unknown_keys()) {
+        let (album, admin, w1, _) = setup();
+        let mut ledger = ReferenceAuthority::new(album, admin.verifying_key())
+            .with_epoch(&admin, AmkVersion(1), &w1.verifying_key(), true)
+            .to_ledger();
+        let attestation: Value = cbor::from_slice(&attestation_bytes(
+            album,
+            AmkVersion(1),
+            &w1.verifying_key(),
+            &BTreeMap::new(),
+        ))
+        .unwrap();
+        ledger.entries[0].admin_sig = admin.sign(&from_newer_writer(&attestation, &unknown, &[]));
+        let decode = |ledger: &SignedEpochLedger, unknown: &BTreeMap<String, Value>| {
+            let wire = from_newer_writer(&ledger.entries, unknown, &[]);
+            cbor::from_slice::<Vec<LedgerEntry>>(&wire)
+        };
+        let held = BTreeSet::new();
+
+        ledger.entries = decode(&ledger, &unknown).unwrap();
+        let authority = ReferenceAuthority::from_ledger(&ledger, &held).expect("it verifies");
+        prop_assert_eq!(
+            cbor::to_canonical_vec(&authority.to_ledger()).unwrap(),
+            cbor::to_canonical_vec(&ledger).unwrap()
+        );
+        ledger.entries[0].unknown.clear();
+        prop_assert!(ReferenceAuthority::from_ledger(&ledger, &held).is_none());
+
+        let another_album = BTreeMap::from([("album_id".to_owned(), Value::Null)]);
+        prop_assert!(decode(&ledger, &another_album).is_err());
+    }
 }

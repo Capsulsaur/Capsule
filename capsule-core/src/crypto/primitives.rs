@@ -84,6 +84,32 @@ pub mod info {
     ///
     /// [Share Links]: https://docs/design/share-links/
     pub const SHARE_METADATA_V1: &[u8] = b"share-metadata/v1";
+    /// Backup AMK-ledger seal key, from the artifact's wrap key and salt.
+    pub const BACKUP_LEDGER_SEAL_V1: &[u8] = b"backup-ledger-seal/v1";
+    /// Backup MANIFEST MAC key, from the artifact's wrap key and salt.
+    pub const BACKUP_MANIFEST_MAC_V1: &[u8] = b"backup-manifest-mac/v1";
+    /// Album label record key ([`DocKind::Album`](crate::crypto::keys::DocKind)).
+    pub const ALBUM_DOC_V1: &[u8] = b"album-doc/v1";
+    /// Stack label record key ([`DocKind::Stack`](crate::crypto::keys::DocKind)).
+    pub const STACK_DOC_V1: &[u8] = b"stack-doc/v1";
+    /// Album-group assertion key ([`DocKind::GroupAssertion`](crate::crypto::keys::DocKind)).
+    pub const GROUP_ASSERTION_V1: &[u8] = b"group-assertion/v1";
+    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
+    pub const SEAL_ACCOUNT_IDENTITY_V1: &[u8] = b"master-seal/account-identity/v1";
+    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
+    pub const SEAL_IDENTITY_ESCROW_V1: &[u8] = b"master-seal/identity-escrow/v1";
+    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
+    pub const SEAL_DEVICE_SIGNING_V1: &[u8] = b"master-seal/device-signing/v1";
+    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
+    pub const SEAL_DEVICE_ENCRYPTION_V1: &[u8] = b"master-seal/device-encryption/v1";
+    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
+    pub const SEAL_DEVICE_SIGNER_SEED_V1: &[u8] = b"master-seal/device-signer-seed/v1";
+    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
+    pub const SEAL_ALBUM_STORE_V1: &[u8] = b"master-seal/album-store/v1";
+    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
+    pub const SEAL_ALBUM_ESCROW_V1: &[u8] = b"master-seal/album-escrow/v1";
+    /// Master-key seal subkey ([`SealPurpose`](crate::crypto::keys::SealPurpose)).
+    pub const SEAL_DROP_KEY_V1: &[u8] = b"master-seal/drop-key/v1";
 }
 
 /// Device hardware tier, selecting Argon2id cost parameters at *wrap* time. The chosen

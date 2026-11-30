@@ -16,6 +16,9 @@
 //! [`LeafBinding`]; [`verify_leaf_binding`] is the gate every membership ceremony runs before
 //! admitting a KeyPackage or trusting a joiner.
 
+use std::collections::BTreeMap;
+
+use ciborium::Value;
 use openmls::prelude::{
     BasicCredential, Credential, CredentialType, CredentialWithKey, KeyPackage, KeyPackageBundle,
 };
@@ -25,11 +28,12 @@ use uuid::Uuid;
 
 use super::provider::CapsuleMlsProvider;
 use super::{OpenMlsAuthorityError, PINNED_CIPHERSUITE, pinned_capabilities};
+use crate::cbor::OpenMap;
 use crate::crypto::keys::directory::{DeviceEntry, DirectoryCore};
 use crate::crypto::keys::{DeviceDirectory, HybridSignature, HybridSigningKey};
 
 /// The signed core of a [`LeafBinding`] — the bytes the device DSK's hybrid signature covers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub(crate) struct LeafBindingCore {
     /// The account the device belongs to (must equal the device directory's `user_id`).
     pub user_id: Uuid,
@@ -38,6 +42,27 @@ pub(crate) struct LeafBindingCore {
     /// The device's MLS **Ed25519** leaf signature public key, as bound into the group.
     #[serde(with = "serde_bytes")]
     pub mls_signature_key: Vec<u8>,
+    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
+    /// over. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
+}
+
+// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
+impl Eq for LeafBindingCore {}
+
+impl<'de> Deserialize<'de> for LeafBindingCore {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("leaf binding core", d)?;
+        Ok(Self {
+            user_id: m.take("user_id")?,
+            device_id: m.take("device_id")?,
+            mls_signature_key: m
+                .take::<serde_bytes::ByteBuf, _>("mls_signature_key")?
+                .into_vec(),
+            unknown: m.into_unknown(),
+        })
+    }
 }
 
 impl LeafBindingCore {
@@ -70,6 +95,7 @@ impl LeafBinding {
             user_id,
             device_id,
             mls_signature_key,
+            unknown: Default::default(),
         };
         let identity_sig = dsk.sign(&core.signing_bytes()?);
         Ok(Self { core, identity_sig })
@@ -257,3 +283,6 @@ impl MlsDeviceIdentity {
         .sign(ik)
     }
 }
+
+#[cfg(test)]
+mod tests;

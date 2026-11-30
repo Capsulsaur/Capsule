@@ -73,6 +73,7 @@ fn quiescence(intent: u128, received_secs: i64, deadline_secs: u64) -> UpgradeQu
     UpgradeQuiescence {
         intent: capsule_core::crypto::upgrade::UpgradeIntent {
             intent_id: Uuid::from_u128(intent),
+            album_id: Uuid::from_u128(0xA1B),
             from_protocol_version: "2026-01-01".to_owned(),
             to_protocol_version: "2026-06-01".to_owned(),
             from_suite_id: 1,
@@ -80,6 +81,7 @@ fn quiescence(intent: u128, received_secs: i64, deadline_secs: u64) -> UpgradeQu
             proposer_user: Uuid::from_u128(0xA1),
             proposer_device: Uuid::from_u128(0xD1),
             deadline_secs,
+            unknown: Default::default(),
         },
         received_at: at(received_secs),
     }

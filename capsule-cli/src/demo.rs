@@ -221,7 +221,7 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
         &fresh_lib,
         b"new-device-pass",
         DEMO_KDF,
-        MasterKey::from_bytes(master),
+        MasterKey::from_bytes(*master),
         ws.user_id(),
         &ws.sealed_identity(),
     )
@@ -276,7 +276,7 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
     let shares = split_seed_2of3(&seed);
     let recovered =
         recover_seed(&[shares[0].clone(), shares[2].clone()]).map_err(|e| eyre!("shamir: {e}"))?;
-    if recovered == seed {
+    if recovered.as_slice() == seed.as_slice() {
         ok("split into 3 shares; any 2 reconstruct the seed (1 alone reveals nothing)");
     } else {
         return Err(eyre!("shamir reconstruction failed"));

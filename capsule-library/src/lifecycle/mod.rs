@@ -74,6 +74,7 @@ use capsule_core::sidecar::{DocError, LabelError, RegionError};
 use jiff::Timestamp;
 use thiserror::Error;
 use uuid::Uuid;
+use zeroize::Zeroize;
 
 pub use self::album::{AdoptedAlbumKeys, AlbumKeyEscrowPlan};
 pub use self::backup::{BackupImport, PeerExport, RefusedAsset};
@@ -282,6 +283,17 @@ pub struct AlbumKeys {
     /// The current (highest) epoch — the one new imports are written under.
     pub current_epoch: u32,
 }
+
+/// The AMKs are zeroed here; the signing keys zero themselves.
+impl Drop for AlbumKeys {
+    fn drop(&mut self) {
+        for amk in self.amks.values_mut() {
+            amk.zeroize();
+        }
+    }
+}
+
+impl zeroize::ZeroizeOnDrop for AlbumKeys {}
 
 impl AlbumKeys {
     /// The write-tier signing key every asset manifest in this album is signed under, or

@@ -23,9 +23,9 @@ use std::io::{Read, Write};
 use thiserror::Error;
 use uuid::Uuid;
 
-use super::blob::{NONCE_LEN, seal_blob_with_nonce};
+use super::blob::{NONCE_LEN, blob_nonce, open_blob, seal_blob_with_nonce};
 use super::stream::{AssetEncryption, NONCE_PREFIX_LEN, StreamError, encrypt_asset_with_prefix};
-use crate::crypto::keys::Amk;
+use crate::crypto::keys::{Amk, DocKind};
 use crate::crypto::{CryptoError, rng};
 
 /// Encrypt `plaintext` as a first or re-rolled asset write under `amk` scoped to `file_id`:
@@ -167,6 +167,29 @@ pub fn seal_metadata_blob_with_nonce(
     let blob_key = amk.derive_blob_key(blob_id, &nonce);
     let wire = seal_blob_with_nonce(&blob_key, nonce, plaintext);
     Ok((wire, blob_key))
+}
+
+/// Seal a signed document's `plaintext` under `amk`, in the metadata-blob wire format with a
+/// fresh nonce, keyed by its `kind` and id.
+pub fn seal_document(amk: &Amk, kind: DocKind, doc_id: &Uuid, plaintext: &[u8]) -> Vec<u8> {
+    let nonce = rng::random_array::<NONCE_LEN>();
+    seal_blob_with_nonce(&amk.derive_doc_key(kind, doc_id, &nonce), nonce, plaintext)
+}
+
+/// Open a document sealed by [`seal_document`] as the same `kind` and id.
+///
+/// # Errors
+///
+/// [`CryptoError::Malformed`] when `wire` is too short, [`CryptoError::Auth`] when it was sealed
+/// under another key, as another kind, or for another id, or was altered.
+pub fn open_document(
+    amk: &Amk,
+    kind: DocKind,
+    doc_id: &Uuid,
+    wire: &[u8],
+) -> Result<Vec<u8>, CryptoError> {
+    let nonce = blob_nonce(wire).ok_or(CryptoError::Malformed("sealed document too short"))?;
+    open_blob(&amk.derive_doc_key(kind, doc_id, &nonce), wire)
 }
 
 #[cfg(test)]

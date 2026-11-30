@@ -3,6 +3,10 @@ use uuid::Uuid;
 
 use super::*;
 
+fn account() -> Account {
+    Account::create(crate::ambient::system_ids())
+}
+
 fn one_album() -> AlbumStore {
     let album = Uuid::from_u128(0x11);
     let mut store = AlbumStore::new();
@@ -18,18 +22,14 @@ fn one_album() -> AlbumStore {
 #[test]
 fn album_store_load_returns_none_for_a_library_that_never_had_one() {
     let dir = TempDir::new().unwrap();
-    assert!(
-        AlbumStore::load(dir.path(), &MasterKey::generate())
-            .unwrap()
-            .is_none()
-    );
+    assert!(AlbumStore::load(dir.path(), &account()).unwrap().is_none());
 }
 
 #[test]
 fn a_saved_store_loads_back_and_the_file_is_sealed() {
     let dir = TempDir::new().unwrap();
-    let master = MasterKey::generate();
-    one_album().save(dir.path(), &master).unwrap();
+    let account = account();
+    one_album().save(dir.path(), &account).unwrap();
 
     let on_disk = fs::read(<AlbumStore as AlbumStoreFile>::path(dir.path())).unwrap();
     assert!(
@@ -41,7 +41,7 @@ fn a_saved_store_loads_back_and_the_file_is_sealed() {
         "the temp file is renamed over the store, never left behind"
     );
 
-    let back = AlbumStore::load(dir.path(), &master).unwrap().unwrap();
+    let back = AlbumStore::load(dir.path(), &account).unwrap().unwrap();
     assert_eq!(back.albums().len(), 1);
     assert_eq!(back.albums()[0].amks, one_album().albums()[0].amks);
 }
@@ -49,8 +49,6 @@ fn a_saved_store_loads_back_and_the_file_is_sealed() {
 #[test]
 fn a_store_sealed_under_another_master_key_is_refused_on_load() {
     let dir = TempDir::new().unwrap();
-    one_album()
-        .save(dir.path(), &MasterKey::generate())
-        .unwrap();
-    assert!(AlbumStore::load(dir.path(), &MasterKey::generate()).is_err());
+    one_album().save(dir.path(), &account()).unwrap();
+    assert!(AlbumStore::load(dir.path(), &account()).is_err());
 }

@@ -1,4 +1,7 @@
+use proptest::prelude::*;
+
 use super::*;
+use crate::cbor::arbitrary::{from_newer_writer, unknown_keys};
 use crate::crypto::keys::HybridSigningKey;
 
 fn key(seed: u8) -> HybridSigningKey {
@@ -33,6 +36,7 @@ fn core(nonce: AttestationNonce) -> StorageAttestationCore {
                     indexed: true,
                     retrievable: true,
                     deep: None,
+                    unknown: Default::default(),
                 },
                 AttestedBlob {
                     hash: Hash32([0x02; 32]),
@@ -41,9 +45,12 @@ fn core(nonce: AttestationNonce) -> StorageAttestationCore {
                     indexed: true,
                     retrievable: true,
                     deep: Some("intact".to_owned()),
+                    unknown: Default::default(),
                 },
             ],
+            unknown: Default::default(),
         }],
+        unknown: Default::default(),
     }
 }
 
@@ -221,4 +228,30 @@ fn an_absent_deep_verdict_is_an_absent_key() {
         !text.contains("\"deep\""),
         "no deep key when no deep scan ran"
     );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// An attestation from a newer server verifies over the keys it added at every depth, and not
+    /// without them.
+    #[test]
+    fn an_attestation_keeps_unknown_keys_under_the_signature(unknown in unknown_keys()) {
+        let key = key(1);
+        let signed_bytes =
+            from_newer_writer(&core(NONCE), &unknown, &["verdicts", "verdicts/blobs"]);
+        let core: StorageAttestationCore = cbor::from_slice(&signed_bytes).unwrap();
+        prop_assert_eq!(&core.signing_bytes(), &signed_bytes);
+        let attestation = StorageAttestation { core, server_sig: key.sign(&signed_bytes) };
+        prop_assert_eq!(
+            verify_storage_attestation(&attestation, &[key.verifying_key()], &NONCE, &declared()),
+            Ok(())
+        );
+        let mut stripped = attestation.clone();
+        stripped.core.unknown.clear();
+        prop_assert!(!stripped.verify_under(&key.verifying_key()));
+        let mut stripped = attestation;
+        stripped.core.verdicts[0].blobs[0].unknown.clear();
+        prop_assert!(!stripped.verify_under(&key.verifying_key()));
+    }
 }

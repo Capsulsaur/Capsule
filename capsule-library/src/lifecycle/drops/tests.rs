@@ -335,3 +335,29 @@ fn discarded_drop_leaves_no_trace() {
         Err(DropError::NotFound)
     ));
 }
+
+/// A secret sealed for another purpose, or for another link, is not a link's Drop Key.
+#[test]
+fn a_drop_key_opens_only_as_its_own_links() {
+    use capsule_core::crypto::keys::SealPurpose;
+    use capsule_core::drop::UploadLinkIssuer;
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let link = UploadLinkIssuer::create_link(&mut ws, LinkCaps::default(), None).unwrap();
+    let other = UploadLinkIssuer::create_link(&mut ws, LinkCaps::default(), None).unwrap();
+    assert!(ws.drop_keypair(&link.link_id).is_ok());
+    let foreign = ws.account.master.seal(
+        SealPurpose::DeviceEncryption {
+            device_id: link.link_id.0,
+        },
+        &[0x5A; 32],
+    );
+    let others = ws.upload_links[&other.link_id].escrowed_drop_seed.clone();
+    for sealed in [foreign, others] {
+        ws.upload_links
+            .get_mut(&link.link_id)
+            .unwrap()
+            .escrowed_drop_seed = sealed;
+        assert!(ws.drop_keypair(&link.link_id).is_err());
+    }
+}

@@ -13,7 +13,7 @@ use ciborium::value::Value;
 use uuid::Uuid;
 
 use super::signed_doc::{self, DocError};
-use crate::crypto::keys::{Amk, HybridSignature, HybridSigningKey, HybridVerifyingKey};
+use crate::crypto::keys::{Amk, DocKind, HybridSignature, HybridSigningKey, HybridVerifyingKey};
 use crate::metadata::crdt::OrSet;
 
 /// The current stack-document schema version.
@@ -146,7 +146,12 @@ impl StackDocV1 {
     ///
     /// [`DocError::Crypto`] if sealing fails.
     pub fn seal(&self, amk: &Amk) -> Result<Vec<u8>, DocError> {
-        signed_doc::seal(amk, &self.stack_id, &self.to_canonical_vec())
+        Ok(signed_doc::seal(
+            amk,
+            DocKind::Stack,
+            &self.stack_id,
+            &self.to_canonical_vec(),
+        ))
     }
 
     /// Open a record sealed by [`seal`](Self::seal) for `stack_id`. The signature is **not**
@@ -163,7 +168,7 @@ impl StackDocV1 {
         stack_id: &Uuid,
         max_known: u16,
     ) -> Result<Self, DocError> {
-        let plaintext = signed_doc::open(amk, stack_id, wire)?;
+        let plaintext = signed_doc::open(amk, DocKind::Stack, stack_id, wire)?;
         let doc = Self::from_canonical_slice(&plaintext, max_known)?;
         if doc.stack_id != *stack_id {
             return Err(DocError::IdMismatch {

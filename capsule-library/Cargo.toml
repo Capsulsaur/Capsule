@@ -52,6 +52,7 @@ sqlite-vec = "0.1.9"
 thiserror = { workspace = true }
 # Sole logging facade: the `log` crate is forbidden in new code.
 tracing = { workspace = true }
+zeroize = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7", "serde"] }
 walkdir = "2"
 

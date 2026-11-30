@@ -87,7 +87,7 @@ JXL previews are encoded with a 1:8 DC frame, then passes in quality order ([lib
 
 - Because a matched cut proves the bytes, a failed tag inside it is _sealed bad at source_ without a whole-blob read.
 - A provisional image is display only: never exported, shared, edited, indexed, thumbnailed, or counted as held by the release gate.
-- No `cuts`: the whole blob is verified first. The field is additive only once derivative manifests preserve unknown keys, which they do not today, so it lands with [](/design/core/media/derivative-versions/) before the [](/design/foundations/version-registry/#the-freeze).
+- No `cuts`: the whole blob is verified first. The field is additive, because a derivative manifest keeps unknown keys; it lands with [](/design/core/media/derivative-versions/) before the [](/design/foundations/version-registry/#the-freeze).
 - A prefix is decoded under [](/design/clients/#sandboxed-decoder).
 
 ## Range Planning

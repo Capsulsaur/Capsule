@@ -85,6 +85,36 @@ fn a_newer_version_is_unsupported_on_every_decode_path() {
     assert!(cbor::from_slice::<ProvenanceRecord>(&bytes).is_err());
 }
 
+/// A newer manifest is named as such whether or not this build could have decoded it.
+#[test]
+fn a_record_around_a_newer_manifest_is_unsupported_not_malformed() {
+    let value: ciborium::Value =
+        cbor::from_slice(&cbor::to_canonical_vec(&record(Action::Create, None)).unwrap()).unwrap();
+    for drop_field in [None, Some("file_id")] {
+        let mut value = value.clone();
+        let manifest = field(&mut value, "manifest");
+        let core = field(manifest, "core");
+        *field(core, "version") = "asset-manifest/v2".into();
+        core.as_map_mut()
+            .unwrap()
+            .retain(|(k, _)| k.as_text() != drop_field || drop_field.is_none());
+        assert_eq!(
+            ProvenanceRecord::decode(&cbor::value_to_canonical_vec(&value)),
+            Err(RecordDecodeError::UnsupportedVersion {
+                found: 2,
+                max_known: ASSET_MANIFEST_SCHEMA
+            })
+        );
+    }
+}
+
+/// The value under `key` of a CBOR map.
+fn field<'a>(value: &'a mut ciborium::Value, key: &str) -> &'a mut ciborium::Value {
+    let map = value.as_map_mut().unwrap();
+    let entry = map.iter_mut().find(|(k, _)| k.as_text() == Some(key));
+    &mut entry.unwrap().1
+}
+
 #[test]
 fn a_missing_or_zero_version_is_malformed() {
     let rec = record(Action::Create, None);

@@ -570,7 +570,7 @@ async fn the_sdk_stores_and_fetches_an_escrow_over_a_socket() {
         "the escrow is ciphertext served verbatim; a re-encoded wrap no longer opens"
     );
     assert_eq!(
-        capsule_core::backup::recover_master_key(cache.blob(), SECRET)
+        *capsule_core::backup::recover_master_key(cache.blob(), SECRET)
             .expect("the fetched wrap opens"),
         master,
     );
@@ -959,7 +959,14 @@ async fn the_sdk_proposes_an_album_upgrade_over_a_socket() {
     let base_url = serve(&fixture).await;
     let client = UpgradeClient::new(session(&base_url).await, &base_url);
     let album_id = Uuid::parse_str(album().as_str()).expect("the seeded album id is a uuid");
-    let intent = signed_upgrade_intent(&device_key, device(), intent_id, "2030-01-01", 300);
+    let intent = signed_upgrade_intent(
+        &device_key,
+        device(),
+        &album(),
+        intent_id,
+        "2030-01-01",
+        300,
+    );
 
     let phase = client
         .begin(album_id, &intent)
@@ -984,7 +991,7 @@ async fn the_sdk_proposes_an_album_upgrade_over_a_socket() {
     let error = client
         .begin(
             album_id,
-            &signed_upgrade_intent(&device_key, device(), second, "2030-01-01", 300),
+            &signed_upgrade_intent(&device_key, device(), &album(), second, "2030-01-01", 300),
         )
         .await
         .expect_err("only one ceremony may hold an album");

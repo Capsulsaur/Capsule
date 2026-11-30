@@ -14,8 +14,9 @@
 //!
 //! # What the server verifies, and what it must not
 //!
-//! It verifies the proposer's DSK signature over the intent against the account's **published
-//! device directory** — the trust anchor for device signatures — so a quiescence it records is one
+//! It verifies the proposer's DSK signature over the intent, the album the intent names and that
+//! the proposer is not revoked, against the account's **published device directory** — the trust
+//! anchor for device signatures — so a quiescence it records is one
 //! an admin device really asked for, and a member's client cannot freeze somebody's album by
 //! POSTing an unsigned struct.
 //!
@@ -125,7 +126,8 @@ pub enum UpgradeRejection {
         code: crate::problem::Code,
     },
 
-    /// The intent is not signed by a device in the caller's published directory.
+    /// The intent is not signed, for this album, by an unrevoked device in the caller's published
+    /// directory.
     #[error("the upgrade intent's proposer could not be verified")]
     #[problem(status = 403, title = "Proposer not authorized")]
     ProposerNotAuthorized {
@@ -355,8 +357,12 @@ pub async fn begin_album_upgrade(
         tracing::error!(%user, "a stored device directory does not decode");
         return Err(UpgradeRejection::unavailable());
     };
-    if let Err(error) = signed.verify(&directory) {
-        tracing::info!(%user, %error, "an upgrade intent's proposer did not verify");
+    let Ok(album_uuid) = Uuid::parse_str(&path.album_id) else {
+        tracing::info!(%user, "an upgrade was refused: the album id is not a UUID");
+        return Err(UpgradeRejection::not_found());
+    };
+    if let Err(error) = signed.verify(&directory, album_uuid) {
+        tracing::info!(%user, %error, "an upgrade intent did not verify for this album");
         return Err(UpgradeRejection::ProposerNotAuthorized {
             code: error_codes::ALBUM_UPGRADE_PROPOSER.into(),
         });
