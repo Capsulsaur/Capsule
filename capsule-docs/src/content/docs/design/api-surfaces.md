@@ -10,7 +10,7 @@ audit: none
 
 ## Key Design Decisions
 
-- **K1. REST/OpenAPI only.** One transport keeps negotiation, errors, streaming and test harnesses uniform, and its semantics do not depend on the HTTP version underneath ([](/design/networking/#http-transport)). GraphQL and gRPC are retired and must not return ([ADR-0001](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0001-the-public-server-surface-is-kynos-rest-only.md)); `legacy-review/` may inform contract tests but is never mounted.
+- **K1. REST/OpenAPI only.** One transport keeps negotiation, errors, streaming and test harnesses uniform, and its semantics do not depend on the HTTP version underneath ([](/design/networking/#http-transport)). GraphQL and gRPC are retired and must not return ([ADR-0001](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0001-the-public-server-surface-is-kynos-rest-only.md)).
 - **K2. The document is the contract.** The checked-in OpenAPI document is the public contract and Spargen's input.
 - **K3.** Kynos owns routing, middleware and deterministic schema emission; Capsule owns auth, protocol headers, error bodies, upload state, blob ports and business rules.
 - **K4. The version is pinned at 3.2.** The server emits with `openapi_as(SpecVersion::V3_2)`, never plain `openapi()`, which would pick the lowest version that expresses the API and churn the committed contract whenever that changed. `openapi_as` fails on a construct 3.2 cannot express instead of dropping the operation.

@@ -27,10 +27,6 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 /// A SHA-256 ciphertext content address is exactly 64 lowercase-hex characters.
-///
-/// The same constant, and the same shape check, the shipped `capsule-api::service::blob_store`
-/// enforces — carried over deliberately so the two stores address blobs identically while both
-/// exist.
 pub const CONTENT_ADDRESS_LEN: usize = 64;
 
 /// How many hex characters each shard directory's name is.

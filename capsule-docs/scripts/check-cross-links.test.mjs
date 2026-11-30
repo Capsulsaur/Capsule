@@ -136,16 +136,6 @@ describe('checkCrossLinks', () => {
         expect(findings[0]).toContain('has no #lqip');
     });
 
-    it('skips legacy-review, whose links record trees that were deleted on purpose', () => {
-        const { findings } = checkCrossLinks(
-            repo({
-                'legacy-review/sdk-progenitor/README.md':
-                    '[api](../capsule-api/auth/README.md)\n',
-            }),
-        );
-        expect(findings).toEqual([]);
-    });
-
     it('survives an anchor that is not valid percent-encoding', () => {
         // `decodeURIComponent('50%-of-quota')` throws URIError; an uncaught one
         // kills the run with a stack trace instead of producing a report.

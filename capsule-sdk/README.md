@@ -1,7 +1,6 @@
 # Capsule SDK
 
-The previous Progenitor client is quarantined under `legacy-review/sdk-progenitor/` and is not a
-Cargo package. The replacement SDK is generated with Spargen from the canonical Kynos
+The SDK is generated with Spargen from the canonical Kynos
 REST/OpenAPI document, then wrapped by small Capsule-owned workflow modules.
 
 ## Development

@@ -31,14 +31,6 @@ const SITE_CONTENT = 'capsule-docs/src/content/docs';
 const SKIP_SOURCES = new Set(['CHANGELOG.md']);
 
 /**
- * `legacy-review/` is non-buildable reference material describing trees that
- * have been deleted (`capsule-api`, the Salvo `media` and `sync` modules). Its
- * links point at what *was* there, which is the record it exists to keep;
- * "fixing" them would corrupt it.
- */
-const SKIP_SOURCE_PREFIXES = ['legacy-review/'];
-
-/**
  * The published origin, read from the Astro config so a domain change cannot
  * silently strand this check on a stale hostname.
  *
@@ -115,8 +107,7 @@ export function checkCrossLinks(root) {
         root,
         (rel) =>
             (rel.endsWith('.md') || rel.endsWith('.mdx')) &&
-            !SKIP_SOURCES.has(rel) &&
-            !SKIP_SOURCE_PREFIXES.some((prefix) => rel.startsWith(prefix)),
+            !SKIP_SOURCES.has(rel),
     );
 
     for (const source of sources) {

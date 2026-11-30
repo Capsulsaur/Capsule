@@ -13,7 +13,7 @@ hardware-bound and write-tier keys a browser does not have.
 
 The web app holds **no business logic of its own**. Validation, decryption,
 sync, and the `verify_asset` chokepoint live in `capsule-core` and are surfaced
-to clients through high-level APIs (`capsule-sdk` / the `capsule-api` server).
+to clients through high-level APIs (`capsule-sdk` / `capsule-server`).
 The UI reads through a thin, swappable boundary so those implementations can
 drop in later:
 

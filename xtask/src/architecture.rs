@@ -10,7 +10,7 @@ use serde_json::Value;
 use toml_edit::DocumentMut;
 
 // Two different reasons live in one list, and the violation text says so: a dependency is here
-// because it was **retired** (its stack moved to `legacy-review/`) or because it was
+// because it was **retired** (its stack was deleted) or because it was
 // **not yet approved** (it existed but the project had not accepted it). `chromahash` was the
 // second kind, gated by AGENTS.md to "after its v1 release" — it left this list when 0.7.1 shipped
 // and the gate was amended to that version, because a check that forbids an approved dependency
@@ -70,7 +70,6 @@ pub(crate) fn run(root: &Path) -> Result<()> {
     check_dependencies(root, &mut violations)?;
     check_transitive_dependencies(root, &mut violations)?;
     check_workspace_dependencies(root, &mut violations)?;
-    check_legacy_manifests(root, &mut violations)?;
     check_stateless_core(root, &mut violations)?;
     check_retired_references(root, &mut violations)?;
 
@@ -722,22 +721,6 @@ fn top_level_members(group: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-fn check_legacy_manifests(root: &Path, violations: &mut Vec<String>) -> Result<()> {
-    let legacy = root.join("legacy-review");
-    if legacy.exists() {
-        walk_files(&legacy, &mut |path| {
-            if path.file_name().is_some_and(|name| name == "Cargo.toml") {
-                violations.push(format!(
-                    "review-only source contains an active Cargo.toml: {}",
-                    display_relative(root, path)
-                ));
-            }
-            Ok(())
-        })?;
-    }
-    Ok(())
-}
-
 fn check_retired_references(root: &Path, violations: &mut Vec<String>) -> Result<()> {
     walk_files(root, &mut |path| {
         if ignored_path(root, path) || !is_architecture_text(path) {
@@ -757,7 +740,7 @@ fn check_retired_references(root: &Path, violations: &mut Vec<String>) -> Result
     })
 }
 
-/// Visit every file under `directory`, skipping build output, dependencies, `legacy-review/` and
+/// Visit every file under `directory`, skipping build output, dependencies and
 /// agent worktrees (see [`is_ignored_directory`]).
 pub(crate) fn walk_files(
     directory: &Path,
@@ -787,16 +770,7 @@ fn is_ignored_directory(path: &Path) -> bool {
         // this repository. Walking them counts every violation a second time per worktree — an
         // agent working in one saw 63 while the parent tree reported 115 for the same commit.
         // The worktree has its own root and checks itself; from here it is somebody else's tree.
-        Some(
-            ".claude"
-                | ".git"
-                | ".gradle"
-                | "build"
-                | "dist"
-                | "legacy-review"
-                | "node_modules"
-                | "target"
-        )
+        Some(".claude" | ".git" | ".gradle" | "build" | "dist" | "node_modules" | "target")
     )
 }
 
@@ -805,9 +779,7 @@ fn ignored_path(root: &Path, path: &Path) -> bool {
     relative.components().any(|component| {
         matches!(
             component.as_os_str().to_str(),
-            Some(
-                ".git" | ".gradle" | "build" | "dist" | "legacy-review" | "node_modules" | "target"
-            )
+            Some(".git" | ".gradle" | "build" | "dist" | "node_modules" | "target")
         )
     }) || relative == Path::new("xtask/src/architecture.rs")
 }

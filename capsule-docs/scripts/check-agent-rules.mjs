@@ -45,10 +45,9 @@ const MANIFESTS = new Set([
 
 /**
  * Top-level directories with a manifest that need no rule of their own.
- * `legacy-review/` is non-buildable reference material; `rawshift/` is a
- * submodule with its own instructions.
+ * `rawshift/` is a submodule with its own instructions.
  */
-const EXEMPT_DIRS = new Set(['legacy-review', 'rawshift']);
+const EXEMPT_DIRS = new Set(['rawshift']);
 
 /** Strip a trailing YAML comment and one pair of matching quotes. */
 function scalar(value) {

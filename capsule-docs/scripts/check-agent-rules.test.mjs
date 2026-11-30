@@ -195,7 +195,7 @@ describe('checkAgentRules', () => {
         ]);
     });
 
-    it('recognises every manifest kind and exempts legacy-review', () => {
+    it('recognises every manifest kind and exempts rawshift', () => {
         const { findings } = checkAgentRules(
             repo({
                 '.claude/rules/apps.md': rule('web/**'),
@@ -203,7 +203,7 @@ describe('checkAgentRules', () => {
                 'android/build.gradle.kts': '',
                 'swift/Project.swift': '',
                 'pkg/Package.swift': '',
-                'legacy-review/Cargo.toml': '',
+                'rawshift/Cargo.toml': '',
             }),
         );
         expect(findings.map((f) => f.split('  ')[0]).sort()).toEqual([

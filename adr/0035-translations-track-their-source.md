@@ -1,4 +1,4 @@
-# ADR-0015 — Translations track the source they were made from, and coverage is gated
+# ADR-0035 — Translations track the source they were made from, and coverage is gated
 
 - **Status:** accepted
 - **Date:** 2026-11-09

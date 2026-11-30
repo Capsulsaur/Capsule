@@ -6,8 +6,7 @@ audit: none
 
 Capsule is one repository. A Rust core holds the logic every client shares, each app reaches it
 through a binding for its platform, and the server is a separate Rust binary that speaks to clients
-only over its REST contract. What crosses that contract is the subject of
-[](/development/architecture/).
+only over its REST contract ([](/design/api-surfaces/)).
 
 ## Dependencies
 
@@ -66,6 +65,35 @@ arrows between crates with their manifests. The dotted arrow is the wire: the SD
 generated from the OpenAPI document the server emits, and neither links the other. What crosses the
 wire is [](/design/protocol/).
 
+## Data Flow
+
+```mermaid title="Plaintext stays on the client; the server holds ciphertext and a key-free index"
+flowchart TB
+  subgraph client [Native client]
+    core[capsule-core<br/>plaintext, keys, media policy,<br/>sidecars, provenance]:::client
+    rawshift[Rawshift<br/>media processing]:::external
+    chromahash[Chromahash<br/>LQIP input]:::external
+    sdk[Spargen SDK<br/>ciphertext REST]:::client
+    core --> sdk
+    rawshift --> core
+    chromahash --> core
+  end
+  subgraph server [Kynos server]
+    api[Auth and structural validation]:::server
+    machines[Upload and sync<br/>state machines]:::server
+    pg[(Postgres<br/>key-free index,<br/>sessions and counters)]:::store
+    blobs[(Opaque blob store)]:::store
+    api --> machines
+    machines --> pg
+    machines --> blobs
+  end
+  sdk -- ciphertext only --> api
+```
+
+Timeline, search, tag, face and memory queries run against the client's local SQLite catalog. The
+server stores opaque ciphertext plus the minimum key-free index needed for authorization, ordering,
+quota, lifecycle and retrieval.
+
 ## Components
 
 | Component                                                                                        | Role                                                                                                                                                             |
@@ -83,10 +111,25 @@ wire is [](/design/protocol/).
 | [`capsule-android`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-android)         | The Jetpack Compose app.                                                                                                                                         |
 | [`capsule-web`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-web)                 | The web client: authenticated viewing, share links and guest upload.                                                                                             |
 | [`capsule-cli`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-cli)                 | The `capsule` binary and the reference client: every user flow lands here first and is reachable as a `--json` subcommand.                                       |
-| [`capsule-server`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-server)           | The Kynos REST/OpenAPI server, holding ciphertext and a key-free index ([](/development/architecture/)).                                                         |
+| [`capsule-server`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-server)           | The Kynos REST/OpenAPI server, holding ciphertext and a key-free index ([](#data-flow)).                                                                         |
 | [`capsule-e2e`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-e2e)                 | End-to-end cases over the real SDK, library and server, wired together the way they ship ([](/development/testing/)).                                            |
 | [`capsule-docs`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-docs)               | This site, including the reference pages generated from the server's and SDK's surfaces.                                                                         |
 | [`xtask`](https://github.com/Capsulsaurus/Capsule/tree/master/xtask)                             | Repository maintenance tasks.                                                                                                                                    |
 
 Each app's platform contract is [](/design/clients/), and the rules for what may become a shared
-library are under [](/development/architecture/#dependency-boundaries).
+library are under [](#dependency-boundaries).
+
+## Dependency Boundaries
+
+Kynos owns HTTP and the Tokio runtime, Spargen generates the client, Rawshift owns codecs and
+metadata extraction, and Chromahash is called directly. Blob storage, resumable upload, provenance,
+crypto, CRDTs, asset lifecycle and application-state ports stay in Capsule. Each pin carries its
+rationale as a comment beside it in the declaring manifest.
+
+Every crate comes from crates.io except Rawshift, which is pinned to a commit of its git `master`
+(the root `Cargo.toml`, admitted by name in `deny.toml` `[sources]`) because its gamut codecs are
+unreleased. Bump that pin as Rawshift moves, and return to a crates.io release once Rawshift is
+stable.
+
+No reusable infrastructure library is extracted until a stable product-neutral contract has at least
+two real consumers.

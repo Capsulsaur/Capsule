@@ -17,9 +17,7 @@ updates:
     labels: ["dependencies"]
     cooldown:
       default-days: 7
-  # The workspace root: `Cargo.toml` and `Cargo.lock` live here and cover every member. This
-  # pointed at `/capsule-api` until the Salvo tree moved to `legacy-review/`, so it
-  # had been watching a directory that no longer exists — and therefore watching nothing.
+  # The workspace root: `Cargo.toml` and `Cargo.lock` live here and cover every member.
   - package-ecosystem: "cargo"
     directory: "/"
     schedule:
@@ -34,10 +32,9 @@ updates:
         update-types: ["version-update:semver-major"]
     cooldown:
       default-days: 7
-  # The server's local service images (Postgres, and Dex for OIDC development). Same story: `/capsule-api/compose.yaml`
-  # went with the Salvo tree, and `capsule-server/compose.yaml` is the live file (issue #401).
+  # The server's local service images (Postgres, and Dex for OIDC development).
   #
-  # There is no `docker` entry any more. It watched `/capsule-api/Containerfile`, and no
+  # There is no `docker` entry any more. No
   # Containerfile exists anywhere in the active tree — an OCI image for the rebuilt server is
   # not written yet, and an ecosystem pointed at an absent file is a permanent dashboard error
   # rather than a dependency update. Add it back in the change that adds the Containerfile.

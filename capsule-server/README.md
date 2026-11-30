@@ -2,10 +2,6 @@
 
 The Capsule server: one [Kynos](https://github.com/getkono/kynos) REST/OpenAPI application.
 
-It replaces the Salvo tree that now sits in [`legacy-review/server-salvo/`](../legacy-review/server-salvo/REVIEW.md).
-That was never a transport swap — the old wire-contract types were themselves salvo-typed — which
-is why this is a rebuild with its own contracts rather than a port.
-
 ## What the framework buys
 
 Kynos derives the description from the types the server runs on. There is no second declaration of

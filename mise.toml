@@ -217,7 +217,7 @@ run = [
 # `test-rust` runs).
 #
 # The first step is the guard that keeps the narrow list honest: it fails when any `.rs` file
-# outside `legacy-review/` mentions `not(debug_assertions)` and does not sit under a listed
+# mentions `not(debug_assertions)` and does not sit under a listed
 # crate's directory, so a new release-only test cannot land in a crate this task never builds.
 # Each entry is both a `-p` package name and the top-level directory holding it; add the crate
 # here when the guard names it. CI runs this in the `rust-test` job; pre-push runs it after
@@ -227,7 +227,7 @@ description = "Run the tests that only exist in release builds (cfg(not(debug_as
 env = { RELEASE_TEST_CRATES = "capsule-i18n" }
 run = [
   '''
-  stray=$(git grep -l -F 'not(debug_assertions)' -- '*.rs' ':!legacy-review' | grep -v -E "^($(printf '%s' "$RELEASE_TEST_CRATES" | tr ' ' '|'))/" || true)
+  stray=$(git grep -l -F 'not(debug_assertions)' -- '*.rs' | grep -v -E "^($(printf '%s' "$RELEASE_TEST_CRATES" | tr ' ' '|'))/" || true)
   if [ -n "$stray" ]; then
     echo "test-rust-release: not(debug_assertions) found outside RELEASE_TEST_CRATES ($RELEASE_TEST_CRATES):" >&2
     echo "$stray" >&2
@@ -352,18 +352,10 @@ run = [
 ]
 
 # Boundary gate for the retired architecture (Salvo, GraphQL/gRPC, Progenitor, the legacy
-# media stack). It rejects implicit workspace packages, retired dependencies, buildable
-# manifests under `legacy-review/`, and stale component references — and it holds the stateless
+# media stack). It rejects implicit workspace packages, retired dependencies
+# and stale component references — and it holds the stateless
 # core: `capsule-core` names no `std::fs`, `std::env`, `rusqlite` or `sea_orm`, and depends on no
 # stateful crate (see `capsule-core`'s crate docs).
-#
-# **In `check-rust`.** It was adopted as a report first, deliberately: the Salvo
-# server and the in-repo media stack were live and stayed that way until the Kynos rebuild reached
-# parity, because `legacy-review/`'s own charter is that code leaves quarantine only once its
-# replacement contract and tests exist — and retiring first would have left the tree with no
-# server, no CLI network commands and no end-to-end test for the whole rebuild. Its output was the
-# worklist: 63 violations at adoption, 0 now. It is a gate rather than a report from here, so the
-# boundary cannot quietly move back.
 [tasks.architecture-check]
 description = "Verify active-workspace, retired-component and stateless-core boundaries"
 run = "cargo run -q -p xtask -- architecture-check"

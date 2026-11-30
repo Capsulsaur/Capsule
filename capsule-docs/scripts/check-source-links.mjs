@@ -22,9 +22,6 @@ const SITE_CONTENT = 'capsule-docs/src/content/docs';
 /** Source languages whose comments cite the docs. */
 const SOURCE_EXTENSIONS = ['.rs', '.swift', '.kt', '.kts', '.ts', '.tsx'];
 
-/** Non-buildable reference material keeps the links it was written with. */
-const SKIP_PREFIXES = ['legacy-review/'];
-
 /** `](target.md#anchor)` — a Markdown link to a doc page. */
 const MARKDOWN_LINK = /\]\(\s*<?([^)\s>]+\.mdx?)(?:#([^)\s>]+))?>?\s*\)/g;
 
@@ -63,11 +60,8 @@ export function checkSourceLinks(root) {
         }
     };
 
-    const sources = walkFiles(
-        root,
-        (rel) =>
-            SOURCE_EXTENSIONS.some((ext) => rel.endsWith(ext)) &&
-            !SKIP_PREFIXES.some((prefix) => rel.startsWith(prefix)),
+    const sources = walkFiles(root, (rel) =>
+        SOURCE_EXTENSIONS.some((ext) => rel.endsWith(ext)),
     );
 
     for (const source of sources) {
