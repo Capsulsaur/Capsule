@@ -251,14 +251,18 @@ export const PAGES = [
         ['Principles', 'Audit status'],
         [],
     ),
-    page(D('versioning'), 'foundations/rules', [
-        'System invariants',
-        'Album protocol version pinning',
-    ]),
-    page(D('licensing'), 'foundations/rules', [
-        'Outbound licence',
-        'Dependency-licence policy',
-    ]),
+    page(
+        D('versioning'),
+        'foundations/rules',
+        ['System invariants', 'Album protocol version pinning'],
+        ['design/principles'],
+    ),
+    page(
+        D('licensing'),
+        'foundations/rules',
+        ['Outbound licence', 'Dependency-licence policy'],
+        [],
+    ),
     page(D('foundations/version-registry'), 'foundations/rules', [
         'Version schemes',
     ]),
@@ -364,14 +368,20 @@ export const PAGES = [
         ['Alerts', 'Delivery', 'Wake tier'],
         ['design/principles', 'design/i18n'],
     ),
-    page(D('i18n'), 'i18n/catalog', [
-        'Catalogs',
-        'Locale resolution',
-        'Error codes',
-    ]),
+    page(
+        D('i18n'),
+        'i18n/catalog',
+        ['Catalogs', 'Locale resolution', 'Error codes'],
+        [],
+    ),
 
     page(D('protocol'), 'protocol/api'),
-    page(D('api-surfaces'), 'protocol/api', ['API surface to transport map']),
+    page(
+        D('api-surfaces'),
+        'protocol/api',
+        ['API surface to transport map'],
+        ['design/versioning', 'design/i18n'],
+    ),
     page(
         D('networking'),
         'protocol/api',
@@ -390,7 +400,17 @@ export const PAGES = [
             'design/networking',
         ],
     ),
-    page(D('device-enrollment'), 'protocol/identity', ['Device enrollment']),
+    page(
+        D('device-enrollment'),
+        'protocol/identity',
+        ['Device enrollment'],
+        [
+            'design/cryptography/primitives',
+            'design/cryptography/keys',
+            'design/cryptography/mls',
+            'design/authentication',
+        ],
+    ),
     page(D('protocol/identity/sponsored-accounts'), 'protocol/identity', [
         'Sponsored account provisioning',
     ]),
@@ -707,13 +727,47 @@ export const PAGES = [
     page(D('server/runtime/metrics'), 'server/runtime', ['Metric catalogue']),
 
     page(D('sdk'), 'sdk/network'),
-    page(D('peering'), 'sdk/peering', ['LAN discovery', 'Peer channel']),
+    page(
+        D('peering'),
+        'sdk/peering',
+        ['LAN discovery', 'Peer channel'],
+        [
+            'design/versioning',
+            'design/cryptography/primitives',
+            'design/cryptography/keys',
+            'design/cryptography/encryption',
+            'design/networking',
+            'design/device-enrollment',
+            'design/transfer/upload',
+            'design/transfer/durability',
+            'design/sync',
+            'design/backup-recovery',
+            'design/organization',
+            'design/authorization',
+            'design/filesystem/server',
+        ],
+    ),
 
     page(D('apps'), 'apps/shared'),
-    page(D('clients'), 'apps/shared', [
-        'Client validation duties',
-        'Sandboxed decoder',
-    ]),
+    page(
+        D('clients'),
+        'apps/shared',
+        ['Client validation duties', 'Sandboxed decoder'],
+        [
+            'design/principles',
+            'design/versioning',
+            'design/cryptography/keys',
+            'design/metadata',
+            'design/i18n',
+            'design/networking',
+            'design/sync',
+            'design/notifications',
+            'design/web-upload',
+            'design/local-gallery',
+            'design/places',
+            'design/backup-recovery',
+        ],
+    ),
     page(D('apps/shared/ui-inventory'), 'apps/shared', ['UI elements']),
     page(D('apps/shared/inspection-tools'), 'apps/shared', [
         'Image inspection tools',
@@ -724,24 +778,89 @@ export const PAGES = [
     page('development/visual-language', 'apps/shared', [
         'Brand and docs-site presentation',
     ]),
-    page(D('platform-integrations'), 'apps/platform', ['OS integrations']),
+    page(
+        D('platform-integrations'),
+        'apps/platform',
+        ['OS integrations'],
+        [
+            'design/clients',
+            'design/metadata',
+            'design/sync',
+            'design/transfer/download',
+            'design/import/pipeline',
+            'design/organization',
+            'design/search',
+            'design/local-gallery',
+            'design/backup-recovery',
+        ],
+    ),
     page(D('apps/platform/background-transfer'), 'apps/platform', [
         'Background transfer',
     ]),
     page(D('apps/platform/push-relay'), 'apps/platform', ['Push relay']),
 
-    page(D('threat-model'), 'assurance/threat-model', ['Client classes']),
-    page(D('threat-model/risks'), 'assurance/threat-model', ['Risk register']),
-    page(D('threat-model/scenarios'), 'assurance/threat-model', [
-        'Damage scenarios',
-    ]),
-    page(D('threat-model/schema-rules'), 'assurance/threat-model', [
-        'Schema evolution',
-        'Deprecation',
-    ]),
-    page(D('threat-model/validation'), 'assurance/threat-model', [
-        'Refuse-by-default validation invariants',
-    ]),
+    page(
+        D('threat-model'),
+        'assurance/threat-model',
+        ['Client classes'],
+        [
+            'design/cryptography/keys',
+            'design/transfer/durability',
+            'design/authorization',
+            'design/filesystem/server',
+            'design/networking',
+            'design/federation',
+            'design/web-upload',
+            'design/peering',
+            'design/clients',
+            'design/platform-integrations',
+        ],
+    ),
+    page(
+        D('threat-model/risks'),
+        'assurance/threat-model',
+        ['Risk register'],
+        [
+            'design/threat-model',
+            'design/cryptography/encryption',
+            'design/metadata',
+            'design/filesystem/server',
+            'design/peering',
+        ],
+    ),
+    page(
+        D('threat-model/scenarios'),
+        'assurance/threat-model',
+        ['Damage scenarios'],
+        ['design/threat-model', 'design/threat-model/validation'],
+    ),
+    page(
+        D('threat-model/schema-rules'),
+        'assurance/threat-model',
+        ['Schema evolution', 'Deprecation'],
+        [
+            'design/principles',
+            'design/versioning',
+            'design/metadata',
+            'design/authorization',
+            'design/cryptography/keys',
+        ],
+    ),
+    page(
+        D('threat-model/validation'),
+        'assurance/threat-model',
+        ['Refuse-by-default validation invariants'],
+        [
+            'design/threat-model',
+            'design/threat-model/schema-rules',
+            'design/cryptography/keys',
+            'design/cryptography/encryption',
+            'design/transfer/upload',
+            'design/transfer/durability',
+            'design/federation',
+            'design/web-upload',
+        ],
+    ),
 
     page('development/testing', 'process/quality', ['Test layers']),
     page('development/performance', 'process/quality', [

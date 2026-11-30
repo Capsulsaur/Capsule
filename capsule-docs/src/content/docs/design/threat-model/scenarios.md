@@ -71,7 +71,7 @@ One vector per row; each defense has one owner doc.
 
 ## Quarantine Surfaces
 
-Every "don't apply, surface it" path. A quarantined item is **never silently dropped or applied**: a human inspects, repairs, or discards it.
+- **Q1.** Every "don't apply, surface it" path. A quarantined item is **never silently dropped or applied**: a human inspects, repairs, or discards it.
 
 | Trigger                                                                                                                                                         | Held in                                                                              |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -87,7 +87,7 @@ Every "don't apply, surface it" path. A quarantined item is **never silently dro
 
 Policy over the provenance chain ([](/design/cryptography/provenance/#provenance-of-library-modifications)):
 
-- No path (API, filesystem, federation) overwrites or deletes an entry: the chain is append-only by construction.
-- Hard-delete removes ciphertext and metadata. The chain stays as a tombstone.
-- Backups carry the full chain, and restore reconciles it ([](/design/backup-recovery/#backup-verification)).
-- Current-key compromise can only append: past signers stay in the device directory ([](/design/cryptography/keys/#device-directory)) forever (`revoked_at`, never pruned).
+- **P1.** No path (API, filesystem, federation) overwrites or deletes an entry: the chain is append-only by construction.
+- **P2.** Hard-delete removes ciphertext and metadata. The chain stays as a tombstone.
+- **P3.** Backups carry the full chain, and restore reconciles it ([](/design/backup-recovery/#backup-verification)).
+- **P4.** Current-key compromise can only append: past signers stay in the device directory ([](/design/cryptography/keys/#device-directory)) forever (`revoked_at`, never pruned).
