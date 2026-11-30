@@ -265,7 +265,7 @@ fn sample_view() -> AssetView {
 }
 
 /// What the camera recorded beside the fix prints one row per value, after the GPS rows, and
-/// `--json` carries every value under `location_capture`.
+/// `--json` carries every value under `location_imported_capture`.
 #[test]
 fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
     use capsule_core::sidecar::GpsCapture;
@@ -308,7 +308,7 @@ fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
 
     let json = serde_json::to_value(ShowReport::new(&view, vec![])).unwrap();
     assert_eq!(
-        json["location_capture"],
+        json["location_imported_capture"],
         serde_json::json!({
             "altitude_m": -12.5,
             "altitude_ref": "MSL",
@@ -337,17 +337,21 @@ fn render_and_report_print_the_capture_metadata_of_the_imported_fix() {
     assert_eq!(page.lines().count(), 19, "one more row:\n{page}");
     let json = serde_json::to_value(ShowReport::new(&partial, vec![])).unwrap();
     assert_eq!(
-        json["location_capture"]["altitude_m"],
+        json["location_imported_capture"]["altitude_m"],
         serde_json::Value::Null
     );
-    assert_eq!(json["location_capture"]["datum_approximate"], false);
+    assert_eq!(
+        json["location_imported_capture"]["datum_approximate"],
+        false
+    );
 }
 
-/// Once the user sets or clears the location, the as-imported fix's capture metadata describes
-/// no pin shown, so neither the rows nor `--json` attach it (a "pin approximate" flag must not
-/// land on the user's own pin).
+/// Once the user sets or clears the location, the as-imported fix's capture metadata stays
+/// reachable but is attached to that fix: its rows follow "Orig. GPS:" with "Orig." labels, and
+/// `--json` keeps it under `location_imported_capture`, never beside `location` (a "pin
+/// approximate" flag must not read as qualifying the user's own pin).
 #[test]
-fn capture_metadata_is_not_shown_beside_a_user_location() {
+fn capture_metadata_follows_the_imported_fix_beside_a_user_location() {
     use capsule_core::sidecar::GpsCapture;
     use capsule_core::sidecar::gps_capture::DatumAmbiguity;
     let capture = GpsCapture {
@@ -371,10 +375,22 @@ fn capture_metadata_is_not_shown_beside_a_user_location() {
             ..sample_view()
         };
         let page = render(&view);
-        assert!(!page.contains("GPS time:"), "{page}");
-        assert!(!page.contains("GPS datum:"), "{page}");
+        assert!(
+            page.contains(
+                "  Orig. GPS:       10.000000, 20.000000 (WGS-84, EXIF)\n  \
+                 Orig. GPS time:  2021-06-07T14:03:09Z\n  \
+                 Orig. datum:     possibly GCJ-02 (pin approximate)\n"
+            ),
+            "{page}"
+        );
+        assert!(!page.contains("  GPS time:"), "{page}");
+        assert!(!page.contains("  GPS datum:"), "{page}");
         let json = serde_json::to_value(ShowReport::new(&view, vec![])).unwrap();
-        assert!(json["location_capture"].is_null(), "{json}");
+        assert_eq!(
+            json["location_imported_capture"]["gps_time"], "2021-06-07T14:03:09Z",
+            "{json}"
+        );
+        assert!(json.get("location_capture").is_none(), "{json}");
     }
 }
 

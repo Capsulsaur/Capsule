@@ -161,19 +161,6 @@ pub struct AssetView {
     pub provenance_records: usize,
 }
 
-impl AssetView {
-    /// The capture metadata of the fix the asset is placed at: the as-imported fix's, unless a
-    /// user location edit (or clear) replaced that fix, in which case it describes nothing shown.
-    #[must_use]
-    pub fn effective_capture(&self) -> Option<&GpsCapture> {
-        if self.location_edited {
-            None
-        } else {
-            self.gps_capture.as_ref()
-        }
-    }
-}
-
 /// Resolve `selector` — an asset id, or a hex prefix of an asset's content hash — to exactly
 /// one asset of `ws`.
 #[tracing::instrument(skip(ws))]
@@ -451,9 +438,10 @@ pub struct ShowReport {
     pub location_edited: bool,
     /// The as-imported location, which an edit never overwrites.
     pub location_imported: Option<FixReport>,
-    /// What the camera recorded about `location` beyond its position: present only while
-    /// `location` is the as-imported fix, so it never qualifies a pin the user set or cleared.
-    pub location_capture: Option<GpsCaptureReport>,
+    /// What the camera recorded about `location_imported` beyond its position. It qualifies the
+    /// as-imported fix only: `location` too while no user edit is recorded, never a pin the user
+    /// set or cleared.
+    pub location_imported_capture: Option<GpsCaptureReport>,
     /// `pick`, `neutral` or `reject`.
     pub cull: &'static str,
     /// Hidden from default views.
@@ -490,7 +478,7 @@ impl ShowReport {
             location: view.gps.map(FixReport::from),
             location_edited: view.location_edited,
             location_imported: view.gps_imported.map(FixReport::from),
-            location_capture: view.effective_capture().map(GpsCaptureReport::from),
+            location_imported_capture: view.gps_capture.as_ref().map(GpsCaptureReport::from),
             cull: cull_name(view.cull),
             hidden: view.hidden,
             in_trash: view.in_trash,
@@ -624,36 +612,48 @@ pub fn rows(view: &AssetView) -> Vec<(&'static str, String)> {
     let original_gps = view
         .location_edited
         .then(|| ("Orig. GPS:", fix(view.gps_imported)));
-    // What the camera recorded about the fix shown: one row per value it recorded, so an asset
-    // without any prints exactly the rows it always did.
-    let report = view.effective_capture().map(GpsCaptureReport::from);
+    // What the camera recorded about the as-imported fix: one row per value it recorded, so an
+    // asset without any prints exactly the rows it always did. They follow the row of the fix they
+    // qualify, and beside a user edit that is "Orig. GPS:", so their labels say "Orig." too.
+    let report = view.gps_capture.as_ref().map(GpsCaptureReport::from);
     let capture = report.as_ref();
+    let label = |current: &'static str, original: &'static str| {
+        if view.location_edited {
+            original
+        } else {
+            current
+        }
+    };
     let altitude = capture.and_then(|c| {
         Some((
-            "GPS altitude:",
+            label("GPS altitude:", "Orig. altitude:"),
             format!("{:.1} m ({})", c.altitude_m?, c.altitude_ref?),
         ))
     });
     let accuracy = capture.and_then(|c| {
         Some((
-            "GPS accuracy:",
+            label("GPS accuracy:", "Orig. accuracy:"),
             format!("±{:.1} m ({})", c.accuracy_m?, c.accuracy_kind?),
         ))
     });
-    let gps_time = capture.and_then(|c| Some(("GPS time:", c.gps_time.clone()?)));
+    let gps_time =
+        capture.and_then(|c| Some((label("GPS time:", "Orig. GPS time:"), c.gps_time.clone()?)));
     let direction = capture.and_then(|c| {
         let degrees = c.direction_deg?;
         Some((
-            "GPS direction:",
+            label("GPS direction:", "Orig. direction:"),
             match c.direction_ref {
                 Some(north) => format!("{degrees:.1}° ({north} north)"),
                 None => format!("{degrees:.1}°"),
             },
         ))
     });
-    let approximate = capture
-        .filter(|c| c.datum_approximate)
-        .map(|_| ("GPS datum:", "possibly GCJ-02 (pin approximate)".to_owned()));
+    let approximate = capture.filter(|c| c.datum_approximate).map(|_| {
+        (
+            label("GPS datum:", "Orig. datum:"),
+            "possibly GCJ-02 (pin approximate)".to_owned(),
+        )
+    });
     [
         Some(("Album:", view.album_id.to_string())),
         Some(("Content type:", view.content_type.clone())),
