@@ -659,7 +659,7 @@ pub(crate) fn describe_retry_after_header(document: &mut Document) {
                 let kynos::openapi::RefOr::Item(response) = response else {
                     continue;
                 };
-                let carries = key.parse::<u16>().ok().is_some_and(|status| {
+                let carries = key.parse::<u16>().is_ok_and(|status| {
                     EXTRAS.iter().any(|extra| {
                         extra.operation == operation_id
                             && extra.status == status

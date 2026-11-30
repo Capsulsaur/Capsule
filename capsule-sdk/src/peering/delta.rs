@@ -150,7 +150,9 @@ pub fn decode_offer_page(bytes: &[u8]) -> Result<OfferPage, PeeringError> {
         return Err(codec("non-zero padding"));
     }
     let addresses = real
-        .chunks_exact(SLOT)
+        .as_chunks::<SLOT>()
+        .0
+        .iter()
         .map(|slot| {
             let mut address = [0u8; SLOT];
             address.copy_from_slice(slot);

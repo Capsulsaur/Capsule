@@ -1,5 +1,5 @@
 //! The path snapshot across the FFI boundary: the flattened mirror of
-//! [`PathSample`](crate::net::path::PathSample) a platform shell reports, and the link signal a
+//! [`PathSample`] a platform shell reports, and the link signal a
 //! finished push feeds the adverse detector.
 //!
 //! The app reports what its OS listeners see (`NWPathMonitor`, `ConnectivityManager`, the

@@ -640,8 +640,7 @@ impl StemGroup {
 fn staged_name(object: &CameraObject) -> OsString {
     staging::object_path(Path::new(""), object, 0)
         .file_name()
-        .map(OsString::from)
-        .unwrap_or_default()
+        .map_or_default(OsString::from)
 }
 
 /// The lowercase stem of a file name, as the scanner's stem grouping compares it.

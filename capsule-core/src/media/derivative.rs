@@ -521,7 +521,7 @@ pub(super) fn jxl_distance(quality: f32) -> f32 {
 /// dimension; [`generate_still_derivatives`] refuses those before it encodes anything.
 fn to_rgb_u16(frame: &RgbaImage, format: DerivativeFormat) -> Result<RgbImage, MediaError> {
     let mut data = Vec::with_capacity(frame.rgba.len() / 4 * 3);
-    for px in frame.rgba.chunks_exact(4) {
+    for px in frame.rgba.as_chunks::<4>().0 {
         data.push(u16::from(px[0]) * 257);
         data.push(u16::from(px[1]) * 257);
         data.push(u16::from(px[2]) * 257);

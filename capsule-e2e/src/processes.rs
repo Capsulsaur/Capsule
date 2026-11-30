@@ -93,6 +93,19 @@ const CLI_SETTINGS: &[&str] = &[
     "CAPSULE_PROTOCOL",
 ];
 
+/// The `<target>/<profile>` directory a test binary was built into, whether cargo put it in
+/// `deps/<test>-<hash>` (before 1.100) or `build/<package>/<hash>/out/<test>-<hash>` (since).
+fn profile_dir_of(exe: &Path) -> Option<&Path> {
+    exe.ancestors()
+        .find(|dir| {
+            matches!(
+                dir.file_name().and_then(OsStr::to_str),
+                Some("deps" | "build")
+            )
+        })
+        .and_then(Path::parent)
+}
+
 /// The two binaries under test.
 #[derive(Debug, Clone)]
 pub struct Binaries {
@@ -115,11 +128,8 @@ impl Binaries {
             return Self::in_dir(Path::new(&dir));
         }
         let exe = std::env::current_exe().expect("the test knows its own path");
-        // `<target>/<profile>/deps/<test>-<hash>`.
-        let profile_dir = exe
-            .parent()
-            .and_then(Path::parent)
-            .expect("a test binary lives under <target>/<profile>/deps");
+        let profile_dir =
+            profile_dir_of(&exe).expect("a test binary lives under <target>/<profile>");
         let target_dir = profile_dir
             .parent()
             .expect("a profile directory lives under the target directory");

@@ -286,13 +286,12 @@ fn transitive_retired_paths(
         let dependencies = package
             .get("dependencies")
             .and_then(toml_edit::Item::as_array)
-            .map(|array| {
+            .map_or_default(|array| {
                 array
                     .iter()
                     .filter_map(|entry| entry.as_str().map(str::to_owned))
                     .collect()
-            })
-            .unwrap_or_default();
+            });
         let key = format!("{name} {version}");
         versions_by_name
             .entry(name.to_owned())
