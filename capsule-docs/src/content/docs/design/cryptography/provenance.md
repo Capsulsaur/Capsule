@@ -85,7 +85,7 @@ ProvenanceRecord { version, asset_id, manifest, prior_provenance_hash }
 An attacker holding every current DSK, AMK and write-tier key:
 
 - **K1.** **can** append;
-- **K2.** **cannot rewrite** a past record, which needs the earlier device's hybrid signature, verifiable via the device directory ([](/design/cryptography/keys/#device-directory));
+- **K2.** **cannot rewrite** a past record, which needs a hybrid signature by the device that signed it, verifiable via the device directory ([](/design/cryptography/keys/#device-directory)). The attacker is one that holds only the **current** keys. Whoever also holds the past signing keys of those devices can rewrite what they signed: a sponsor holds every key of its sponsorees, past ones included ([](/design/cryptography/keys/#damage-bound-under-sponsor-compromise), S6);
 - **K3.** **cannot remove** one, because successors carry its hash. History is read-only.
 
 ### Legacy Inherited-Device Records

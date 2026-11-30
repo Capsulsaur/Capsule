@@ -33,9 +33,12 @@ fn signed(assets: &[Uuid], nonce: AttestationNonce, stored: bool) -> Vec<u8> {
                     indexed: stored,
                     retrievable: stored,
                     deep: None,
+                    unknown: Default::default(),
                 }],
+                unknown: Default::default(),
             })
             .collect(),
+        unknown: Default::default(),
     };
     StorageAttestation {
         server_sig: key().sign(&core.signing_bytes()),

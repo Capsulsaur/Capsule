@@ -23,6 +23,7 @@ use ml_kem::{B32, DecapsulationKey, EncapsulationKey, Key, KeyExport, MlKem768, 
 use sha3::{Digest, Sha3_256};
 use shake::{ExtendableOutput, Shake256, Update, XofReader};
 use x25519_dalek::{X25519_BASEPOINT_BYTES, x25519};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::crypto::{CryptoError, rng};
 
@@ -45,10 +46,12 @@ const XWING_LABEL: [u8; 6] = [0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c];
 
 /// A device encryption keypair (X-Wing = X25519 + ML-KEM-768). Holds both private halves; the
 /// public encapsulation key is derived on demand.
+#[derive(ZeroizeOnDrop)]
 pub struct DekKeypair {
     /// The 32-byte X-Wing secret-key seed (the value sealed in the keystore).
     seed: [u8; DEK_SEED_LEN],
     /// ML-KEM-768 decapsulation key, derived from the seed.
+    #[zeroize(skip)] // Zeroed on drop by its own crate.
     dk: DecapsulationKey<MlKem768>,
     /// X25519 secret scalar, derived from the seed.
     sk_x: [u8; 32],
@@ -84,8 +87,8 @@ impl DekKeypair {
         let mut xof = Shake256::default();
         xof.update(seed);
         let mut reader = xof.finalize_xof();
-        let mut expanded = [0u8; 96];
-        reader.read(&mut expanded);
+        let mut expanded = Zeroizing::new([0u8; 96]);
+        reader.read(expanded.as_mut_slice());
 
         let s = Seed::try_from(&expanded[..64]).expect("64-byte ML-KEM seed");
         let dk = DecapsulationKey::<MlKem768>::from_seed(s);
@@ -98,8 +101,8 @@ impl DekKeypair {
     }
 
     /// Export the 32-byte X-Wing seed for sealed storage in the keystore.
-    pub fn to_seed_bytes(&self) -> [u8; DEK_SEED_LEN] {
-        self.seed
+    pub fn to_seed_bytes(&self) -> Zeroizing<[u8; DEK_SEED_LEN]> {
+        Zeroizing::new(self.seed)
     }
 
     /// This device's static X25519 public key (`pk_X = X25519(sk_X, base)`).

@@ -115,7 +115,7 @@ async fn e2e_case_6_a_new_device_bootstraps_from_the_escrow_and_restores_the_bac
         root_b.path(),
         PASSPHRASE,
         FAST_KDF,
-        MasterKey::from_bytes(master),
+        MasterKey::from_bytes(*master),
         a.user_id,
         &sealed_wire,
     )

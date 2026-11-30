@@ -49,6 +49,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use crate::cbor;
 use crate::crypto::encryption::{open_blob, seal_blob};
@@ -409,13 +410,14 @@ pub fn open_scope(
     passphrase: Option<&str>,
 ) -> Result<ScopeMaterial, SharingError> {
     let blob = match wrapped {
-        WrappedScope::LinkOnly { blob } => blob.clone(),
+        WrappedScope::LinkOnly { blob } => Zeroizing::new(blob.clone()),
         WrappedScope::Passphrase { wrapped } => {
             let pw = passphrase.ok_or(SharingError::PassphraseRequired)?;
             pwkdf::unwrap(wrapped, pw.as_bytes()).map_err(|_| SharingError::WrongPassphrase)?
         }
     };
     let plaintext = open_blob(&link_wrap_key(fragment_secret, opaque_id), &blob)
+        .map(Zeroizing::new)
         .map_err(|_| SharingError::Crypto("scope decapsulation failed"))?;
     cbor::from_slice(&plaintext).map_err(|_| SharingError::Crypto("scope deserialization failed"))
 }

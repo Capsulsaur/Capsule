@@ -13,6 +13,7 @@ use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use argon2::{Algorithm, Argon2, Params, Version};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use super::primitives::{Argon2Params, DeviceTier};
 use super::{CryptoError, rng};
@@ -38,21 +39,21 @@ pub struct WrappedSecret {
 }
 
 /// Derive a 32-byte wrapping key from a passphrase and salt via Argon2id. Exposed so the
-/// backup artifact can use one passphrase-derived key for both its MANIFEST HMAC and its
-/// AMK-ledger seal (SSoT: [Backup — Master-Key Escrow]).
+/// backup artifact can expand one passphrase-derived key into its MANIFEST-HMAC and AMK-ledger
+/// subkeys (SSoT: [Backup — Master-Key Escrow]).
 ///
 /// [Backup — Master-Key Escrow]: https://docs/design/backup-recovery/#master-key-escrow
 pub fn derive_wrap_key(
     passphrase: &[u8],
     salt: &[u8],
     p: Argon2Params,
-) -> Result<[u8; 32], CryptoError> {
+) -> Result<Zeroizing<[u8; 32]>, CryptoError> {
     let params = Params::new(p.mem_kib, p.t_cost, p.p_cost, Some(32))
         .map_err(|_| CryptoError::Key("invalid Argon2 parameters"))?;
     let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut key = [0u8; 32];
+    let mut key = Zeroizing::new([0u8; 32]);
     argon
-        .hash_password_into(passphrase, salt, &mut key)
+        .hash_password_into(passphrase, salt, key.as_mut_slice())
         .map_err(|_| CryptoError::Key("Argon2id derivation failed"))?;
     Ok(key)
 }
@@ -66,7 +67,7 @@ pub fn wrap_with(
     let salt = rng::random_array::<32>();
     let nonce = rng::random_array::<12>();
     let wrap_key = derive_wrap_key(passphrase, &salt, params)?;
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&wrap_key));
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(wrap_key.as_slice()));
     let ciphertext = cipher
         .encrypt(Nonce::from_slice(&nonce), secret)
         .map_err(|_| CryptoError::Auth("AES-GCM wrap failed"))?;
@@ -91,16 +92,17 @@ pub fn wrap(
 
 /// Unwrap a [`WrappedSecret`], re-deriving the wrapping key from the in-band parameters.
 /// Returns [`CryptoError::Auth`] on a wrong passphrase or a corrupt/tampered blob.
-pub fn unwrap(blob: &WrappedSecret, passphrase: &[u8]) -> Result<Vec<u8>, CryptoError> {
+pub fn unwrap(blob: &WrappedSecret, passphrase: &[u8]) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
     let params = Argon2Params {
         mem_kib: blob.mem_kib,
         t_cost: blob.t_cost,
         p_cost: blob.p_cost,
     };
     let wrap_key = derive_wrap_key(passphrase, &blob.salt, params)?;
-    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&wrap_key));
+    let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(wrap_key.as_slice()));
     cipher
         .decrypt(Nonce::from_slice(&blob.nonce), blob.ciphertext.as_slice())
+        .map(Zeroizing::new)
         .map_err(|_| CryptoError::Auth("unwrap: wrong passphrase or corrupt blob"))
 }
 

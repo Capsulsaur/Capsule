@@ -14,26 +14,31 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ciborium::Value;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::AlbumAuthority;
 use crate::cbor;
+use crate::cbor::OpenMap;
 use crate::crypto::keys::{AmkVersion, HybridSignature, HybridSigningKey, HybridVerifyingKey};
 
 /// The canonical bytes an admin signs to attest one epoch.
 #[derive(Serialize)]
-struct EpochAttestation {
+struct EpochAttestation<'a> {
     album_id: Uuid,
     epoch: u32,
     #[serde(with = "serde_bytes")]
     write_tier_pub: Vec<u8>,
+    #[serde(flatten)]
+    unknown: &'a BTreeMap<String, Value>,
 }
 
 struct Entry {
     write_tier_pub: HybridVerifyingKey,
     admin_sig: HybridSignature,
     amk_present: bool,
+    unknown: BTreeMap<String, Value>,
 }
 
 /// The portable, admin-signed epoch ledger: every attested `(epoch, write_tier_pub)` with its
@@ -52,7 +57,7 @@ pub struct SignedEpochLedger {
 }
 
 /// One epoch's signed attestation within a [`SignedEpochLedger`].
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct LedgerEntry {
     /// Epoch number (`amk_version`).
     pub epoch: u32,
@@ -60,6 +65,28 @@ pub struct LedgerEntry {
     pub write_tier_pub: HybridVerifyingKey,
     /// The admin signature over `(album_id, epoch, write_tier_pub)`.
     pub admin_sig: HybridSignature,
+    /// Keys a newer writer added to the attestation that this build does not know, preserved
+    /// verbatim and covered by `admin_sig`. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
+}
+
+impl<'de> Deserialize<'de> for LedgerEntry {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("epoch ledger entry", d)?;
+        if m.contains("album_id") {
+            // The attestation takes it from the ledger; here it would be a second value for it.
+            return Err(serde::de::Error::custom(
+                "an epoch ledger entry names no album of its own",
+            ));
+        }
+        Ok(Self {
+            epoch: m.take("epoch")?,
+            write_tier_pub: m.take("write_tier_pub")?,
+            admin_sig: m.take("admin_sig")?,
+            unknown: m.into_unknown(),
+        })
+    }
 }
 
 /// A reference album authority backed by an admin-signed epoch ledger.
@@ -74,11 +101,13 @@ fn attestation_bytes(
     album_id: Uuid,
     epoch: AmkVersion,
     write_tier_pub: &HybridVerifyingKey,
+    unknown: &BTreeMap<String, Value>,
 ) -> Vec<u8> {
     cbor::to_canonical_vec(&EpochAttestation {
         album_id,
         epoch: epoch.0,
         write_tier_pub: write_tier_pub.to_bytes(),
+        unknown,
     })
     .expect("attestation serializes")
 }
@@ -109,13 +138,20 @@ impl ReferenceAuthority {
             self.admin_pub,
             "attesting admin key must match the authority's admin public key"
         );
-        let admin_sig = admin.sign(&attestation_bytes(self.album_id, epoch, write_tier_pub));
+        let unknown = BTreeMap::new();
+        let admin_sig = admin.sign(&attestation_bytes(
+            self.album_id,
+            epoch,
+            write_tier_pub,
+            &unknown,
+        ));
         self.entries.insert(
             epoch.0,
             Entry {
                 write_tier_pub: write_tier_pub.clone(),
                 admin_sig,
                 amk_present,
+                unknown,
             },
         );
         if epoch > self.ceiling {
@@ -157,6 +193,7 @@ impl ReferenceAuthority {
                     epoch: *epoch,
                     write_tier_pub: e.write_tier_pub.clone(),
                     admin_sig: e.admin_sig.clone(),
+                    unknown: e.unknown.clone(),
                 })
                 .collect(),
         }
@@ -177,6 +214,7 @@ impl ReferenceAuthority {
                         write_tier_pub: le.write_tier_pub.clone(),
                         admin_sig: le.admin_sig.clone(),
                         amk_present: held_epochs.contains(&le.epoch),
+                        unknown: le.unknown.clone(),
                     },
                 )
             })
@@ -216,7 +254,12 @@ impl AlbumAuthority for ReferenceAuthority {
         }
         // ...and every entry's admin signature must verify against admin_pub.
         self.entries.iter().all(|(epoch, e)| {
-            let bytes = attestation_bytes(self.album_id, AmkVersion(*epoch), &e.write_tier_pub);
+            let bytes = attestation_bytes(
+                self.album_id,
+                AmkVersion(*epoch),
+                &e.write_tier_pub,
+                &e.unknown,
+            );
             self.admin_pub.verify(&bytes, &e.admin_sig)
         })
     }

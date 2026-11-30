@@ -268,7 +268,9 @@ fn signed_roster(version: u64) -> capsule_core::crypto::membership::SignedAlbumR
         members: vec![RosterMember {
             user_id: Uuid::from_u128(0xB0B),
             role: MemberRole::Writer,
+            unknown: Default::default(),
         }],
+        unknown: Default::default(),
     };
     capsule_core::crypto::membership::SignedAlbumRoster::sign(
         roster,

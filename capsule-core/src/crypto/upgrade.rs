@@ -33,10 +33,14 @@
 //! independent statement about its own view of the album, and a server that adjudicated it would
 //! be the single point the ceremony's *"hostile member sabotage"* defence exists to avoid.
 
+use std::collections::BTreeMap;
+
+use ciborium::Value;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::cbor::OpenMap;
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{DeviceDirectory, HybridSignature};
 
@@ -49,6 +53,14 @@ pub enum UpgradeError {
     /// The signature did not verify, or the proposer is not a device of the named account.
     #[error("the upgrade intent's proposer signature did not verify: {0}")]
     Proposer(&'static str),
+    /// The intent names another album than the one it was presented for.
+    #[error("the upgrade intent is for album {found}, not {expected}")]
+    Album {
+        /// The album it was presented for.
+        expected: Uuid,
+        /// The album it names.
+        found: Uuid,
+    },
 }
 
 /// The default upgrade deadline (7 days), as a [`jiff::SignedDuration`] the caller can pass to
@@ -57,11 +69,13 @@ pub const DEFAULT_UPGRADE_DEADLINE: jiff::SignedDuration = jiff::SignedDuration:
 
 /// The signed-over content of an upgrade proposal (versioning.md step 1). Every field is covered by
 /// the proposer's DSK hybrid signature in the enclosing [`SignedUpgradeIntent`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct UpgradeIntent {
     /// UUIDv7 idempotency key for the whole ceremony — a duplicate/contradictory proposal under a
     /// *different* id is rejected while one is in flight; a *replayed* one is a no-op.
     pub intent_id: Uuid,
+    /// The album this upgrade freezes. An intent is valid for this album only.
+    pub album_id: Uuid,
     /// The album's current (immutable) `protocol_version`.
     pub from_protocol_version: String,
     /// The target `protocol_version` the fork is pinned to.
@@ -79,6 +93,31 @@ pub struct UpgradeIntent {
     /// effective expiry is `received_at + deadline` on the **server's** trusted clock — see
     /// [`is_expired`](Self::is_expired); a member clock can neither extend nor shorten it.
     pub deadline_secs: u64,
+    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
+    /// over. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
+}
+
+// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
+impl Eq for UpgradeIntent {}
+
+impl<'de> Deserialize<'de> for UpgradeIntent {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("upgrade intent", d)?;
+        Ok(Self {
+            intent_id: m.take("intent_id")?,
+            album_id: m.take("album_id")?,
+            from_protocol_version: m.take("from_protocol_version")?,
+            to_protocol_version: m.take("to_protocol_version")?,
+            from_suite_id: m.take("from_suite_id")?,
+            to_suite_id: m.take("to_suite_id")?,
+            proposer_user: m.take("proposer_user")?,
+            proposer_device: m.take("proposer_device")?,
+            deadline_secs: m.take("deadline_secs")?,
+            unknown: m.into_unknown(),
+        })
+    }
 }
 
 impl UpgradeIntent {
@@ -115,13 +154,22 @@ pub struct SignedUpgradeIntent {
 
 impl SignedUpgradeIntent {
     /// Verify the proposer's DSK hybrid signature (Ed25519 **and** ML-DSA) against the device
-    /// directory — the same trust resolution `verify_leaf_binding` uses. A stale, forged, or
-    /// wrong-device signature is rejected before any quiescence state is entered.
+    /// directory — the same trust resolution `verify_leaf_binding` uses — and that the intent is for
+    /// `album_id`. A stale, forged, or wrong-device signature, a revoked proposer and an intent
+    /// for another album are rejected before any quiescence state is entered.
+    ///
     /// # Errors
     ///
-    /// Returns [`UpgradeError::Proposer`] when the directory names a different account, does not
-    /// hold the proposing device, or the signature does not verify under its DSK.
-    pub fn verify(&self, directory: &DeviceDirectory) -> Result<(), UpgradeError> {
+    /// Returns [`UpgradeError::Album`] when the intent names another album, and
+    /// [`UpgradeError::Proposer`] when the directory names a different account, does not hold the
+    /// proposing device or has revoked it, or the signature does not verify under its DSK.
+    pub fn verify(&self, directory: &DeviceDirectory, album_id: Uuid) -> Result<(), UpgradeError> {
+        if self.intent.album_id != album_id {
+            return Err(UpgradeError::Album {
+                expected: album_id,
+                found: self.intent.album_id,
+            });
+        }
         if directory.core.user_id != self.intent.proposer_user {
             return Err(UpgradeError::Proposer(
                 "the intent's proposer_user is not this directory's account",
@@ -133,6 +181,9 @@ impl SignedUpgradeIntent {
                 .ok_or(UpgradeError::Proposer(
                     "the proposing device is not in the directory",
                 ))?;
+        if entry.revoked_at.is_some() {
+            return Err(UpgradeError::Proposer("the proposing device is revoked"));
+        }
         if !entry
             .dsk_public
             .verify(&self.intent.signing_bytes()?, &self.proposer_sig)
@@ -147,7 +198,7 @@ impl SignedUpgradeIntent {
 
 /// The `upgraded_from` continuity pointer the fork's manifests carry — the normative link between
 /// the old album and its fork (never the MLS group name, which is an internal detail).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct UpgradeLineage {
     /// The album this fork was upgraded from.
     pub old_album_id: Uuid,
@@ -159,4 +210,28 @@ pub struct UpgradeLineage {
     pub from_suite_id: u16,
     /// The fork's `crypto_suite_id`.
     pub to_suite_id: u16,
+    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
+    /// over. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
 }
+
+// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
+impl Eq for UpgradeLineage {}
+
+impl<'de> Deserialize<'de> for UpgradeLineage {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("upgrade lineage", d)?;
+        Ok(Self {
+            old_album_id: m.take("old_album_id")?,
+            intent_id: m.take("intent_id")?,
+            frozen_state_hash: m.take("frozen_state_hash")?,
+            from_suite_id: m.take("from_suite_id")?,
+            to_suite_id: m.take("to_suite_id")?,
+            unknown: m.into_unknown(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

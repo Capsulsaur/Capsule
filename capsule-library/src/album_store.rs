@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use capsule_core::crypto::keys::{ALBUM_STORE_FILE, AlbumStore, AlbumStoreError, MasterKey};
+use capsule_core::crypto::keys::{ALBUM_STORE_FILE, Account, AlbumStore, AlbumStoreError};
 
 use crate::utils::paths::tmp_path;
 
@@ -24,11 +24,11 @@ pub trait AlbumStoreFile: Sized {
     /// [`Workspace::import_backup`](crate::lifecycle::Workspace::import_backup)). This is not a
     /// regression — those assets were already undecryptable across a restart before the store
     /// existed — but it is a real, permanent limitation of libraries created before it.
-    fn load(root: &Path, master: &MasterKey) -> Result<Option<Self>, AlbumStoreError>;
+    fn load(root: &Path, account: &Account) -> Result<Option<Self>, AlbumStoreError>;
 
     /// Seal and durably replace the store. Temp-then-rename, so a crash mid-write leaves the
     /// previous good keystore intact rather than a truncated one.
-    fn save(&self, root: &Path, master: &MasterKey) -> Result<(), AlbumStoreError>;
+    fn save(&self, root: &Path, account: &Account) -> Result<(), AlbumStoreError>;
 }
 
 impl AlbumStoreFile for AlbumStore {
@@ -37,19 +37,19 @@ impl AlbumStoreFile for AlbumStore {
     }
 
     #[tracing::instrument(skip_all, fields(root = %root.display()))]
-    fn load(root: &Path, master: &MasterKey) -> Result<Option<Self>, AlbumStoreError> {
+    fn load(root: &Path, account: &Account) -> Result<Option<Self>, AlbumStoreError> {
         let path = <Self as AlbumStoreFile>::path(root);
         if !path.exists() {
             tracing::debug!(path = %path.display(), "album store: absent");
             return Ok(None);
         }
         let sealed = fs::read(&path).map_err(|e| AlbumStoreError::Io(e.to_string()))?;
-        AlbumStore::open_sealed(&sealed, master).map(Some)
+        AlbumStore::open_sealed(&sealed, &account.master, account.device.device_id).map(Some)
     }
 
     #[tracing::instrument(skip_all, fields(root = %root.display(), albums = self.albums().len()))]
-    fn save(&self, root: &Path, master: &MasterKey) -> Result<(), AlbumStoreError> {
-        let sealed = self.seal(master)?;
+    fn save(&self, root: &Path, account: &Account) -> Result<(), AlbumStoreError> {
+        let sealed = self.seal(&account.master, account.device.device_id)?;
         let path = <Self as AlbumStoreFile>::path(root);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| AlbumStoreError::Io(e.to_string()))?;

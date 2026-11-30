@@ -31,6 +31,7 @@
 //! only the *delivery envelope*.
 
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use super::upgrade::SignedUpgradeIntent;
 use super::{AMK_LEN, WRITE_TIER_SEED_LEN};
@@ -102,14 +103,20 @@ impl WriteTierDistribution {
     /// [`Message`](super::OpenMlsAuthorityError::Message) error on a malformed length.
     ///
     /// [`HybridSigningKey::from_seed64`]: crate::crypto::keys::HybridSigningKey::from_seed64
-    pub(crate) fn seed64(&self) -> Result<[u8; WRITE_TIER_SEED_LEN], super::OpenMlsAuthorityError> {
-        self.write_tier_seed.as_slice().try_into().map_err(|_| {
-            super::OpenMlsAuthorityError::Message(format!(
-                "write-tier seed for epoch {} is {} bytes, expected {WRITE_TIER_SEED_LEN}",
-                self.amk_version,
-                self.write_tier_seed.len()
-            ))
-        })
+    pub(crate) fn seed64(
+        &self,
+    ) -> Result<Zeroizing<[u8; WRITE_TIER_SEED_LEN]>, super::OpenMlsAuthorityError> {
+        self.write_tier_seed
+            .as_slice()
+            .try_into()
+            .map(Zeroizing::new)
+            .map_err(|_| {
+                super::OpenMlsAuthorityError::Message(format!(
+                    "write-tier seed for epoch {} is {} bytes, expected {WRITE_TIER_SEED_LEN}",
+                    self.amk_version,
+                    self.write_tier_seed.len()
+                ))
+            })
     }
 }
 
@@ -150,7 +157,7 @@ pub(crate) enum MlsAppPayload {
     /// [`receive_upgrade_intent`](super::OpenMlsAuthority::receive_upgrade_intent), **not** the
     /// key-delivery path — [`process_key_delivery`](super::OpenMlsAuthority::process_key_delivery)
     /// rejects it.
-    Upgrade(SignedUpgradeIntent),
+    Upgrade(Box<SignedUpgradeIntent>),
 }
 
 impl MlsAppPayload {

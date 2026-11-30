@@ -688,8 +688,11 @@ fn signed_attestation(key: &HybridSigningKey, nonce: AttestationNonce, durable: 
                 indexed: true,
                 retrievable: durable,
                 deep: None,
+                unknown: Default::default(),
             }],
+            unknown: Default::default(),
         }],
+        unknown: Default::default(),
     };
     StorageAttestation {
         server_sig: key.sign(&core.signing_bytes()),

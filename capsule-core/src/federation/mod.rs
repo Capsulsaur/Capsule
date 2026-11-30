@@ -28,25 +28,48 @@
 //! [operation path]: https://docs/design/metadata/#how-operations-travel
 //! [view album]: https://docs/design/organization/#system--smart-albums-views
 
+use std::collections::BTreeMap;
+
+use ciborium::Value;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::ambient::IdSource;
 use crate::cbor;
+use crate::cbor::OpenMap;
 use crate::crypto::keys::{HybridSignature, HybridSigningKey, HybridVerifyingKey};
 use crate::metadata::crdt::Lww;
+use crate::sidecar::signed_doc::merge_unknown;
 
 /// A sibling/member hint: where a constituent of the group is *claimed* to live. **Advisory
 /// discovery only, never trusted** — it tells a client where to *ask* for an album, but
 /// membership (holding the AMK) is what admits a constituent into the view. A hint can name an
 /// album a stranger controls and it changes nothing: without an invite that album is not a
 /// member, so it is never rendered.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MemberHint {
     /// The constituent album id the hint points at.
     pub album_id: Uuid,
     /// The home server that album is claimed to live on.
     pub home_server: String,
+    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
+    /// over. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
+}
+
+// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
+impl Eq for MemberHint {}
+
+impl<'de> Deserialize<'de> for MemberHint {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("album-group member hint", d)?;
+        Ok(Self {
+            album_id: m.take("album_id")?,
+            home_server: m.take("home_server")?,
+            unknown: m.into_unknown(),
+        })
+    }
 }
 
 /// The album-group assertion — client-side group metadata, asserted **per constituent** and
@@ -58,7 +81,7 @@ pub struct MemberHint {
 /// rename on two constituents reconciles to one name regardless of arrival order.
 ///
 /// [Federation — The Album-Group Assertion]: https://docs/design/federation/#the-album-group-assertion
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AlbumGroupAssertion {
     /// The group this constituent asserts membership of (UUIDv7, minted by the creator).
     pub group_id: Uuid,
@@ -72,6 +95,32 @@ pub struct AlbumGroupAssertion {
     /// operation on the collaborative-metadata op path, provenance-tracked like a
     /// `metadata-update`. `None` until [`sign`](Self::sign) is called.
     pub signature: Option<HybridSignature>,
+    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
+    /// over. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
+}
+
+// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
+impl Eq for AlbumGroupAssertion {}
+
+impl<'de> Deserialize<'de> for AlbumGroupAssertion {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("album-group assertion", d)?;
+        // Signed but not stored (`signing_bytes`): a stored one would sign under the same name.
+        if m.contains("album_id") {
+            return Err(serde::de::Error::custom(
+                "an album-group assertion does not carry its album id",
+            ));
+        }
+        Ok(Self {
+            group_id: m.take("group_id")?,
+            group_name: m.take("group_name")?,
+            member_hint: m.take("member_hint")?,
+            signature: m.take_opt("signature")?,
+            unknown: m.into_unknown(),
+        })
+    }
 }
 
 /// The signature-excluded canonical view of an assertion (what [`AlbumGroupAssertion::sign`]
@@ -79,9 +128,12 @@ pub struct AlbumGroupAssertion {
 /// `signature` field's presence.
 #[derive(Serialize)]
 struct AssertionSigningView<'a> {
+    album_id: &'a Uuid,
     group_id: &'a Uuid,
     group_name: &'a Lww<String>,
     member_hint: &'a [MemberHint],
+    #[serde(flatten)]
+    unknown: &'a BTreeMap<String, Value>,
 }
 
 impl AlbumGroupAssertion {
@@ -102,30 +154,36 @@ impl AlbumGroupAssertion {
             group_name,
             member_hint: sorted_dedup(member_hint),
             signature: None,
+            unknown: BTreeMap::new(),
         }
     }
 
     /// The canonical bytes the signature covers (everything except `signature`).
-    pub fn signing_bytes(&self) -> Vec<u8> {
+    ///
+    /// `album_id` is the album that carries the assertion. It is signed but not stored: the reader
+    /// supplies the album it read the assertion from, so one signed for another album does not verify.
+    pub fn signing_bytes(&self, album_id: &Uuid) -> Vec<u8> {
         cbor::to_canonical_vec(&AssertionSigningView {
+            album_id,
             group_id: &self.group_id,
             group_name: &self.group_name,
             member_hint: &self.member_hint,
+            unknown: &self.unknown,
         })
         .expect("assertion signing view serializes")
     }
 
     /// Sign the assertion with the author's identity key, setting `signature`. Re-signable after
     /// a mutation (a rename or hint merge) — the caller clears and re-signs.
-    pub fn sign(&mut self, ik: &HybridSigningKey) {
+    pub fn sign(&mut self, album_id: &Uuid, ik: &HybridSigningKey) {
         self.signature = None;
-        self.signature = Some(ik.sign(&self.signing_bytes()));
+        self.signature = Some(ik.sign(&self.signing_bytes(album_id)));
     }
 
     /// Verify the assertion's signature against the author's identity public key.
-    pub fn verify(&self, ik_public: &HybridVerifyingKey) -> bool {
+    pub fn verify(&self, album_id: &Uuid, ik_public: &HybridVerifyingKey) -> bool {
         match &self.signature {
-            Some(sig) => ik_public.verify(&self.signing_bytes(), sig),
+            Some(sig) => ik_public.verify(&self.signing_bytes(album_id), sig),
             None => false,
         }
     }
@@ -143,7 +201,8 @@ impl AlbumGroupAssertion {
     }
 
     /// Merge another constituent's assertion **for the same group** into this one: LWW-merge the
-    /// group name (rename convergence) and union the advisory sibling hints. A mismatched
+    /// group name (rename convergence), union the advisory sibling hints and keep both sides'
+    /// unknown keys. A mismatched
     /// `group_id` is ignored (returns `false`) — assertions for different groups never cross-talk.
     /// The result is unsigned (the merged value is this reader's reconciled local state, not a new
     /// authored write); [`sign`](Self::sign) before re-emitting it as an operation.
@@ -155,6 +214,7 @@ impl AlbumGroupAssertion {
         let mut hints = std::mem::take(&mut self.member_hint);
         hints.extend(other.member_hint.iter().cloned());
         self.member_hint = sorted_dedup(hints);
+        merge_unknown(&mut self.unknown, &other.unknown);
         self.signature = None;
         true
     }
@@ -203,13 +263,20 @@ impl AlbumGroupInvite {
         hints.push(MemberHint {
             album_id: own_album,
             home_server: own_server.into(),
+            unknown: Default::default(),
         });
         AlbumGroupAssertion::new(self.group_id, self.group_name.clone(), ts, device, hints)
     }
 }
 
 fn sorted_dedup(mut hints: Vec<MemberHint>) -> Vec<MemberHint> {
-    hints.sort();
+    hints.sort_by_cached_key(|hint| {
+        (
+            hint.album_id,
+            hint.home_server.clone(),
+            cbor::to_canonical_vec(hint).expect("a member hint serializes"),
+        )
+    });
     hints.dedup();
     hints
 }

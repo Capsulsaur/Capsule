@@ -265,7 +265,7 @@ impl Workspace {
         ml_seed: &[u8; 32],
     ) -> Result<Self> {
         let account = Account::create(crate::ambient::system_ids());
-        let (signer, record) = DeviceSignerRecord::enroll(binding, ml_seed, &account.master)?;
+        let (signer, record) = DeviceSignerRecord::enroll(binding, ml_seed, &account)?;
         let library = crate::library::init::init_library(root, "Capsule")
             .map_err(|e| LifecycleError::Io(format!("init library: {e}")))?;
         // Before the account file: a library whose account exists always has its record, and a
@@ -349,7 +349,7 @@ impl Workspace {
         user_id: Uuid,
         sealed_identity: &[u8],
     ) -> Result<Self> {
-        let user_ik = Account::open_sealed_identity(&master, sealed_identity).inspect_err(|e| {
+        let user_ik = Account::open_sealed_identity(&master, user_id, sealed_identity).inspect_err(|e| {
             tracing::warn!(error = %e, "workspace create from master: the sealed identity did not open");
         })?;
         let account = Account::from_parts(
@@ -374,8 +374,9 @@ impl Workspace {
     ///
     /// A library mints its own `user_id` when it is created; a server mints another when the
     /// account registers, and refuses a device directory or a manifest that names any id but its
-    /// own. This adopts the server's id: the account file is rewritten (the id is stored beside
-    /// the wrapped keys, not inside them, so no passphrase is needed) and the device directory is
+    /// own. This adopts the server's id: the account file is rewritten (the sealed identity is
+    /// bound to the id, so it is sealed again; the wrapped master key is not, so no passphrase is
+    /// needed) and the device directory is
     /// re-signed at the next `directory_version` naming it.
     ///
     /// Refused with [`LifecycleError::AccountRebind`] once the library holds any asset: every
@@ -413,7 +414,7 @@ impl Workspace {
         let bytes = fs::read(&path).map_err(|e| LifecycleError::Io(e.to_string()))?;
         let mut file: AccountFile =
             cbor::from_slice(&bytes).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
-        file.user_id = user_id;
+        file.rebind(&self.account, user_id);
         let bytes =
             cbor::to_canonical_vec(&file).map_err(|e| LifecycleError::Cbor(e.to_string()))?;
         // Temp-then-rename: this file is the only local wrapped copy of the master and identity
@@ -575,7 +576,7 @@ impl Workspace {
         // simply absent is indistinguishable from one written before keys were durable, and
         // `open` treats that as "keys were never persisted" rather than "there are no albums
         // yet".
-        AlbumStore::new().save(root, &account.master)?;
+        AlbumStore::new().save(root, &account)?;
 
         // Default to the account's own software DSK; a hardware signer overrides it.
         let device_signer: Box<dyn Signer> =
@@ -737,8 +738,7 @@ impl Workspace {
             // removed, and always before the account file is written.
             let device_signer: Box<dyn Signer> = if let Some(binding) = signer_binding {
                 let ml_seed = capsule_core::crypto::rng::random_array::<32>();
-                let (signer, record) =
-                    DeviceSignerRecord::enroll(binding, &ml_seed, &account.master)?;
+                let (signer, record) = DeviceSignerRecord::enroll(binding, &ml_seed, &account)?;
                 record.persist(root)?;
                 Box::new(signer)
             } else {
@@ -752,7 +752,7 @@ impl Workspace {
             // First use of this library: seed an empty album keystore alongside the account, so
             // the next open sees "no albums yet" rather than the keys-never-persisted migration
             // case.
-            AlbumStore::new().save(root, &account.master)?;
+            AlbumStore::new().save(root, &account)?;
             (account, device_signer)
         };
 
@@ -843,7 +843,7 @@ impl Workspace {
                 "workspace open: the offered alias differs from the recorded one; the recorded alias is used"
             );
         }
-        Ok(Box::new(record.reattach(&account.master, binding.element)?))
+        Ok(Box::new(record.reattach(account, binding.element)?))
     }
 
     /// Restore the durable half of the workspace after unlocking the account:
@@ -860,7 +860,7 @@ impl Workspace {
         // A read failure here — wrong master key, tampered file, unsupported version — is fatal
         // rather than a warn: silently continuing with zero albums would look exactly like the
         // migration case above and would let a subsequent `create_album` overwrite the store.
-        if let Some(store) = AlbumStore::load(&self.root, &self.account.master)? {
+        if let Some(store) = AlbumStore::load(&self.root, &self.account)? {
             self.apply_album_store(&store);
         } else {
             tracing::warn!(

@@ -28,8 +28,8 @@ use std::sync::Arc;
 use capsule_core::cbor;
 use capsule_core::crypto::CryptoError;
 use capsule_core::crypto::keys::{
-    HardwareSigner, HardwareSignerError, HybridVerifyingKey, MasterKey, P256HybridSigningKey,
-    Signer,
+    Account, HardwareSigner, HardwareSignerError, HybridVerifyingKey, P256HybridSigningKey,
+    SealPurpose, Signer,
 };
 use serde::{Deserialize, Serialize};
 
@@ -42,10 +42,6 @@ const DEVICE_SIGNER_FILE: &str = "device_signer.cbor";
 
 /// The only record version this build reads or writes.
 const DEVICE_SIGNER_VERSION: u32 = 1;
-
-/// Prefix sealed in front of the ML-DSA seed, so no other 32-byte value sealed under the same
-/// master key (the account file's sealed DEK seed) opens as this one.
-const SEALED_ML_SEED_DOMAIN: &[u8] = b"capsule-device-signer-ml-seed/v1\0";
 
 /// A request to bind this device's **signing key** to a secure element over ECDSA-P256: the
 /// element itself plus the alias its key is held under. The signer counterpart of
@@ -76,7 +72,7 @@ pub(crate) struct DeviceSignerRecord {
     version: u32,
     /// The element's alias for the P-256 key.
     key_alias: String,
-    /// The ML-DSA-65 seed, domain-prefixed and sealed under the account master key.
+    /// The ML-DSA-65 seed, sealed under the account master key for this device.
     #[serde(with = "serde_bytes")]
     sealed_ml_seed: Vec<u8>,
     /// The hybrid verifying key this device published when the binding was made.
@@ -90,7 +86,7 @@ impl DeviceSignerRecord {
     }
 
     /// Enroll `binding`'s key and compose it with the ML-DSA half from `ml_seed`, returning the
-    /// signer and the record that rebuilds it under `master`.
+    /// signer and the record that rebuilds it for `account`'s device.
     ///
     /// Refused with [`CryptoError::Key`] when the element will not enroll; nothing falls back
     /// to software here.
@@ -98,7 +94,7 @@ impl DeviceSignerRecord {
     pub(crate) fn enroll(
         binding: HardwareSignerBinding,
         ml_seed: &[u8; 32],
-        master: &MasterKey,
+        account: &Account,
     ) -> Result<(P256HybridSigningKey, Self)> {
         let signer =
             P256HybridSigningKey::enroll(binding.element, binding.key_alias.clone(), ml_seed)
@@ -108,17 +104,21 @@ impl DeviceSignerRecord {
                     tracing::error!(error = %e, "device signer: hardware P-256 enrollment failed");
                     CryptoError::Key("hardware device signing key enrollment failed")
                 })?;
-        let mut plaintext = Vec::with_capacity(SEALED_ML_SEED_DOMAIN.len() + ml_seed.len());
-        plaintext.extend_from_slice(SEALED_ML_SEED_DOMAIN);
-        plaintext.extend_from_slice(ml_seed);
         let record = Self {
             version: DEVICE_SIGNER_VERSION,
             key_alias: binding.key_alias,
-            sealed_ml_seed: master.seal(&plaintext),
+            sealed_ml_seed: account.master.seal(Self::purpose(account), ml_seed),
             dsk_public: signer.verifying_key(),
         };
         tracing::info!("device signer: hardware P-256 signing key enrolled");
         Ok((signer, record))
+    }
+
+    /// The master-key seal the ML-DSA seed is kept under.
+    fn purpose(account: &Account) -> SealPurpose {
+        SealPurpose::DeviceSignerSeed {
+            device_id: account.device.device_id,
+        }
     }
 
     /// The element's alias the key is recorded under.
@@ -182,7 +182,7 @@ impl DeviceSignerRecord {
         }
     }
 
-    /// Rebuild the signer this record describes: open the ML-DSA seed under `master` and ask
+    /// Rebuild the signer this record describes: open the ML-DSA seed under the account and ask
     /// `element` for the key under the recorded alias.
     ///
     /// The element is only asked for the key, never to make one: a key the element no longer
@@ -191,16 +191,15 @@ impl DeviceSignerRecord {
     #[tracing::instrument(skip_all, fields(key_alias = %self.key_alias))]
     pub(crate) fn reattach(
         &self,
-        master: &MasterKey,
+        account: &Account,
         element: Arc<dyn HardwareSigner>,
     ) -> Result<P256HybridSigningKey> {
-        let plaintext = master.open(&self.sealed_ml_seed)?;
-        let ml_seed: [u8; 32] = plaintext
-            .strip_prefix(SEALED_ML_SEED_DOMAIN)
-            .and_then(|seed| seed.try_into().ok())
-            .ok_or(CryptoError::Malformed(
-                "sealed device signer seed lacks its domain prefix or length",
-            ))?;
+        let ml_seed: [u8; 32] = account
+            .master
+            .open(Self::purpose(account), &self.sealed_ml_seed)?
+            .as_slice()
+            .try_into()
+            .map_err(|_| CryptoError::Malformed("sealed device signer seed wrong length"))?;
         let signer = P256HybridSigningKey::enroll(
             Arc::new(ExistingKeyOnly(element)),
             self.key_alias.clone(),

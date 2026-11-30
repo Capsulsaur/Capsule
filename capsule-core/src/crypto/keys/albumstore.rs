@@ -13,16 +13,12 @@
 //! One file, `{root}/.library/albums.cbor`:
 //!
 //! ```text
-//! MasterKey::seal( canonical_cbor(AlbumStore) )     # nonce(12) ‖ AES-256-GCM(ct+tag)
+//! MasterKey::seal( AlbumStore{device_id}, canonical_cbor(AlbumStore) )     # nonce(12) ‖ AES-256-GCM(ct+tag)
 //! ```
 //!
 //! - **Sealed under [`MasterKey::seal`]** — the same AES-256-GCM **random-nonce** primitive
-//!   `AccountFile` uses for the sealed device seeds. This is deliberately **not**
-//!   `backup::artifact::seal_ledger`, whose nonce is *derived deterministically* from the wrap
-//!   key so that re-exporting a backup is byte-identical. That property is right for a
-//!   write-once artifact and catastrophic here: the store is rewritten on every `create_album`
-//!   and `rotate_epoch`, so a fixed nonce under a fixed key would repeat `(key, nonce)` across
-//!   different plaintexts and leak the keystream.
+//!   `AccountFile` uses for the sealed device seeds. The store is
+//!   rewritten on every `create_album` and `rotate_epoch`, so the nonce is drawn per seal.
 //! - **Canonical CBOR, sorted by album id** (and each album's AMK rows by epoch), so the
 //!   plaintext is byte-stable for a given logical state.
 //! - Written **temp-then-rename** by `capsule-library`'s `AlbumStoreFile::save`, so a crash
@@ -48,9 +44,10 @@ use serde::{Deserialize, Serialize};
 use serde_bytes::ByteBuf;
 use thiserror::Error;
 use uuid::Uuid;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use super::hybrid_sig::HybridSigningKey;
-use super::master::MasterKey;
+use super::master::{MasterKey, SealPurpose};
 use crate::cbor;
 use crate::crypto::CryptoError;
 use crate::crypto::authority::{AlbumAuthority, Authority, ReferenceAuthority, SignedEpochLedger};
@@ -62,10 +59,8 @@ pub(crate) const ALBUM_STORE_VERSION: u16 = 1;
 /// The store's filename beneath `{root}/.library/`.
 pub const ALBUM_STORE_FILE: &str = "albums.cbor";
 
-/// The domain separator an album's server-side key escrow carries ahead of its canonical CBOR,
-/// inside the master-key seal. It keeps an escrowed album from ever opening as any other blob the
-/// master key seals (the keystore file, the sealed identity), and names the format version.
-const ALBUM_KEY_ESCROW_DOMAIN: &[u8] = b"capsule-album-key-escrow/v1\0";
+/// Length of the album id an escrow carries ahead of its seal.
+const ALBUM_ID_LEN: usize = 16;
 
 /// How an album key escrow the server holds stands against the album a device holds
 /// ([`PersistedAlbum::escrow_coverage`]). Only [`Superseded`](Self::Superseded) is a state the
@@ -135,10 +130,6 @@ pub enum AlbumStoreError {
     /// A persisted signing seed was not the expected 64 bytes.
     #[error("album {0}: persisted signing seed has the wrong length")]
     MalformedSeed(Uuid),
-    /// An album key escrow opened under the master key but is not one: it lacks the escrow's
-    /// domain separator, so it is some other blob the master key seals.
-    #[error("the blob is not an album key escrow")]
-    NotAnAlbumKeyEscrow,
     /// An album key escrow was served under one album id and holds another — a server that
     /// swapped two of an account's escrows. Refused rather than filed under either id.
     #[error("the album key escrow served for album {expected} holds album {found}")]
@@ -214,7 +205,7 @@ impl PersistedAuthority {
     }
 }
 
-/// One album's persisted key material.
+/// One album's persisted key material. Its AMKs and seeds are zeroed on drop.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedAlbum {
     /// Album id.
@@ -234,6 +225,20 @@ pub struct PersistedAlbum {
     /// carried, or `None` when it carried none.
     pub authority: Option<PersistedAuthority>,
 }
+
+impl Drop for PersistedAlbum {
+    fn drop(&mut self) {
+        for (_, _, amk) in &mut self.amks {
+            amk.zeroize();
+        }
+        let seeds = [&mut self.write_tier_seed64, &mut self.admin_seed64];
+        for seed in seeds.into_iter().flatten() {
+            seed.as_mut_slice().zeroize();
+        }
+    }
+}
+
+impl ZeroizeOnDrop for PersistedAlbum {}
 
 impl PersistedAlbum {
     /// A read-only album entry: escrowed AMKs and, when the artifact carried one, the album's
@@ -277,18 +282,18 @@ impl PersistedAlbum {
 
     fn decode_seed(&self, seed: Option<&ByteBuf>) -> Result<Option<HybridSigningKey>> {
         seed.map(|bytes| {
-            let seed64: [u8; 64] = bytes
-                .as_ref()
+            let seed64: Zeroizing<[u8; 64]> = bytes
+                .as_slice()
                 .try_into()
+                .map(Zeroizing::new)
                 .map_err(|_| AlbumStoreError::MalformedSeed(self.album_id))?;
             Ok(HybridSigningKey::from_seed64(&seed64))
         })
         .transpose()
     }
 
-    /// This album's **server-side key escrow**: its canonical CBOR behind
-    /// a versioned domain separator, sealed under the account master key with
-    /// [`MasterKey::seal`].
+    /// This album's **server-side key escrow**: the album id, then the album's canonical CBOR
+    /// sealed under the account master key for that album ([`SealPurpose::AlbumEscrow`]).
     ///
     /// Everything the album holds travels — every epoch's AMK, the write-tier and admin seeds,
     /// and the authority — so a device recovered from the master key alone holds the album as
@@ -301,7 +306,12 @@ impl PersistedAlbum {
     ///
     /// [`AlbumStoreError::Cbor`] when the album does not encode.
     pub fn seal_escrow(&self, master: &MasterKey) -> Result<Vec<u8>> {
-        Ok(master.seal(&self.escrow_plaintext()?))
+        let album_id = self.album_id;
+        let sealed = master.seal(
+            SealPurpose::AlbumEscrow { album_id },
+            &self.escrow_plaintext()?,
+        );
+        Ok([album_id.as_bytes().as_slice(), &sealed].concat())
     }
 
     /// Open an album key escrow [`seal_escrow`](Self::seal_escrow) produced, served under
@@ -309,21 +319,32 @@ impl PersistedAlbum {
     ///
     /// # Errors
     ///
-    /// [`AlbumStoreError::Crypto`] when the master key does not open it (another account's, or
-    /// tampered), [`AlbumStoreError::NotAnAlbumKeyEscrow`] when it opens but is another kind of
-    /// sealed blob, [`AlbumStoreError::Cbor`] when it does not decode, and
-    /// [`AlbumStoreError::EscrowAlbumMismatch`] when it holds an album other than `album_id`.
+    /// [`AlbumStoreError::Crypto`] when the master key does not open it as an album escrow
+    /// (another account's, another kind of blob, or tampered), [`AlbumStoreError::Cbor`] when it
+    /// does not decode, and [`AlbumStoreError::EscrowAlbumMismatch`] when it is this account's
+    /// escrow of an album other than `album_id`.
     pub fn open_escrow(blob: &[u8], master: &MasterKey, album_id: Uuid) -> Result<Self> {
-        let plaintext = master.open(blob)?;
-        let body = plaintext
-            .strip_prefix(ALBUM_KEY_ESCROW_DOMAIN)
-            .ok_or(AlbumStoreError::NotAnAlbumKeyEscrow)?;
+        let (sealed_for, sealed) = blob
+            .split_first_chunk::<ALBUM_ID_LEN>()
+            .ok_or(CryptoError::Malformed("album key escrow too short"))?;
+        let sealed_for = Uuid::from_bytes(*sealed_for);
+        // Opened under the id it declares, which the seal authenticates, so that an escrow filed
+        // under another album is told apart from one this master key never sealed.
+        let body = master.open(
+            SealPurpose::AlbumEscrow {
+                album_id: sealed_for,
+            },
+            sealed,
+        )?;
         let mut album: Self =
-            cbor::from_slice(body).map_err(|e| AlbumStoreError::Cbor(e.to_string()))?;
-        if album.album_id != album_id {
+            cbor::from_slice(&body).map_err(|e| AlbumStoreError::Cbor(e.to_string()))?;
+        if let Some(found) = [sealed_for, album.album_id]
+            .into_iter()
+            .find(|id| *id != album_id)
+        {
             return Err(AlbumStoreError::EscrowAlbumMismatch {
                 expected: album_id,
-                found: album.album_id,
+                found,
             });
         }
         album.normalize();
@@ -390,17 +411,14 @@ impl PersistedAlbum {
             || (other.authority.is_some() && self.authority.is_none())
     }
 
-    /// The bytes [`seal_escrow`](Self::seal_escrow) seals: the domain separator, then the
-    /// album's canonical CBOR in its normalized form.
-    fn escrow_plaintext(&self) -> Result<Vec<u8>> {
+    /// The bytes [`seal_escrow`](Self::seal_escrow) seals: the album's canonical CBOR in its
+    /// normalized form.
+    fn escrow_plaintext(&self) -> Result<Zeroizing<Vec<u8>>> {
         let mut album = self.clone();
         album.normalize();
-        let body =
-            cbor::to_canonical_vec(&album).map_err(|e| AlbumStoreError::Cbor(e.to_string()))?;
-        let mut plaintext = Vec::with_capacity(ALBUM_KEY_ESCROW_DOMAIN.len() + body.len());
-        plaintext.extend_from_slice(ALBUM_KEY_ESCROW_DOMAIN);
-        plaintext.extend_from_slice(&body);
-        Ok(plaintext)
+        cbor::to_canonical_vec(&album)
+            .map(Zeroizing::new)
+            .map_err(|e| AlbumStoreError::Cbor(e.to_string()))
     }
 
     /// Sort the AMK rows by epoch and re-derive `current_epoch` as their maximum, so the encoded
@@ -512,11 +530,11 @@ impl AlbumStore {
 
     /// Unseal a store from the bytes its file holds.
     ///
-    /// Refuses bytes the master key did not seal and a store declaring a newer format version.
+    /// Refuses bytes the master key did not seal as `device_id`'s keystore and a store declaring a newer format version.
     /// Reading those bytes from `{root}/.library/albums.cbor` is `capsule-library`'s business.
     #[tracing::instrument(skip_all, fields(sealed_bytes = sealed.len()))]
-    pub fn open_sealed(sealed: &[u8], master: &MasterKey) -> Result<Self> {
-        let plaintext = master.open(sealed)?;
+    pub fn open_sealed(sealed: &[u8], master: &MasterKey, device_id: Uuid) -> Result<Self> {
+        let plaintext = master.open(SealPurpose::AlbumStore { device_id }, sealed)?;
         let store: Self =
             cbor::from_slice(&plaintext).map_err(|e| AlbumStoreError::Cbor(e.to_string()))?;
         if store.version > ALBUM_STORE_VERSION {
@@ -542,10 +560,10 @@ impl AlbumStore {
     }
 
     /// Seal the store for persistence: canonical CBOR, albums sorted by id and normalized, at the
-    /// current format version, under the master key. Writing the bytes durably is
+    /// current format version, under the master key for the library of `device_id`. Writing the bytes durably is
     /// `capsule-library`'s business.
     #[tracing::instrument(skip_all, fields(albums = self.albums.len()))]
-    pub fn seal(&self, master: &MasterKey) -> Result<Vec<u8>> {
+    pub fn seal(&self, master: &MasterKey, device_id: Uuid) -> Result<Vec<u8>> {
         let mut canonical = self.clone();
         canonical.version = ALBUM_STORE_VERSION;
         canonical
@@ -554,9 +572,10 @@ impl AlbumStore {
         for album in &mut canonical.albums {
             album.normalize();
         }
-        let plaintext =
-            cbor::to_canonical_vec(&canonical).map_err(|e| AlbumStoreError::Cbor(e.to_string()))?;
-        let sealed = master.seal(&plaintext);
+        let plaintext = cbor::to_canonical_vec(&canonical)
+            .map(Zeroizing::new)
+            .map_err(|e| AlbumStoreError::Cbor(e.to_string()))?;
+        let sealed = master.seal(SealPurpose::AlbumStore { device_id }, &plaintext);
         tracing::debug!(
             sealed_bytes = sealed.len(),
             epochs = canonical.albums.iter().map(|a| a.amks.len()).sum::<usize>(),

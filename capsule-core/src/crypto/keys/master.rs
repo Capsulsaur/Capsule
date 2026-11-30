@@ -9,17 +9,99 @@
 //! [default album]: https://docs/design/organization/#the-default-album
 //! [Cryptography — Keys § Key Chain]: https://docs/design/cryptography/keys/#key-chain
 
-use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use uuid::Uuid;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::crypto::primitives::info;
 use crate::crypto::{CryptoError, kdf, rng};
 
 const NONCE_LEN: usize = 12;
 
-/// A 32-byte account master key.
-#[derive(Clone)]
+/// What a master-key seal is for, and the id it belongs to. Every secret the master key wraps has
+/// its own variant: the purpose selects the subkey and, with the id, is authenticated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SealPurpose {
+    /// The user IK seeds in the account file.
+    AccountIdentity {
+        /// The account.
+        user_id: Uuid,
+    },
+    /// The user IK seeds stored off-device, beside the master-key escrow.
+    IdentityEscrow {
+        /// The account.
+        user_id: Uuid,
+    },
+    /// A device's software DSK seeds in the account file.
+    DeviceSigning {
+        /// The device.
+        device_id: Uuid,
+    },
+    /// A device's software DEK seed in the account file.
+    DeviceEncryption {
+        /// The device.
+        device_id: Uuid,
+    },
+    /// The ML-DSA seed of a hardware-bound device signer.
+    DeviceSignerSeed {
+        /// The device.
+        device_id: Uuid,
+    },
+    /// A device's album keystore file. Bound to the device, not the account: the account id of a
+    /// library is replaced once, when the library is bound to a server account.
+    AlbumStore {
+        /// The device.
+        device_id: Uuid,
+    },
+    /// One album's server-side key escrow.
+    AlbumEscrow {
+        /// The album.
+        album_id: Uuid,
+    },
+    /// The private half of an upload link's Drop Key.
+    DropKey {
+        /// The link.
+        link_id: Uuid,
+    },
+}
+
+impl SealPurpose {
+    /// The purpose's versioned HKDF label.
+    fn label(self) -> &'static [u8] {
+        match self {
+            Self::AccountIdentity { .. } => info::SEAL_ACCOUNT_IDENTITY_V1,
+            Self::IdentityEscrow { .. } => info::SEAL_IDENTITY_ESCROW_V1,
+            Self::DeviceSigning { .. } => info::SEAL_DEVICE_SIGNING_V1,
+            Self::DeviceEncryption { .. } => info::SEAL_DEVICE_ENCRYPTION_V1,
+            Self::DeviceSignerSeed { .. } => info::SEAL_DEVICE_SIGNER_SEED_V1,
+            Self::AlbumStore { .. } => info::SEAL_ALBUM_STORE_V1,
+            Self::AlbumEscrow { .. } => info::SEAL_ALBUM_ESCROW_V1,
+            Self::DropKey { .. } => info::SEAL_DROP_KEY_V1,
+        }
+    }
+
+    /// The id the sealed secret belongs to.
+    fn context(self) -> Uuid {
+        match self {
+            Self::AccountIdentity { user_id } | Self::IdentityEscrow { user_id } => user_id,
+            Self::DeviceSigning { device_id }
+            | Self::DeviceEncryption { device_id }
+            | Self::DeviceSignerSeed { device_id }
+            | Self::AlbumStore { device_id } => device_id,
+            Self::AlbumEscrow { album_id } => album_id,
+            Self::DropKey { link_id } => link_id,
+        }
+    }
+
+    /// The associated data: the label, then the 16 context bytes.
+    fn aad(self) -> Vec<u8> {
+        [self.label(), self.context().as_bytes()].concat()
+    }
+}
+
+/// A 32-byte account master key, zeroed on drop.
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct MasterKey([u8; 32]);
 
 impl MasterKey {
@@ -48,13 +130,22 @@ impl MasterKey {
         uuid::Builder::from_custom_bytes(b).into_uuid()
     }
 
-    /// Symmetrically seal `plaintext` under the master key (AES-256-GCM, random nonce).
-    /// Used to wrap device identity private keys. Output is `nonce(12) ‖ ciphertext+tag`.
-    pub fn seal(&self, plaintext: &[u8]) -> Vec<u8> {
+    /// Seal `plaintext` for `purpose`: AES-256-GCM under the purpose's own subkey, with a fresh
+    /// random nonce and the purpose's context as associated data. Output is
+    /// `nonce(12) ‖ ciphertext+tag`.
+    ///
+    /// A blob opens only under the purpose, and the id, it was sealed for.
+    pub fn seal(&self, purpose: SealPurpose, plaintext: &[u8]) -> Vec<u8> {
         let nonce = rng::random_array::<NONCE_LEN>();
-        let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&self.0));
-        let ct = cipher
-            .encrypt(Nonce::from_slice(&nonce), plaintext)
+        let ct = self
+            .cipher(purpose)
+            .encrypt(
+                Nonce::from_slice(&nonce),
+                Payload {
+                    msg: plaintext,
+                    aad: &purpose.aad(),
+                },
+            )
             .expect("AES-256-GCM seal is infallible for a valid key/nonce");
         let mut out = Vec::with_capacity(NONCE_LEN + ct.len());
         out.extend_from_slice(&nonce);
@@ -62,17 +153,39 @@ impl MasterKey {
         out
     }
 
-    /// Open a blob produced by [`seal`](Self::seal). Returns [`CryptoError::Auth`] on a
-    /// wrong key or tampered ciphertext.
-    pub fn open(&self, blob: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    /// Open a blob produced by [`seal`](Self::seal) for the same `purpose`. Returns
+    /// [`CryptoError::Auth`] on a wrong key, a wrong purpose or context, or tampered ciphertext.
+    /// The plaintext is zeroed on drop.
+    pub fn open(
+        &self,
+        purpose: SealPurpose,
+        blob: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, CryptoError> {
         if blob.len() < NONCE_LEN {
             return Err(CryptoError::Malformed("sealed blob shorter than nonce"));
         }
         let (nonce, ct) = blob.split_at(NONCE_LEN);
-        let cipher = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&self.0));
-        cipher
-            .decrypt(Nonce::from_slice(nonce), ct)
+        self.cipher(purpose)
+            .decrypt(
+                Nonce::from_slice(nonce),
+                Payload {
+                    msg: ct,
+                    aad: &purpose.aad(),
+                },
+            )
+            .map(Zeroizing::new)
             .map_err(|_| CryptoError::Auth("master-key unseal failed"))
+    }
+
+    /// The AEAD under `purpose`'s subkey:
+    /// `HKDF(ikm = master key, salt = context id, info = the purpose's label)`.
+    fn cipher(&self, purpose: SealPurpose) -> Aes256Gcm {
+        let key = Zeroizing::new(kdf::derive_key32(
+            &self.0,
+            purpose.context().as_bytes(),
+            purpose.label(),
+        ));
+        Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(key.as_slice()))
     }
 }
 

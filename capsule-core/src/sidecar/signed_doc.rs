@@ -4,9 +4,9 @@
 //! preserved verbatim under the signature, and sealing under the album's AMK in the
 //! [metadata-blob wire format] with the document's own id as the blob id.
 //!
-//! A sealed document and an asset's metadata blob derive their keys the same way. What stops one
-//! being presented as the other is the payload itself: each decodes only as its own schema and
-//! verifies only under its own signature.
+//! Each document kind derives its key under its own label ([`DocKind`]), apart from the others and
+//! from an asset's metadata blob, so one never opens as another. Each also decodes only as its own
+//! schema and verifies only under its own signature.
 //!
 //! [Organization — Labels]: https://docs/design/organization/#labels
 //! [metadata-blob wire format]: https://docs/design/cryptography/encryption/#metadata-blob-wire-format
@@ -20,8 +20,8 @@ use uuid::Uuid;
 
 use crate::cbor;
 use crate::crypto::CryptoError;
-use crate::crypto::encryption::{blob_nonce, open_blob, seal_metadata_blob};
-use crate::crypto::keys::Amk;
+use crate::crypto::encryption::{open_document, seal_document};
+use crate::crypto::keys::{Amk, DocKind};
 
 /// Why a signed organization document could not be decoded or opened.
 #[derive(Debug, Error)]
@@ -141,15 +141,12 @@ pub(crate) fn merge_unknown(local: &mut BTreeMap<String, Value>, other: &BTreeMa
     }
 }
 
-/// Seal `plaintext` under `amk` with a fresh nonce, `id` as the blob id.
-pub(crate) fn seal(amk: &Amk, id: &Uuid, plaintext: &[u8]) -> Result<Vec<u8>, DocError> {
-    let (wire, _key) = seal_metadata_blob(amk, id, plaintext, None)?;
-    Ok(wire)
+/// Seal `plaintext` under `amk` with a fresh nonce, as a document of `kind` with this `id`.
+pub(crate) fn seal(amk: &Amk, kind: DocKind, id: &Uuid, plaintext: &[u8]) -> Vec<u8> {
+    seal_document(amk, kind, id, plaintext)
 }
 
 /// Open a document sealed by [`seal`].
-pub(crate) fn open(amk: &Amk, id: &Uuid, wire: &[u8]) -> Result<Vec<u8>, DocError> {
-    let nonce =
-        blob_nonce(wire).ok_or_else(|| DocError::Decode("sealed document too short".into()))?;
-    Ok(open_blob(&amk.derive_blob_key(id, &nonce), wire)?)
+pub(crate) fn open(amk: &Amk, kind: DocKind, id: &Uuid, wire: &[u8]) -> Result<Vec<u8>, DocError> {
+    Ok(open_document(amk, kind, id, wire)?)
 }

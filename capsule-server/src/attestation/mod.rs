@@ -394,6 +394,7 @@ pub fn sign_storage_attestation(
         nonce,
         checked_at,
         verdicts,
+        unknown: Default::default(),
     };
     tracing::debug!(
         %account,

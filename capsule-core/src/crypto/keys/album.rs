@@ -12,6 +12,7 @@
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 use crate::crypto::primitives::info;
 use crate::crypto::{kdf, rng};
@@ -30,10 +31,33 @@ impl AmkVersion {
     }
 }
 
+/// The kinds of signed document sealed under an album's AMK.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DocKind {
+    /// An album's label record, keyed by its `album_id`.
+    Album,
+    /// A stack's label record, keyed by its `stack_id`.
+    Stack,
+    /// An album-group assertion, keyed by the `album_id` it is written into.
+    GroupAssertion,
+}
+
+impl DocKind {
+    /// The kind's versioned HKDF label.
+    fn label(self) -> &'static [u8] {
+        match self {
+            Self::Album => info::ALBUM_DOC_V1,
+            Self::Stack => info::STACK_DOC_V1,
+            Self::GroupAssertion => info::GROUP_ASSERTION_V1,
+        }
+    }
+}
+
 /// A random 32-byte album content key for one epoch. Holding it lets you decrypt; not
 /// holding it means you cannot (secrecy is enforced by encryption, authorization by
 /// signatures — see [`HybridSigningKey`](super::HybridSigningKey) write-tier keys).
-#[derive(Clone)]
+/// Zeroed on drop.
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
 pub struct Amk([u8; 32]);
 
 impl Amk {
@@ -75,6 +99,15 @@ impl Amk {
     /// per write even though `blob_id` (the asset id) is constant across a `metadata-update`.
     pub fn derive_blob_key(&self, blob_id: &Uuid, nonce: &[u8]) -> [u8; 32] {
         derive_scoped(&self.0, blob_id, nonce, info::METADATA_BLOB_V1)
+    }
+
+    /// Derive the per-write AES-256 key of a signed document of `kind`:
+    /// `HKDF(ikm=AMK, salt=doc_id || nonce, info=kind's label)`.
+    ///
+    /// Each kind has its own label, so a document of one kind never opens as another, nor as an
+    /// asset's metadata blob.
+    pub fn derive_doc_key(&self, kind: DocKind, doc_id: &Uuid, nonce: &[u8]) -> [u8; 32] {
+        derive_scoped(&self.0, doc_id, nonce, kind.label())
     }
 
     /// Derive the AES-256 key that wraps an externally-chosen file key `K` for an adopted

@@ -165,7 +165,7 @@ W1–W5 run in order.
 - **M3.** `metadata_blob_hash` is committed with C3's commitment on every `create`, `replace` and `metadata-update`, under both manifest signatures.
 - **M4. Key.** `K = HKDF-SHA512(AMK_v{n}, salt = blob_id || nonce, info = "metadata-blob/v1", L = 32)`.
 - **M5. Nonce.** The 12-byte header nonce is a fresh CSPRNG draw.
-- **M6.** Signed album and group documents, the share metadata record ([](/design/share-links/)) and library-settings operations ([](/design/metadata/#the-library-settings-document)) use this format with their own content keys.
+- **M6.** Signed album and group documents, the share metadata record ([](/design/share-links/)) and library-settings operations ([](/design/metadata/#the-library-settings-document)) use this format with their own content keys. A signed document's key is M4's with the document's own id and its kind's label, so one kind never opens as another: `album-doc/v1` (`AlbumDocV1`), `stack-doc/v1` (`StackDocV1`), `group-assertion/v1` (the album-group assertion, under its album's id).
 - **M7.** On decoding a **metadata blob**, the plaintext MUST equal the locally stored signed sidecar byte-for-byte and the hash MUST equal `metadata_blob_hash`, otherwise quarantine ([](/design/metadata/#local-and-server-metadata-equivalence)).
 
 ## Re-keying on Rewrite

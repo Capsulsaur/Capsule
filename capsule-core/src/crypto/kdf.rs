@@ -25,7 +25,7 @@ pub fn hkdf_sha512(ikm: &[u8], salt: &[u8], info: &[u8], out_len: usize) -> Vec<
 
 /// Derive a 32-byte (AES-256) key. The canonical derivation for file and metadata-blob keys.
 pub fn derive_key32(ikm: &[u8], salt: &[u8], info: &[u8]) -> [u8; 32] {
-    let okm = hkdf_sha512(ikm, salt, info, 32);
+    let okm = zeroize::Zeroizing::new(hkdf_sha512(ikm, salt, info, 32));
     let mut key = [0u8; 32];
     key.copy_from_slice(&okm);
     key

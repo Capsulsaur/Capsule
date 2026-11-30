@@ -4195,6 +4195,7 @@ fn verification_rejects_an_unrecognised_still_format() {
             model_version: None,
             generated_at: "2026-09-01T00:00:00Z".into(),
             prior_provenance_hash: None,
+            unknown: Default::default(),
         }
         .sign(&device, &write_tier)
         .expect("signing")

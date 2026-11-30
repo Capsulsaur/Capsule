@@ -71,6 +71,7 @@ hex = { workspace = true }
 # `io-util` are the LAN-peering channel's TCP socket and framed async read/write.
 tokio = { version = "1", features = ["sync", "time", "net", "io-util"] }
 
+zeroize = { workspace = true }
 uuid = { version = "1.29.2", features = ["v7", "serde"] }
 # rustls with no provider of reqwest's own: client builds run on `ring`, installed as the process
 # default by `net::ensure_crypto_provider` before any client is built, so the SDK, the CLI and

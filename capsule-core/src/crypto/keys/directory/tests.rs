@@ -200,10 +200,19 @@ fn default_dek_public_is_wire_absent() {
         !keys.iter().any(|k| k == "dek_public"),
         "an unpublished dek_public must be a wire-absent key, not a present null: {keys:?}"
     );
-    // The pre-existing options keep their legacy present-null encoding — reconciling them
-    // would itself be a signature-visible change to entries already signed.
-    assert!(keys.iter().any(|k| k == "added_at"));
-    assert!(keys.iter().any(|k| k == "revoked_at"));
+}
+
+/// The same for `revoked_at`: an entry that is not revoked has no such key, and one that is
+/// carries it under the signature.
+#[test]
+fn an_unset_revoked_at_is_wire_absent() {
+    let mut c = core(1, &dev());
+    assert!(!entry_keys(&c).iter().any(|k| k == "revoked_at"));
+    c.devices[0].revoked_at = Some("2026-06-02T00:00:00Z".into());
+    assert!(entry_keys(&c).iter().any(|k| k == "revoked_at"));
+    let mut directory = c.sign(&ik());
+    directory.core.devices[0].revoked_at = None;
+    assert!(!directory.verify(&ik().verifying_key()));
 }
 
 /// **Directories signed before `dek_public` must keep verifying.** `LegacyDirectoryCore` is
@@ -217,7 +226,6 @@ fn a_directory_signed_before_dek_public_existed_still_verifies() {
         device_id: Uuid,
         dsk_public: HybridVerifyingKey,
         added_at: String,
-        revoked_at: Option<String>,
     }
     #[derive(Serialize)]
     struct LegacyDirectoryCore {
@@ -236,7 +244,6 @@ fn a_directory_signed_before_dek_public_existed_still_verifies() {
             device_id: Uuid::from_u128(0xD1),
             dsk_public: dev.verifying_key(),
             added_at: "2026-05-30T00:00:00Z".into(),
-            revoked_at: None,
         }],
     };
     let legacy_bytes = crate::cbor::to_canonical_vec(&legacy).unwrap();
@@ -426,10 +433,7 @@ fn an_empty_unknown_map_is_wire_absent() {
         keys,
         ["devices", "user_id", "updated_at", "directory_version"]
     );
-    assert_eq!(
-        entry_keys(&c),
-        ["added_at", "device_id", "dsk_public", "revoked_at"]
-    );
+    assert_eq!(entry_keys(&c), ["added_at", "device_id", "dsk_public"]);
 }
 
 // ── Encapsulating to a published entry (the point of publishing it) ─────────

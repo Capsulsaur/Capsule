@@ -1059,6 +1059,7 @@ fn upgrade_forks_and_replays_stranded_writes() {
         frozen_state_hash: tomb.frozen_state_hash,
         from_suite_id: CRYPTO_SUITE_ID,
         to_suite_id: TARGET_SUITE,
+        unknown: Default::default(),
     };
     let mut fork_admin = OpenMlsAuthority::fork_upgrade(
         admin_dev.identity(),
@@ -1148,6 +1149,7 @@ fn tombstoned_album_refuses_writes_and_old_keys_do_not_verify_in_fork() {
         frozen_state_hash: tomb.frozen_state_hash,
         from_suite_id: CRYPTO_SUITE_ID,
         to_suite_id: CRYPTO_SUITE_ID,
+        unknown: Default::default(),
     };
     let fork_admin = OpenMlsAuthority::fork_upgrade(
         admin_dev.identity(),
@@ -1209,13 +1211,13 @@ fn upgrade_intent_signature_and_single_flight_are_enforced() {
     }
     .sign(&HybridSigningKey::from_seed_bytes(&[7; 32], &[7; 32]));
     assert!(matches!(
-        proposal.signed_intent.verify(&tampered_dir),
+        proposal.signed_intent.verify(&tampered_dir, album),
         Err(crate::crypto::upgrade::UpgradeError::Proposer(_))
     ));
     assert!(
         proposal
             .signed_intent
-            .verify(&admin_dev.directory())
+            .verify(&admin_dev.directory(), album)
             .is_ok()
     );
 
@@ -1226,6 +1228,7 @@ fn upgrade_intent_signature_and_single_flight_are_enforced() {
     // is in flight.
     let intent2 = UpgradeIntent {
         intent_id: Uuid::now_v7(),
+        album_id: album,
         from_protocol_version: PROTOCOL_VERSION.into(),
         to_protocol_version: "2028-01-01".into(),
         from_suite_id: CRYPTO_SUITE_ID,
@@ -1233,6 +1236,7 @@ fn upgrade_intent_signature_and_single_flight_are_enforced() {
         proposer_user: admin_dev.user_id,
         proposer_device: admin_dev.device_id,
         deadline_secs: 3600,
+        unknown: Default::default(),
     };
     let sig2 = admin_dev.dsk.sign(&intent2.signing_bytes().unwrap());
     let signed2 = SignedUpgradeIntent {
@@ -1240,7 +1244,7 @@ fn upgrade_intent_signature_and_single_flight_are_enforced() {
         proposer_sig: sig2,
     };
     let m2 = admin
-        .create_app_message(&super::messages::MlsAppPayload::Upgrade(signed2))
+        .create_app_message(&super::messages::MlsAppPayload::Upgrade(Box::new(signed2)))
         .unwrap();
     assert!(matches!(
         bob.receive_upgrade_intent(to_in(m2), &admin_dev.directory()),
@@ -1267,6 +1271,7 @@ fn upgrade_intent_signature_and_single_flight_are_enforced() {
 fn upgrade_intent_expiry_is_a_pure_clock_predicate() {
     let intent = UpgradeIntent {
         intent_id: Uuid::now_v7(),
+        album_id: Uuid::from_u128(0xA),
         from_protocol_version: PROTOCOL_VERSION.into(),
         to_protocol_version: "2027-01-01".into(),
         from_suite_id: CRYPTO_SUITE_ID,
@@ -1274,6 +1279,7 @@ fn upgrade_intent_expiry_is_a_pure_clock_predicate() {
         proposer_user: Uuid::from_u128(1),
         proposer_device: Uuid::from_u128(2),
         deadline_secs: 7 * 24 * 3600,
+        unknown: Default::default(),
     };
     let received = jiff::Timestamp::from_second(1_760_000_000).unwrap();
     // One hour later: not expired.
@@ -1658,6 +1664,7 @@ fn e2e_case_8_album_upgrade_ceremony() {
         frozen_state_hash: tomb.frozen_state_hash,
         from_suite_id: CRYPTO_SUITE_ID,
         to_suite_id: CRYPTO_SUITE_ID,
+        unknown: Default::default(),
     };
     let mut fork_admin = OpenMlsAuthority::fork_upgrade(
         admin_dev.identity(),
@@ -1894,5 +1901,112 @@ fn after_a_block_only_the_rotated_write_tier_authorizes_new_writes() {
         verify_asset(&stale, CIPHERTEXT, &stale_dir, &admin, None),
         VerifyOutcome::Accept,
         "the pre-block write-tier key must not authorize a post-block epoch"
+    );
+}
+
+/// Propose an upgrade of `admin`'s album and return the signed intent and its message.
+fn propose(admin: &mut OpenMlsAuthority) -> UpgradeProposal {
+    admin
+        .propose_upgrade(
+            TestIds::new(901).ids(),
+            PROTOCOL_VERSION,
+            CRYPTO_SUITE_ID,
+            "2027-01-01",
+            CRYPTO_SUITE_ID,
+            DEFAULT_UPGRADE_DEADLINE,
+        )
+        .unwrap()
+}
+
+/// An intent is for the album it names: another album of the same admin refuses it, even from the
+/// admin's own leaf.
+#[test]
+fn an_upgrade_intent_is_bound_to_its_album() {
+    let admin_dev = Device::new(0x1, 0x11, 1);
+    let bob_dev = Device::new(0x2, 0x22, 2);
+    let make = |album: u128| {
+        let mut admin = OpenMlsAuthority::create_album(
+            admin_dev.identity(),
+            Uuid::from_u128(album),
+            HistoryPolicy::Full,
+        )
+        .unwrap();
+        let bob = add_and_join(&mut admin, &bob_dev, HistoryPolicy::Full);
+        (admin, bob)
+    };
+    let (mut admin_a, _bob_a) = make(0xA);
+    let (mut admin_b, mut bob_b) = make(0xB);
+    let signed = propose(&mut admin_a).signed_intent;
+    assert!(
+        signed
+            .verify(&admin_dev.directory(), Uuid::from_u128(0xA))
+            .is_ok()
+    );
+    assert!(matches!(
+        signed.verify(&admin_dev.directory(), Uuid::from_u128(0xB)),
+        Err(crate::crypto::upgrade::UpgradeError::Album { .. })
+    ));
+    let relayed = admin_b
+        .create_app_message(&super::messages::MlsAppPayload::Upgrade(Box::new(signed)))
+        .unwrap();
+    assert!(
+        bob_b
+            .receive_upgrade_intent(to_in(relayed), &admin_dev.directory())
+            .is_err()
+    );
+    assert!(bob_b.quiescing_intent().is_none());
+}
+
+/// A device the directory has revoked proposes nothing.
+#[test]
+fn a_revoked_device_may_not_propose_an_upgrade() {
+    let dev = Device::new(0x1, 0x11, 1);
+    let album = Uuid::from_u128(0xA);
+    let mut admin =
+        OpenMlsAuthority::create_album(dev.identity(), album, HistoryPolicy::Full).unwrap();
+    let signed = propose(&mut admin).signed_intent;
+    assert!(signed.verify(&dev.directory(), album).is_ok());
+    let mut core = dev.directory().core;
+    core.devices[0].revoked_at = Some("2026-06-01T00:00:00Z".into());
+    let directory = core.sign(&HybridSigningKey::from_seed_bytes(&[0xAA; 32], &[0xBB; 32]));
+    assert!(matches!(
+        signed.verify(&directory, album),
+        Err(crate::crypto::upgrade::UpgradeError::Proposer(_))
+    ));
+}
+
+/// Only the proposer's own leaf may send its intent: another member's copy is refused and
+/// the proposer's own is accepted.
+#[test]
+fn an_upgrade_intent_is_accepted_only_from_its_proposers_leaf() {
+    let admin_dev = Device::new(0x1, 0x11, 1);
+    let album = Uuid::from_u128(0xA);
+    let mut admin =
+        OpenMlsAuthority::create_album(admin_dev.identity(), album, HistoryPolicy::Full).unwrap();
+    let mut bob = add_and_join(&mut admin, &Device::new(0x2, 0x22, 2), HistoryPolicy::Full);
+    let mut carol = add_and_join_relaying(
+        &mut admin,
+        &Device::new(0x3, 0x33, 3),
+        &mut [&mut bob],
+        HistoryPolicy::Full,
+    );
+    let proposal = propose(&mut admin);
+    let relayed = bob
+        .create_app_message(&super::messages::MlsAppPayload::Upgrade(Box::new(
+            proposal.signed_intent.clone(),
+        )))
+        .unwrap();
+    assert!(
+        carol
+            .receive_upgrade_intent(to_in(relayed), &admin_dev.directory())
+            .is_err()
+    );
+    assert!(carol.quiescing_intent().is_none());
+    carol
+        .receive_upgrade_intent(to_in(proposal.message), &admin_dev.directory())
+        .unwrap();
+    assert_eq!(
+        carol.quiescing_intent(),
+        Some(proposal.signed_intent.intent.intent_id)
     );
 }

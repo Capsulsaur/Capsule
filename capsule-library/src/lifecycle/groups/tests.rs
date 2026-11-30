@@ -32,16 +32,21 @@ fn album_group_assertion_op_is_amk_sealed_and_opaque() {
     );
 
     // A member (holds the AMK) re-opens it to the exact reconciled assertion.
-    let opened = ws.open_album_group_op(&album, &wire).unwrap();
+    let opened = ws
+        .open_album_group_op(&album, &wire, &ws.user_ik_public())
+        .unwrap();
     assert_eq!(opened.group_id, invite.group_id);
     assert_eq!(opened.name(), Some("Summer-Roadtrip-Secret"));
-    assert!(opened.verify(&ws.user_ik_public()));
+    assert!(opened.verify(&album, &ws.user_ik_public()));
 
     // A non-member workspace (different account → different album keys) cannot open it: it
     // does not even hold the album, which is exactly why a stranger can never inject.
     let lib2 = TempDir::new().unwrap();
     let ws2 = fast_workspace(lib2.path());
-    assert!(ws2.open_album_group_op(&album, &wire).is_err());
+    assert!(
+        ws2.open_album_group_op(&album, &wire, &ws.user_ik_public())
+            .is_err()
+    );
 }
 
 /// End-to-end composition + injection-refusal + partial-view + leave through the workspace:
@@ -74,7 +79,11 @@ fn album_group_view_composes_refuses_degrades_and_leaves() {
 
     // Alice reads Bob's assertion off the feed and folds it in (LWW name + hint union).
     let bob_assertion = bob.album_group_assertion(&b_album).unwrap().clone();
-    assert!(alice.merge_album_group_assertion(b_album, &bob_assertion));
+    assert!(
+        alice
+            .merge_album_group_assertion(b_album, &bob_assertion, &bob.user_ik_public())
+            .unwrap()
+    );
 
     // Alice renders the aggregate over her constituents + Bob's (a remote constituent she is
     // a member of). Bob's origin is momentarily unreachable → partial view.
@@ -126,4 +135,135 @@ fn album_group_view_composes_refuses_degrades_and_leaves() {
         !a_c_after.admits(invite.group_id),
         "a constituent with no assertion drops out of the group"
     );
+}
+
+/// The AEAD separates the document kinds sealed under one album's AMK: a group assertion does not
+/// open as the album's label record, as a stack's, or as a metadata blob.
+#[test]
+fn a_group_assertion_opens_only_as_a_group_assertion() {
+    use capsule_core::crypto::encryption::{blob_nonce, open_blob, open_document};
+    use capsule_core::crypto::keys::{Amk, DocKind};
+    use capsule_core::sidecar::{ALBUM_DOC_SCHEMA_V1, AlbumDocV1, DocError};
+
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("A").unwrap();
+    ws.create_album_group(album, "G", "a.tld").unwrap();
+    let wire = ws.seal_album_group_op(&album).unwrap();
+    let keys = ws.album(&album).unwrap();
+    let amk = Amk::from_bytes(keys.amks[&keys.current_epoch]);
+
+    let err = AlbumDocV1::open_sealed(&wire, &amk, &album, ALBUM_DOC_SCHEMA_V1).unwrap_err();
+    assert!(matches!(err, DocError::Crypto(_)), "{err:?}");
+    assert!(open_document(&amk, DocKind::Stack, &album, &wire).is_err());
+    let blob_key = amk.derive_blob_key(&album, &blob_nonce(&wire).unwrap());
+    assert!(open_blob(&blob_key, &wire).is_err());
+    assert!(open_document(&amk, DocKind::GroupAssertion, &album, &wire).is_ok());
+}
+
+/// A received group operation is opened only when the album's writer signed it.
+#[test]
+fn a_group_operation_must_be_signed_by_the_albums_writer() {
+    use capsule_core::cbor;
+    use capsule_core::crypto::encryption::seal_document;
+    use capsule_core::crypto::keys::{Amk, DocKind, HybridSigningKey};
+
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("A").unwrap();
+    ws.create_album_group(album, "G", "a.tld").unwrap();
+    let keys = ws.album(&album).unwrap();
+    let amk = Amk::from_bytes(keys.amks[&keys.current_epoch]);
+    let author = ws.user_ik_public();
+
+    let signed = ws.album_group_assertion(&album).unwrap().clone();
+    let mut unsigned = signed.clone();
+    unsigned.signature = None;
+    let mut by_another = signed.clone();
+    by_another.sign(&album, &HybridSigningKey::generate());
+    let mut altered = signed.clone();
+    altered.group_id = uuid::Uuid::now_v7();
+    for (assertion, accepted) in [
+        (signed, true),
+        (unsigned, false),
+        (by_another, false),
+        (altered, false),
+    ] {
+        let plaintext = cbor::to_canonical_vec(&assertion).unwrap();
+        let wire = seal_document(&amk, DocKind::GroupAssertion, &album, &plaintext);
+        assert_eq!(
+            ws.open_album_group_op(&album, &wire, &author).is_ok(),
+            accepted
+        );
+    }
+}
+
+/// A merge takes only an assertion its album's writer signed, whether or not one is already held.
+#[test]
+fn a_merge_refuses_an_assertion_its_writer_did_not_sign() {
+    let (alice_lib, bob_lib) = (TempDir::new().unwrap(), TempDir::new().unwrap());
+    let mut alice = fast_workspace(alice_lib.path());
+    let mut bob = fast_workspace(bob_lib.path());
+    let b_album = bob.create_album("Bob").unwrap();
+    bob.create_album_group(b_album, "Trip", "bob.tld").unwrap();
+    let signed = bob.album_group_assertion(&b_album).unwrap().clone();
+    let mut unsigned = signed.clone();
+    unsigned.signature = None;
+
+    let bob_ik = bob.user_ik_public();
+    let alice_ik = alice.user_ik_public();
+    assert!(
+        alice
+            .merge_album_group_assertion(b_album, &unsigned, &bob_ik)
+            .is_err()
+    );
+    assert!(
+        alice
+            .merge_album_group_assertion(b_album, &signed, &alice_ik)
+            .is_err()
+    );
+    assert!(
+        alice.album_group_assertion(&b_album).is_none(),
+        "nothing merged"
+    );
+
+    assert!(
+        alice
+            .merge_album_group_assertion(b_album, &signed, &bob_ik)
+            .unwrap()
+    );
+    assert!(
+        alice
+            .merge_album_group_assertion(b_album, &unsigned, &bob_ik)
+            .is_err()
+    );
+    assert_eq!(alice.album_group_assertion(&b_album), Some(&signed));
+}
+
+/// An assertion a merge changed is signed again when it is emitted, so it opens elsewhere. Only
+/// one signed for the same album merges.
+#[test]
+fn an_assertion_merged_into_is_signed_again_when_emitted() {
+    let lib = TempDir::new().unwrap();
+    let mut ws = fast_workspace(lib.path());
+    let album = ws.create_album("A").unwrap();
+    let other = ws.create_album("B").unwrap();
+    ws.create_album_group(album, "Trip", "a.tld").unwrap();
+    let author = ws.user_ik_public();
+
+    let mut later = ws.album_group_assertion(&album).unwrap().clone();
+    later.rename("Voyage", "2999-01-01T00:00:00Z", uuid::Uuid::now_v7());
+    later.sign(&other, &ws.account.user_ik);
+    assert!(
+        ws.merge_album_group_assertion(album, &later, &author)
+            .is_err()
+    );
+    later.sign(&album, &ws.account.user_ik);
+    assert!(
+        ws.merge_album_group_assertion(album, &later, &author)
+            .unwrap()
+    );
+    let wire = ws.seal_album_group_op(&album).unwrap();
+    let opened = ws.open_album_group_op(&album, &wire, &author).unwrap();
+    assert_eq!(opened.name(), Some("Voyage"));
 }

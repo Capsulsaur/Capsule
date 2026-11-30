@@ -36,9 +36,13 @@
 //! records for the upgrade intent, for the same reason: a structure defined at both ends is one
 //! added field away from a signature that stops verifying.
 
+use std::collections::BTreeMap;
+
+use ciborium::Value;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::cbor::OpenMap;
 use crate::crypto::keys::{AmkVersion, DeviceDirectory, HybridSignature, HybridSigningKey};
 
 /// What went wrong encoding or verifying an album roster.
@@ -67,17 +71,35 @@ pub enum MemberRole {
 }
 
 /// One member of an album, as the roster names them.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RosterMember {
     /// The member's account.
     pub user_id: Uuid,
     /// What the member may do.
     pub role: MemberRole,
+    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
+    /// over. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
+}
+
+// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
+impl Eq for RosterMember {}
+
+impl<'de> Deserialize<'de> for RosterMember {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("album roster member", d)?;
+        Ok(Self {
+            user_id: m.take("user_id")?,
+            role: m.take("role")?,
+            unknown: m.into_unknown(),
+        })
+    }
 }
 
 /// The signed-over content of a roster attestation. Every field is covered by the attesting
 /// device's DSK hybrid signature in the enclosing [`SignedAlbumRoster`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct AlbumRoster {
     /// The album this roster is for.
     pub album_id: Uuid,
@@ -106,6 +128,29 @@ pub struct AlbumRoster {
     /// Everyone other than the owner who may read the album, and what they may do. Absence at a
     /// higher version *is* removal.
     pub members: Vec<RosterMember>,
+    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
+    /// over. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
+}
+
+// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
+impl Eq for AlbumRoster {}
+
+impl<'de> Deserialize<'de> for AlbumRoster {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("album roster", d)?;
+        Ok(Self {
+            album_id: m.take("album_id")?,
+            roster_version: m.take("roster_version")?,
+            amk_epoch: m.take("amk_epoch")?,
+            attested_by_user: m.take("attested_by_user")?,
+            attested_by_device: m.take("attested_by_device")?,
+            attested_at: m.take("attested_at")?,
+            members: m.take("members")?,
+            unknown: m.into_unknown(),
+        })
+    }
 }
 
 impl AlbumRoster {

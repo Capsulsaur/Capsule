@@ -65,6 +65,7 @@ use capsule_i18n::error_codes;
 use jiff::Timestamp;
 use tracing::instrument;
 use uuid::Uuid;
+use zeroize::ZeroizeOnDrop;
 
 use crate::auth::Session;
 use crate::client::{
@@ -330,8 +331,10 @@ impl EscrowCache {
 /// the escrow wrap passphrase and (when enrolled) the Shamir-split seed — the single
 /// root of the [single-root invariant](https://docs/design/backup-recovery/#single-root-invariant).
 ///
-/// The bytes are zeroized on drop; surface them to the user (as a BIP39-style phrase or
-/// hex) and then let this drop.
+/// Surface the bytes to the user (as a BIP39-style phrase or hex) and then let this drop. The
+/// seed held here is zeroed on drop; a rendering of it ([`to_hex`](Self::to_hex)) is the caller's
+/// own copy and is not.
+#[derive(ZeroizeOnDrop)]
 pub struct MintedSecret {
     seed: [u8; 32],
 }
@@ -367,13 +370,6 @@ impl MintedSecret {
                 .zip(self.seed.iter())
                 .fold(0u8, |acc, (a, b)| acc | (a ^ b))
                 == 0
-    }
-}
-
-impl Drop for MintedSecret {
-    fn drop(&mut self) {
-        // Best-effort zeroization of the recovery secret.
-        self.seed.fill(0);
     }
 }
 

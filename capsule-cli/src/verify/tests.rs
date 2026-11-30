@@ -150,8 +150,10 @@ impl FakeServer {
                             indexed: true,
                             retrievable: held,
                             deep: None,
+                            unknown: Default::default(),
                         })
                         .collect(),
+                    unknown: Default::default(),
                 }
             })
             .collect())
@@ -213,6 +215,7 @@ impl VerdictSource for FakeServer {
             nonce,
             checked_at: CHECKED_AT.to_owned(),
             verdicts,
+            unknown: Default::default(),
         };
         let signer = match self.behaviour {
             Behaviour::ForeignKey => &self.foreign_key,

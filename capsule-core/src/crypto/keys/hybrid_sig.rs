@@ -30,6 +30,7 @@ use ml_dsa::{
 };
 use p256::ecdsa::{Signature as P256Signature, VerifyingKey as P256VerifyingKey};
 use serde::{Deserialize, Serialize};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use crate::crypto::{CryptoError, rng};
 
@@ -73,6 +74,7 @@ enum ClassicalSignature {
 /// The hardware-backed composition lives in [`HardwareBackedSigner`](super::HardwareBackedSigner)
 /// (Ed25519 hardware half) and [`P256HybridSigningKey`](super::p256::P256HybridSigningKey)
 /// (P-256 hardware half); both drive the same [`HybridSignature`]/[`HybridVerifyingKey`] types.
+/// Both halves are zeroed on drop by the crates that hold them.
 #[derive(Clone)]
 pub struct HybridSigningKey {
     ed: EdSigningKey,
@@ -93,6 +95,9 @@ pub struct HybridSignature {
     classical: ClassicalSignature,
     ml: Vec<u8>,
 }
+
+// Both fields are `ZeroizeOnDrop`.
+impl ZeroizeOnDrop for HybridSigningKey {}
 
 impl HybridSignature {
     /// Assemble an **Ed25519** hybrid signature from its two halves. Used by the hardware-backed
@@ -142,34 +147,30 @@ fn p256_verify(vk: &P256VerifyingKey, msg: &[u8], der: &[u8]) -> bool {
 impl HybridSigningKey {
     /// Generate a fresh hybrid keypair from the OS CSPRNG.
     pub fn generate() -> Self {
-        let seeds = rng::random_array::<{ 2 * SEED_LEN }>();
-        let mut ed_seed = [0u8; SEED_LEN];
-        let mut ml = [0u8; SEED_LEN];
-        ed_seed.copy_from_slice(&seeds[..SEED_LEN]);
-        ml.copy_from_slice(&seeds[SEED_LEN..]);
-        Self::from_seed_bytes(&ed_seed, &ml)
+        let seeds = Zeroizing::new(rng::random_array::<{ 2 * SEED_LEN }>());
+        Self::from_seed64(&seeds)
     }
 
     /// Reconstruct a keypair deterministically from its two 32-byte seeds.
     pub fn from_seed_bytes(ed_seed: &[u8; SEED_LEN], ml_seed: &[u8; SEED_LEN]) -> Self {
         Self {
             ed: EdSigningKey::from_bytes(ed_seed),
-            ml: MlSigningKey::<MlDsa65>::from_seed(&to_ml_seed(ml_seed)),
+            ml: MlSigningKey::<MlDsa65>::from_seed(&Zeroizing::new(to_ml_seed(ml_seed))),
         }
     }
 
     /// Export the two 32-byte seeds (Ed25519 secret ‖ ML-DSA ξ) for sealed storage.
-    pub fn to_seed_bytes(&self) -> [u8; 2 * SEED_LEN] {
-        let mut out = [0u8; 2 * SEED_LEN];
-        out[..SEED_LEN].copy_from_slice(&self.ed.to_bytes());
-        out[SEED_LEN..].copy_from_slice(self.ml.to_seed().as_slice());
+    pub fn to_seed_bytes(&self) -> Zeroizing<[u8; 2 * SEED_LEN]> {
+        let mut out = Zeroizing::new([0u8; 2 * SEED_LEN]);
+        out[..SEED_LEN].copy_from_slice(self.ed.as_bytes());
+        out[SEED_LEN..].copy_from_slice(Zeroizing::new(self.ml.to_seed()).as_slice());
         out
     }
 
     /// Reconstruct from a 64-byte concatenation of the two seeds.
     pub fn from_seed64(bytes: &[u8; 2 * SEED_LEN]) -> Self {
-        let mut ed_seed = [0u8; SEED_LEN];
-        let mut ml = [0u8; SEED_LEN];
+        let mut ed_seed = Zeroizing::new([0u8; SEED_LEN]);
+        let mut ml = Zeroizing::new([0u8; SEED_LEN]);
         ed_seed.copy_from_slice(&bytes[..SEED_LEN]);
         ml.copy_from_slice(&bytes[SEED_LEN..]);
         Self::from_seed_bytes(&ed_seed, &ml)

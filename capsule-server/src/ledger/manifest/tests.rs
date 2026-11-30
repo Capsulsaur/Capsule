@@ -120,6 +120,35 @@ fn a_manifest_that_breaks_a_presence_rule_decodes_but_is_not_valid() {
     assert_eq!(parse_valid(&bytes), Err(ManifestFault::Structural));
 }
 
+/// The signed manifest version: a later schema is held, in a record or bare, and an older or
+/// malformed one is refused.
+#[test]
+fn only_the_current_manifest_schema_is_well_formed() {
+    let versioned = |version: &str| {
+        let mut core = core();
+        core.version = version.to_owned();
+        let in_record = capsule_core::cbor::to_canonical_vec(&record(core.clone()));
+        [encode(core), in_record.expect("encodes")].map(|bytes| parse_valid(&bytes).map(|_| ()))
+    };
+    assert_eq!(versioned(ASSET_MANIFEST_VERSION), [Ok(()); 2]);
+    assert_eq!(
+        versioned("asset-manifest/v2"),
+        [Err(ManifestFault::NewerVersion { found: 2 }); 2]
+    );
+    for refused in [
+        "",
+        "asset-manifest/v0",
+        "asset-manifest/v01",
+        "derivative-manifest/v1",
+    ] {
+        assert_eq!(
+            versioned(refused),
+            [Err(ManifestFault::Structural); 2],
+            "{refused:?}"
+        );
+    }
+}
+
 #[test]
 fn every_truncation_and_bit_flip_of_a_manifest_is_answered_without_a_panic() {
     // The seeded slice of the fuzz target, run on every test pass, over the record a client

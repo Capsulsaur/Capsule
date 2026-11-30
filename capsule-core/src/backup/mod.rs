@@ -1,7 +1,7 @@
 //! The portable backup artifact and recovery mechanisms (SSoT: [Backup and Recovery]).
 //!
 //! Two distinct things are kept separate:
-//! - the **backup artifact** — a deterministic, self-describing, signed tar of a
+//! - the **backup artifact** — a deterministically laid out, self-describing, signed tar of a
 //!   library's encrypted blobs, metadata blobs, provenance chains, the AMK ledger needed
 //!   to decrypt them, and each album's public authority ledger needed to verify them;
 //! - the **[master-key escrow](escrow_master_key)** — a small passphrase-wrapped blob that
@@ -16,7 +16,7 @@ mod artifact;
 
 pub use artifact::{
     BackupArtifact, BackupAsset, BackupDoc, BackupDocKind, BackupInput, CiphertextSource,
-    RestoreMode, RestoreReport, RestoredAsset, WRAP_PARAMS, export, export_to, export_with_salt,
+    RestoreMode, RestoreReport, RestoredAsset, WRAP_PARAMS, export, export_to,
 };
 /// The caller-chosen-cost export entry points. Gated identically to their definitions: a weak
 /// Argon2id cost yields a brute-forceable artifact, so reaching one takes `cfg(test)` or an
@@ -24,6 +24,7 @@ pub use artifact::{
 #[cfg(any(test, feature = "test-support"))]
 pub use artifact::{export_with_params, export_with_params_to, export_with_salt_and_params};
 use thiserror::Error;
+use zeroize::Zeroizing;
 
 use crate::crypto::primitives::DeviceTier;
 use crate::crypto::pwkdf::{self, WrappedSecret};
@@ -100,15 +101,16 @@ pub fn escrow_master_key(
     Ok(pwkdf::wrap(master, passphrase, tier)?)
 }
 
-/// Recover the master key from its escrow blob and the recovery passphrase.
+/// Recover the master key from its escrow blob and the recovery passphrase. Zeroed on drop.
 pub fn recover_master_key(
     blob: &WrappedSecret,
     passphrase: &[u8],
-) -> Result<[u8; 32], BackupError> {
+) -> Result<Zeroizing<[u8; 32]>, BackupError> {
     let bytes = pwkdf::unwrap(blob, passphrase)?;
     bytes
         .as_slice()
         .try_into()
+        .map(Zeroizing::new)
         .map_err(|_| BackupError::Auth("escrowed master key wrong length"))
 }
 
@@ -144,7 +146,7 @@ pub fn verify_recovery_secret(
     let Ok(unwrapped) = recover_master_key(cached_escrow, passphrase) else {
         return VerifyOutcome::NotVerified;
     };
-    let tag_a = kdf::hkdf_sha512(&unwrapped, b"", RECOVERY_VERIFY_V1, 32);
+    let tag_a = kdf::hkdf_sha512(unwrapped.as_slice(), b"", RECOVERY_VERIFY_V1, 32);
     let tag_b = kdf::hkdf_sha512(device_master, b"", RECOVERY_VERIFY_V1, 32);
     if tag_a == tag_b {
         VerifyOutcome::Verified
@@ -185,7 +187,7 @@ pub const SHAMIR_SHARE_LEN: usize = 33;
 ///
 /// Every share must be [`SHAMIR_SHARE_LEN`] bytes with a nonzero `x`; fewer than two distinct
 /// `x` values is below threshold. Each is a [`BackupError::Format`].
-pub fn recover_seed(shares: &[Vec<u8>]) -> Result<Vec<u8>, BackupError> {
+pub fn recover_seed(shares: &[Vec<u8>]) -> Result<Zeroizing<Vec<u8>>, BackupError> {
     let parsed = shares
         .iter()
         .map(|b| {
@@ -216,14 +218,15 @@ pub fn recover_seed(shares: &[Vec<u8>]) -> Result<Vec<u8>, BackupError> {
     }
     let seed = blahaj::Sharks(SHAMIR_THRESHOLD)
         .recover(parsed.iter())
+        .map(Zeroizing::new)
         .map_err(|e| BackupError::Format(format!("Shamir recover: {e}")))?;
     tracing::debug!(shares = parsed.len(), "shamir: recovered seed");
     Ok(seed)
 }
 
 /// Draw a fresh random 32-byte recovery seed.
-pub fn new_recovery_seed() -> [u8; 32] {
-    rng::random_array::<32>()
+pub fn new_recovery_seed() -> Zeroizing<[u8; 32]> {
+    Zeroizing::new(rng::random_array::<32>())
 }
 
 #[cfg(test)]

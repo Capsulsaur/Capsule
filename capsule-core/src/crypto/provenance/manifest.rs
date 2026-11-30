@@ -17,14 +17,49 @@ use uuid::Uuid;
 
 use super::action::{Action, DerivativeRole};
 use crate::cbor;
+use crate::cbor::OpenMap;
 use crate::crypto::CryptoError;
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{AmkVersion, HybridSignature, Signer};
 
 /// Current asset-manifest schema string.
 pub const ASSET_MANIFEST_VERSION: &str = "asset-manifest/v1";
+/// The number [`ASSET_MANIFEST_VERSION`] ends in.
+pub const ASSET_MANIFEST_SCHEMA: u16 = 1;
 /// Current derivative-manifest schema string.
 pub const DERIVATIVE_MANIFEST_VERSION: &str = "derivative-manifest/v1";
+
+/// What a manifest's signed `version` is to this build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ManifestSchema {
+    /// The schema this build implements.
+    Current,
+    /// An asset manifest of a later schema. It is held: kept verbatim and never applied, because
+    /// its fields may mean what this build cannot know, until the user updates.
+    Newer {
+        /// The schema number it declares.
+        found: u64,
+    },
+    /// An older schema, or not an asset-manifest version at all. Refused.
+    Unsupported,
+}
+
+impl ManifestSchema {
+    /// Classify a signed `version` string.
+    pub fn of(version: &str) -> Self {
+        if version == ASSET_MANIFEST_VERSION {
+            return Self::Current;
+        }
+        // Only the canonical spelling of a number counts, so one schema has one name.
+        match version
+            .strip_prefix("asset-manifest/v")
+            .and_then(|n| n.parse::<u64>().ok().filter(|v| v.to_string() == n))
+        {
+            Some(found) if found > u64::from(ASSET_MANIFEST_SCHEMA) => Self::Newer { found },
+            _ => Self::Unsupported,
+        }
+    }
+}
 
 /// How a reader obtains the asset's file key (closed enum; SSoT:
 /// [Cryptography — Provenance](https://docs/design/cryptography/provenance/)).
@@ -300,7 +335,7 @@ impl AssetManifest {
 }
 
 /// The signed core of a derivative manifest (thumbnail / preview / embedding).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DerivativeCore {
     /// Schema version string (`derivative-manifest/v1`).
     pub version: String,
@@ -373,6 +408,37 @@ pub struct DerivativeCore {
     pub generated_at: String,
     /// Chain link per `(source_asset_id, role)`; null for the first of that role.
     pub prior_provenance_hash: Option<Hash32>,
+    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
+    /// over. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
+}
+
+// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
+impl Eq for DerivativeCore {}
+
+impl<'de> Deserialize<'de> for DerivativeCore {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("derivative manifest core", d)?;
+        Ok(Self {
+            version: m.take("version")?,
+            crypto_suite_id: m.take("crypto_suite_id")?,
+            protocol_version: m.take_opt("protocol_version")?,
+            amk_version: m.take_opt("amk_version")?,
+            source_asset_id: m.take("source_asset_id")?,
+            role: m.take("role")?,
+            format: m.take("format")?,
+            ciphertext_hash: m.take("ciphertext_hash")?,
+            nonce_prefix: m.take("nonce_prefix")?,
+            generated_by_device: m.take("generated_by_device")?,
+            generated_by_client: m.take("generated_by_client")?,
+            model_id: m.take_opt("model_id")?,
+            model_version: m.take_opt("model_version")?,
+            generated_at: m.take("generated_at")?,
+            prior_provenance_hash: m.take_opt("prior_provenance_hash")?,
+            unknown: m.into_unknown(),
+        })
+    }
 }
 
 /// A signed derivative manifest.

@@ -21,6 +21,7 @@
 //! `SoftwareSigner` exists to drive the hardware-signer seam uniformly across all backends.
 
 use ed25519_dalek::{Signer as _, SigningKey};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::hardware::{HardwareSigner, HardwareSignerError};
 use crate::crypto::{kdf, rng};
@@ -29,7 +30,7 @@ use crate::crypto::{kdf, rng};
 const SOFTWARE_SIGNER_INFO: &[u8] = b"capsule/software-signer/ed25519/v1";
 
 /// A software [`HardwareSigner`]: the fallback for devices with no secure element.
-#[derive(Clone)]
+#[derive(Clone, ZeroizeOnDrop)]
 pub struct SoftwareSigner {
     seed: [u8; 32],
 }
@@ -51,13 +52,17 @@ impl SoftwareSigner {
 
     /// The seed, for sealed storage. Present *because* this is a software key — a real secure
     /// element has no equivalent (its private bytes never leave hardware).
-    pub fn seed(&self) -> [u8; 32] {
-        self.seed
+    pub fn seed(&self) -> Zeroizing<[u8; 32]> {
+        Zeroizing::new(self.seed)
     }
 
     /// The deterministic per-alias Ed25519 key. Distinct aliases get distinct keys.
     fn signing_key(&self, key_alias: &str) -> SigningKey {
-        let ed_seed = kdf::derive_key32(&self.seed, key_alias.as_bytes(), SOFTWARE_SIGNER_INFO);
+        let ed_seed = Zeroizing::new(kdf::derive_key32(
+            &self.seed,
+            key_alias.as_bytes(),
+            SOFTWARE_SIGNER_INFO,
+        ));
         SigningKey::from_bytes(&ed_seed)
     }
 }

@@ -791,6 +791,7 @@ fn manifest(role: DerivativeRole, format: &str, ciphertext: &[u8]) -> Derivative
         model_version: None,
         generated_at: "2026-10-17T00:00:00Z".into(),
         prior_provenance_hash: None,
+        unknown: Default::default(),
     }
     .sign(&device, &write)
     .unwrap()
@@ -1232,6 +1233,7 @@ mod admission {
             model_version: None,
             generated_at: "2026-10-17T00:00:00Z".into(),
             prior_provenance_hash: prior,
+            unknown: Default::default(),
         }
     }
 

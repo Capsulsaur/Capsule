@@ -272,7 +272,7 @@ impl Workspace {
     ///
     /// # Errors
     ///
-    /// [`LifecycleError::AlbumStore`] when an escrow opens but is not an album key escrow, holds
+    /// [`LifecycleError::AlbumStore`] when an escrow opens but holds
     /// another album than the id it was served under, or carries an authority that does not
     /// re-verify, or when the keystore cannot be written.
     #[tracing::instrument(skip_all, fields(escrowed = escrowed.len()))]
@@ -330,7 +330,7 @@ impl Workspace {
         for album in adopted {
             store.upsert(album);
         }
-        store.save(&self.root, &self.account.master)?;
+        store.save(&self.root, &self.account)?;
         self.apply_album_store(&store);
         tracing::info!(
             adopted = report.adopted,
@@ -432,7 +432,7 @@ impl Workspace {
     /// after every mutation of album key material.
     pub(super) fn persist_albums(&self) -> Result<()> {
         self.album_store_snapshot()?
-            .save(&self.root, &self.account.master)?;
+            .save(&self.root, &self.account)?;
         Ok(())
     }
 

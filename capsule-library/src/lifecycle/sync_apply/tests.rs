@@ -645,6 +645,31 @@ fn a_record_of_an_unknown_version_is_quarantined_not_applied() {
     );
 }
 
+/// A manifest of a later schema is held as needing an update: never applied, never reported as
+/// refused, and the workspace it was offered to is unchanged.
+#[test]
+fn a_manifest_of_a_newer_schema_is_held_not_applied() {
+    let lib = TempDir::new().unwrap();
+    let src = TempDir::new().unwrap();
+    let (ws, album, _asset, wire) = seeded(&lib, &src);
+
+    let record = ProvenanceRecord::decode(&wire.manifest_cbor).unwrap();
+    let mut core = record.manifest.core;
+    core.version = "asset-manifest/v2".into();
+    let future = Wire {
+        manifest_cbor: cbor::to_canonical_vec(&signed_record(&ws, album, core)).unwrap(),
+        metadata_blob: wire.metadata_blob.clone(),
+        ciphertext: wire.ciphertext.clone(),
+    };
+    assert_eq!(
+        ws.apply_remote_entry(entry(album, &future, None)).unwrap(),
+        SyncApplyOutcome::Quarantined(QuarantineReason::UnsupportedRecordVersion {
+            found: 2,
+            max_known: capsule_core::crypto::provenance::ASSET_MANIFEST_SCHEMA,
+        })
+    );
+}
+
 /// A newer writer's manifest that only adds a field applies here: the field is kept, signed
 /// over, and the record's hash covers it, so the head a later op chains onto is the served
 /// blob's digest.

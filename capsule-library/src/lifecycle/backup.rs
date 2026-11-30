@@ -746,7 +746,7 @@ impl Workspace {
                 "backup: escrowed album keys absorbed into the keystore"
             );
         }
-        store.save(&self.root, &self.account.master)?;
+        store.save(&self.root, &self.account)?;
         self.apply_album_store(&store);
         tracing::info!(
             recovered_epochs,

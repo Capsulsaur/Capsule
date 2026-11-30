@@ -114,6 +114,44 @@ fn accept_valid_create() {
     assert_eq!(f.verify(&f.valid_create(), None), VerifyOutcome::Accept);
 }
 
+/// The signed schema version is part of what this build understands: a later one is held, and
+/// an older, foreign or misspelled one is refused, however well it is signed.
+#[test]
+fn only_the_current_manifest_schema_is_judged() {
+    let f = Fixture::new();
+    let verify = |version: &str| {
+        let mut core = f.core(Action::Create, None);
+        core.version = version.into();
+        f.verify(&core.sign(&f.device, &f.write1).unwrap(), None)
+    };
+    assert_eq!(verify(ASSET_MANIFEST_VERSION), VerifyOutcome::Accept);
+    for newer in ["asset-manifest/v2", "asset-manifest/v10"] {
+        assert_eq!(
+            verify(newer),
+            VerifyOutcome::Pending(PendingReason::NewerManifestVersion),
+            "{newer}"
+        );
+    }
+    for refused in [
+        "",
+        "asset-manifest/v0",
+        "asset-manifest/v01",
+        "asset-manifest/v+2",
+        "asset-manifest/v02",
+        "asset-manifest/v",
+        "asset-manifest/2",
+        "asset-manifest/v99999999999999999999999",
+        "derivative-manifest/v1",
+        "derivative-manifest/v2",
+    ] {
+        assert_eq!(
+            verify(refused),
+            VerifyOutcome::TerminalReject(RejectReason::Structural),
+            "{refused:?}"
+        );
+    }
+}
+
 #[test]
 fn accept_valid_non_create_chaining_to_head() {
     let f = Fixture::new();

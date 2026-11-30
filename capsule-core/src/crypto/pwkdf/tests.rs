@@ -15,7 +15,7 @@ fn wrap_unwrap_round_trip() {
     let secret = [0x42u8; 32];
     let blob = wrap_with(&secret, b"correct horse battery staple", fast()).unwrap();
     let out = unwrap(&blob, b"correct horse battery staple").unwrap();
-    assert_eq!(out, secret);
+    assert_eq!(out.as_slice(), secret);
 }
 
 #[test]
@@ -48,7 +48,10 @@ fn parameters_recorded_in_band_enable_cross_tier_unwrap() {
     let blob = wrap_with(b"master-key-bytes", b"passphrase", desktopish).unwrap();
     assert_eq!(blob.mem_kib, 96);
     assert_eq!(blob.t_cost, 2);
-    assert_eq!(unwrap(&blob, b"passphrase").unwrap(), b"master-key-bytes");
+    assert_eq!(
+        unwrap(&blob, b"passphrase").unwrap().as_slice(),
+        b"master-key-bytes"
+    );
 }
 
 #[test]

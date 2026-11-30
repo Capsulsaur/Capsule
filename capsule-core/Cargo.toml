@@ -183,6 +183,7 @@ sha3 = "0.12"            # SHA3-256 combiner for the X-Wing KEM
 # carried, which sha3 0.12 moved into this crate. No other XOF is used.
 shake = "0.1"
 argon2 = { workspace = true }
+zeroize = { workspace = true }
 ed25519-dalek = "2"
 # RustCrypto NIST P-256 ECDSA + ECDH — the classical half of the hardware-backed hybrid device
 # keys (Secure Enclave / StrongBox / TPM expose P-256, not Ed25519/X25519). `ecdsa` backs the
@@ -191,8 +192,10 @@ ed25519-dalek = "2"
 # software `p256` element is the reference/mock a real secure element replaces. DER ECDSA over
 # SHA-256 — `default-features = false` drops the unused `pem`/`pkcs8`/`std` surface.
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "ecdh", "arithmetic"] }
-ml-dsa = "0.1"            # RustCrypto FIPS-204 (ML-DSA-65) — the PQ signature half
-ml-kem = "0.3"           # RustCrypto FIPS-203 (ML-KEM-768) — PQ half of the X-Wing device KEM
+# RustCrypto FIPS-204 (ML-DSA-65), the PQ signature half. `zeroize` clears its keys on drop.
+ml-dsa = { version = "0.1", features = ["zeroize"] }
+# RustCrypto FIPS-203 (ML-KEM-768), the PQ half of the X-Wing device KEM. As above.
+ml-kem = { version = "0.3", features = ["zeroize"] }
 x25519-dalek = "2"       # RustCrypto X25519 — classical half of the X-Wing device KEM
 getrandom = "0.4"        # OS CSPRNG for keys, salts, nonce prefixes
 tar = "0.4"              # deterministic uncompressed POSIX tar backup container
