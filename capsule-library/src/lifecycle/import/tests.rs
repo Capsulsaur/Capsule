@@ -719,9 +719,12 @@ fn end_to_end_data_plane() {
 
     let fresh = TempDir::new().unwrap();
     let mut ws2 = fast_workspace(fresh.path());
+    // Verified against the directory that lists the device that signed them.
+    ws2.directory = ws.directory.clone();
     let added = ws2
         .import_backup(&backup_path, b"recovery-pass", &exporter_pub)
-        .unwrap();
+        .unwrap()
+        .added;
     assert_eq!(added, 1);
     assert_eq!(
         ws2.read_plaintext(&asset).unwrap(),

@@ -9,7 +9,8 @@
 use std::path::PathBuf;
 
 use capsule_core::backup::{recover_seed, split_seed_2of3};
-use capsule_core::crypto::primitives::Argon2Params;
+use capsule_core::crypto::keys::MasterKey;
+use capsule_core::crypto::primitives::{Argon2Params, DeviceTier};
 use capsule_core::crypto::verify_asset::VerifyOutcome;
 use capsule_core::sidecar::CullFlag;
 use capsule_library::lifecycle::Workspace;
@@ -208,13 +209,40 @@ pub(crate) fn run(workdir: Option<PathBuf>, image: Option<PathBuf>) -> Result<()
     // ── 9. Restore into a fresh library ──────────────────────────────────────
     step(9, "Restore into a FRESH library and verify byte-equality");
     let exporter_pub = ws.exporter_verifying_key();
-    let mut fresh = Workspace::create_with_params(&fresh_lib, b"new-device-pass", DEMO_KDF)
-        .map_err(|e| eyre!("create fresh: {e}"))?;
-    let added = fresh
+    // A second device of the account, as a recovery makes one: the master key and the sealed
+    // identity, then the account's directory, which each restored asset is verified against.
+    let secret = [0x2Au8; 32];
+    let escrow = ws
+        .escrow_master_key(&secret, DeviceTier::LowRam)
+        .map_err(|e| eyre!("escrow the master key: {e}"))?;
+    let master = capsule_core::backup::recover_master_key(&escrow, &secret)
+        .map_err(|e| eyre!("recover the master key: {e}"))?;
+    let mut fresh = Workspace::create_from_master(
+        &fresh_lib,
+        b"new-device-pass",
+        DEMO_KDF,
+        MasterKey::from_bytes(master),
+        ws.user_id(),
+        &ws.sealed_identity(),
+    )
+    .map_err(|e| eyre!("create fresh: {e}"))?;
+    fresh
+        .extend_account_directory(ws.device_directory())
+        .map_err(|e| eyre!("adopt the account directory: {e}"))?;
+    let import = fresh
         .import_backup(&backup_path, b"recovery-passphrase", &exporter_pub)
         .map_err(|e| eyre!("import backup: {e}"))?;
+    if let Some(refused) = import.refused.first() {
+        return Err(eyre!(
+            "restore refused {}: {}",
+            refused.asset_id,
+            refused.reason
+        ));
+    }
     ok(format!(
-        "restored {added} asset(s) after verifying the exporter signature + AMK completeness"
+        "restored {} asset(s) after verifying the exporter signature, AMK completeness and each \
+         asset's own provenance",
+        import.added
     ));
     let original = ws
         .read_plaintext(&asset)

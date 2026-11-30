@@ -14,12 +14,13 @@ use capsule_core::crypto::authority::Authority;
 use capsule_core::crypto::encryption::{blob_ciphertext_hash, blob_nonce, open_blob};
 use capsule_core::crypto::hash::{self, Hash32};
 use capsule_core::crypto::keys::albumstore::{AlbumStore, AmkRow, PersistedAuthority};
-use capsule_core::crypto::keys::{Amk, HybridVerifyingKey};
+use capsule_core::crypto::keys::{Amk, DeviceDirectory, HybridVerifyingKey};
 #[cfg(any(test, feature = "test-support"))]
 use capsule_core::crypto::primitives::Argon2Params;
 use capsule_core::crypto::primitives::{CRYPTO_SUITE_ID, DeviceTier};
 use capsule_core::crypto::provenance::{AssetManifest, ProvenanceChain};
 use capsule_core::crypto::pwkdf::WrappedSecret;
+use capsule_core::crypto::verify_asset::{VerifyOutcome, verify_asset_hashed};
 use capsule_core::metadata::crdt::Lww;
 use capsule_core::sidecar::sidecar_v1::{SIDECAR_SCHEMA_V1, SidecarV1};
 use capsule_core::sidecar::{ALBUM_DOC_SCHEMA_V1, AlbumDocV1, STACK_DOC_SCHEMA_V1, StackDocV1};
@@ -34,6 +35,24 @@ use crate::album_store::AlbumStoreFile;
 /// artifact that carries the album's label record replaces it with the album's own name once
 /// that record is merged; only an artifact exported before the records existed leaves it.
 const RECOVERED_ALBUM_NAME: &str = "Recovered album";
+
+/// What [`Workspace::import_backup`] did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BackupImport {
+    /// Assets written into the library.
+    pub added: usize,
+    /// Assets the artifact carried that were not written, and why. Nothing of them was.
+    pub refused: Vec<RefusedAsset>,
+}
+
+/// One asset a backup carried and the import refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedAsset {
+    /// The asset.
+    pub asset_id: Uuid,
+    /// English detail: what did not decrypt, or which record did not verify and why.
+    pub reason: String,
+}
 
 /// The assets a peer's delta artifact is cut from ([`Workspace::peer_export`]).
 #[derive(Debug, Clone)]
@@ -467,18 +486,30 @@ impl Workspace {
 
     /// Open a backup artifact and restore (commit) its assets into this workspace, writing
     /// decrypted plaintext + provenance into the library. `exporter_pub` is the exporting
-    /// device's signing key (resolved from the user's device directory). Returns the count
-    /// of assets added.
+    /// device's signing key (resolved from the user's device directory).
+    ///
+    /// The artifact's own HMAC and signature vouch for the artifact. Each asset in it is then
+    /// verified by its own provenance, every record of its chain through `verify_asset` against
+    /// this workspace's device directory and the album's authority (held, or carried), before
+    /// anything of it is written. One that does not decrypt or verify is reported in
+    /// [`BackupImport::refused`] and the rest still restore.
+    ///
+    /// The directory has to be the account's: a device that joined an existing account adopts it
+    /// first ([`extend_account_directory`](Self::extend_account_directory)), and against a
+    /// directory that does not list the devices that signed them every asset is refused.
     #[tracing::instrument(skip_all, fields(archive = %archive.display()))]
     pub fn import_backup(
         &mut self,
         archive: &Path,
         passphrase: &[u8],
         exporter_pub: &HybridVerifyingKey,
-    ) -> Result<usize> {
+    ) -> Result<BackupImport> {
         let bytes = fs::read(archive).map_err(|e| LifecycleError::Io(e.to_string()))?;
         let artifact = BackupArtifact::open(&bytes, passphrase, exporter_pub)?;
-        let report = artifact.restore(RestoreMode::Commit, &self.local_heads())?;
+        // Before anything is written: an entry whose reconciliation fails is one asset's.
+        let to_add = artifact
+            .restore(RestoreMode::Preview, &self.local_heads())?
+            .would_add;
 
         // The pinned attestation-key history first: it is the one step that can refuse on the
         // library's own state (a pin that diverges from the carried one), and a refusal must
@@ -501,18 +532,129 @@ impl Workspace {
         // what names a recovered album.
         self.absorb_recovered_docs(&artifact)?;
 
-        let mut added = 0;
-        for restored in &report.applied {
-            self.write_restored(restored, SidecarSource::StandIn)?;
-            added += 1;
+        let mut import = BackupImport::default();
+        // A head map under which every carried asset reads as held, so a restore against it with
+        // one asset's entry removed opens exactly that asset and its failure is its own.
+        let mut isolate: BTreeMap<Uuid, Hash32> =
+            artifact.provenance_heads().iter().copied().collect();
+        for asset_id in to_add {
+            let head = isolate.remove(&asset_id);
+            let opened = artifact.restore(RestoreMode::Commit, &isolate);
+            if let Some(head) = head {
+                isolate.insert(asset_id, head);
+            }
+            let admitted = opened
+                .map_err(|error| error.to_string())
+                .and_then(|report| {
+                    report
+                        .applied
+                        .into_iter()
+                        .next()
+                        .ok_or_else(|| "the artifact does not carry it".to_owned())
+                })
+                .and_then(
+                    |restored| match self.restored_stands(&restored, &self.directory) {
+                        Ok(()) => Ok(restored),
+                        Err(error) => Err(error.to_string()),
+                    },
+                );
+            match admitted {
+                Ok(restored) => {
+                    self.write_restored(&restored, SidecarSource::StandIn)?;
+                    import.added += 1;
+                }
+                Err(reason) => {
+                    tracing::warn!(%asset_id, reason, "backup: an asset was refused; continuing with the rest");
+                    import.refused.push(RefusedAsset { asset_id, reason });
+                }
+            }
         }
-        tracing::info!(added, "backup: import complete");
-        Ok(added)
+        tracing::info!(
+            added = import.added,
+            refused = import.refused.len(),
+            "backup: import complete"
+        );
+        Ok(import)
+    }
+
+    /// Verify a restored asset's whole chain before anything of it is written: each record
+    /// through `verify_asset` in order, against `directory` and the album's authority, each on the head the one before it left.
+    ///
+    /// The bytes are the head's: the caller decrypted them from a ciphertext whose digest it
+    /// compared with the head's content address, and that is the digest the head is judged on. A
+    /// superseded record's bytes may be gone by design, so each is judged on its own address and
+    /// vouches for its signatures and its place. An earlier epoch's key need not be held for a
+    /// record to be verified; the head's must be.
+    ///
+    /// # Errors
+    ///
+    /// [`LifecycleError::RestoredChain`] naming the first record that does not stand.
+    fn restored_stands(
+        &self,
+        restored: &backup::RestoredAsset,
+        directory: &DeviceDirectory,
+    ) -> Result<()> {
+        let refuse = |why: String| {
+            tracing::warn!(
+                asset_id = %restored.asset_id,
+                why,
+                "restore: the asset's chain does not stand; not writing it"
+            );
+            LifecycleError::RestoredChain {
+                asset_id: restored.asset_id,
+                why,
+            }
+        };
+        let authority = self
+            .authority(&restored.album_id)
+            .map_err(|error| refuse(error.to_string()))?;
+        let last = restored.provenance.len();
+        let mut head = None;
+        for (position, record) in restored.provenance.iter().enumerate() {
+            let core = &record.manifest.core;
+            if record.asset_id != restored.asset_id
+                || core.file_id != restored.asset_id
+                || record.prior_provenance_hash != core.prior_provenance_hash
+            {
+                return Err(refuse(format!("record {position} is not one of its chain")));
+            }
+            let outcome = verify_asset_hashed(
+                &record.manifest,
+                &core.ciphertext_hash,
+                directory,
+                authority,
+                head,
+            );
+            match outcome {
+                VerifyOutcome::Accept => {}
+                VerifyOutcome::Pending(_) if position + 1 < last => {}
+                VerifyOutcome::Pending(reason) => {
+                    return Err(refuse(format!("record {position} is pending: {reason:?}")));
+                }
+                VerifyOutcome::TerminalReject(reason) => {
+                    return Err(refuse(format!("record {position} is refused: {reason:?}")));
+                }
+            }
+            head = Some(record.record_hash());
+        }
+        if head.is_none() {
+            return Err(refuse("its chain is empty".to_owned()));
+        }
+        tracing::debug!(
+            asset_id = %restored.asset_id,
+            records = last,
+            "restore: the asset's chain verified"
+        );
+        Ok(())
     }
 
     /// Write one asset a peer's delta artifact restored (`capsule_sdk::peering::PeerRestore`'s
     /// `applied`) into this library: a new asset, or a forward update of one this library holds,
     /// whose chain extends the local head.
+    ///
+    /// Its chain is verified against `directory`, the account's as the pull pinned it and the one
+    /// the peer was admitted under: it may list a device enrolled since this workspace last
+    /// adopted one.
     ///
     /// The asset's album, and the epoch its head manifest is sealed under, must already be
     /// held: a peer delta carries no album authority or label record, so an asset of an album
@@ -526,11 +668,16 @@ impl Workspace {
     /// # Errors
     ///
     /// [`LifecycleError::Purged`] for an asset this workspace purged,
-    /// [`LifecycleError::NotFound`] when the album or its epoch is not held, and
+    /// [`LifecycleError::NotFound`] when the album or its epoch is not held,
+    /// [`LifecycleError::RestoredChain`] when a record of its chain does not verify, and
     /// [`LifecycleError::RestoredMetadata`] when the sealed metadata does not stand (nothing is
-    /// written in either case), or the I/O, chain or index failure that stopped the write.
+    /// written in any of these), or the I/O, chain or index failure that stopped the write.
     #[tracing::instrument(skip_all, fields(asset_id = %restored.asset_id, album_id = %restored.album_id))]
-    pub fn apply_peer_restored(&mut self, restored: &backup::RestoredAsset) -> Result<()> {
+    pub fn apply_peer_restored(
+        &mut self,
+        restored: &backup::RestoredAsset,
+        directory: &DeviceDirectory,
+    ) -> Result<()> {
         if self.purged.contains_key(&restored.asset_id) {
             tracing::warn!(asset_id = %restored.asset_id, "peer: the asset was purged here; refusing to resurrect it");
             return Err(LifecycleError::Purged(restored.asset_id));
@@ -553,6 +700,9 @@ impl Workspace {
                 restored.album_id
             )));
         }
+        // The artifact's signature is the peer device's word for what it sent. The chain is what
+        // says whether any of it is the account's, and the transfer does not check it.
+        self.restored_stands(restored, directory)?;
         let forward = self.assets.contains_key(&restored.asset_id);
         self.write_restored(restored, SidecarSource::Sealed)?;
         tracing::info!(forward, "peer: restored asset written");

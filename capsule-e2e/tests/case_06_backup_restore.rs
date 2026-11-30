@@ -194,7 +194,8 @@ async fn e2e_case_6_a_new_device_bootstraps_from_the_escrow_and_restores_the_bac
     let restored = b
         .import_backup(&archive, BACKUP_PASSPHRASE, &exporter)
         .expect("the backup imports under the exporter's key");
-    assert_eq!(restored, 1);
+    assert_eq!(restored.added, 1);
+    assert!(restored.refused.is_empty(), "{:?}", restored.refused);
     assert_eq!(b.asset_ids(), vec![asset]);
     assert_eq!(
         b.read_plaintext(&asset).expect("the asset decrypts"),

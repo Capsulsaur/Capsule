@@ -474,7 +474,7 @@ pub(crate) async fn receive(
         summary.artifacts.push(address);
         summary.absorb(&outcome);
         for asset in &outcome.applied {
-            match workspace.apply_peer_restored(asset) {
+            match workspace.apply_peer_restored(asset, &trust.directory) {
                 Ok(()) => summary.applied.push(asset.asset_id),
                 Err(error) => {
                     tracing::warn!(asset_id = %asset.asset_id, %error, "peer pull: an applied asset was not written");

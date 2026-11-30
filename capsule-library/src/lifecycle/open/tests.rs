@@ -218,9 +218,12 @@ fn backup_export_round_trips_after_reopen() {
     // Restore into a fresh library and confirm the bytes come back.
     let fresh = TempDir::new().unwrap();
     let mut ws3 = fast_workspace(fresh.path());
+    // Verified against the directory that lists the device that signed them.
+    ws3.directory = ws2.directory.clone();
     assert_eq!(
         ws3.import_backup(&archive, b"recovery-pass", &exporter_pub)
-            .unwrap(),
+            .unwrap()
+            .added,
         1
     );
     assert_eq!(ws3.read_plaintext(&id).unwrap(), bytes);

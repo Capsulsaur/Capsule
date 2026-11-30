@@ -11,7 +11,7 @@ audit: none
   - **G4.1.** The **backup artifact** ([](#backup-artifact)): a portable, encrypted, signed copy of a library's assets that only Capsule restores.
   - **G4.2.** The **master-key escrow** ([](#master-key-escrow)): a small server-side blob a passphrase unwraps into the key hierarchy.
 - **G5.** Neither is the plaintext copy a user takes out of Capsule, which is [](/design/export/), nor the sealed hand-off one device gives another to upload, which is a delegation bundle ([](/design/peering/#delegation)).
-- **G6.** A client MAY drop its only local copy only after the durability endpoint ([](/design/transfer/durability/)) confirms the server durably holds it.
+- **G6.** A client drops its only local copy only as [](/design/transfer/durability/#verify-before-destroy) allows: the durability endpoint's answer is one of that rule's conditions and not the whole of it.
 
 ## Backup Artifact
 
@@ -233,13 +233,20 @@ The user-invoked mechanisms among the recovery paths ([](#recovery-paths)).
 
 - **B1.** Restore is **dry-run by default**; writing requires explicit `--commit` (UI: typed-phrase confirm after the report).
 
-| Stage             | Checks                                                                                                                                                                                                        | Writes |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| Preview           | Counts, sizes, readable titles                                                                                                                                                                                | No     |
-| Dry-run (default) | Decrypt, hash match, decode in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)); diff vs live library                                                                                           | No     |
-| Signature chain   | `MANIFEST.cbor` HMAC + exporter signature; every asset manifest ([](/design/cryptography/provenance/#asset-manifest)) against the device directory, every device cert to a user IK. Any break refuses restore | No     |
-| AMK completeness  | Every referenced `amk_version` present in the artifact's own ledger                                                                                                                                           | No     |
-| Commit            | Chain reconciliation below                                                                                                                                                                                    | Yes    |
+The stages run in this order, and a stage reads nothing an earlier one has not passed:
+
+| #   | Stage                 | Checks                                                                                                                                                                                                                                                                                                                                                                                      | A failure refuses | Writes |
+| --- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ------ |
+| 1   | Artifact              | `MANIFEST.cbor` HMAC, then the exporter's signature (C6), then every entry's hash against the manifest                                                                                                                                                                                                                                                                                      | The artifact      | No     |
+| 2   | Keys                  | The AMK ledger and the album ledgers open and verify; every `amk_version` an asset references is in the artifact's own ledger                                                                                                                                                                                                                                                               | The artifact      | No     |
+| 3   | Preview               | Counts, sizes, readable titles                                                                                                                                                                                                                                                                                                                                                              | —                 | No     |
+| 4   | Each asset (dry run)  | The ciphertext's hash, decryption, and decoding in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)); then its provenance: every record of its chain in order through `verify_asset`, against the account's device directory, every device cert to a user IK ([](/design/cryptography/provenance/#asset-manifest)), and the album's held or carried authority; diff vs live library | That asset        | No     |
+| 5   | Commit                | Stage 4 again for the asset about to be written, then the chain reconciliation below                                                                                                                                                                                                                                                                                                        | That asset        | Yes    |
+
+- **B1.1. Per asset.** An asset that stage 4 refuses is not written, is named in the report with the reason, and never stops the assets after it. The artifact's HMAC and signature are no evidence about any one asset (C6.6).
+- **B1.2.** A superseded record's bytes may be gone by design, so it is verified for its signatures and its place in the chain; the head is verified over the bytes the restore writes.
+- **B1.3.** Restore needs the account's device directory first: a joining device adopts it before it restores, and against a directory that does not list the signing devices every asset is refused.
+- **B1.4.** A peer's artifact ([](/design/peering/)) is held to B1.1 and B1.2 before anything of it is written.
 
 - **B2.** Commit reconciles each manifest against the live `latest_provenance_hash` and **never silently overwrites newer local state**:
   - **B2.1.** **Identical head**: no-op (idempotent).
@@ -268,6 +275,7 @@ The user-invoked mechanisms among the recovery paths ([](#recovery-paths)).
 ## Known Gaps
 
 - Restore resolves no exporter from the directory: the caller passes the verifying key ([#1443](https://github.com/Capsulsaurus/Capsule/issues/1443)).
+- The dry-run stage decodes nothing: no decoder sandbox is in the restore path, and `import_backup` verifies each asset as it commits it, with no separate dry-run report.
 - Restore reads the whole artifact into memory before verifying it, so it does not yet stream.
 - Escrow writes are gated by an access token alone, with no signature, generation or time lock ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)).
 - There is no `capsule backup` command; only `capsule demo` exports an artifact ([#1445](https://github.com/Capsulsaurus/Capsule/issues/1445)).

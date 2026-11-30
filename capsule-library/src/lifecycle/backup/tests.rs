@@ -4,7 +4,7 @@ use capsule_core::crypto::authority::{OpenMlsAuthority, ReferenceAuthority};
 use capsule_core::crypto::keys::albumstore::{AlbumStoreError, PersistedAlbum};
 use capsule_core::crypto::keys::{AmkVersion, HybridSigningKey, MasterKey};
 use capsule_core::crypto::primitives::Argon2Params;
-use capsule_core::crypto::verify_asset::{RejectReason, VerifyOutcome};
+use capsule_core::crypto::verify_asset::VerifyOutcome;
 use tempfile::TempDir;
 
 use super::*;
@@ -14,9 +14,8 @@ use crate::lifecycle::{FAST_PARAMS, fast_workspace};
 /// authority, so the restored asset **verifies** — and still cannot be written, and the
 /// authority survives a reopen (it is persisted and re-verified on load, not session state).
 ///
-/// The new device's own directory lists only itself until it adopts the account's published
-/// one (#550), so the test hands it A's directory to stand in for that step; what is under
-/// test is the album authority, which `verify_asset` checks separately.
+/// The new device adopts the account's directory first (#550): a restore verifies each asset
+/// against it.
 #[test]
 fn a_restored_asset_verifies_under_the_authority_the_artifact_carried() {
     let (lib_a, lib_b, src) = (
@@ -42,25 +41,19 @@ fn a_restored_asset_verifies_under_the_authority_the_artifact_carried() {
         &a.sealed_identity(),
     )
     .unwrap();
+    b.extend_account_directory(&a.directory).unwrap();
     b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
         .unwrap();
 
-    // Without the account's directory the next refusal is the device, not the authority.
-    assert_eq!(
-        b.verify(&asset).unwrap(),
-        VerifyOutcome::TerminalReject(RejectReason::UnknownDevice)
-    );
-    b.directory = a.directory.clone();
     assert_eq!(b.verify(&asset).unwrap(), VerifyOutcome::Accept);
     assert!(matches!(
         b.album(&album).unwrap().write_tier_signer(),
         Err(LifecycleError::AlbumReadOnly(id)) if id == album
     ));
 
-    // Persisted: a reopened B still verifies (with the account directory stood in again).
+    // Persisted, the adopted directory with the rest: a reopened B still verifies.
     drop(b);
-    let mut b = Workspace::open(lib_b.path(), b"device b", FAST_PARAMS).unwrap();
-    b.directory = a.directory.clone();
+    let b = Workspace::open(lib_b.path(), b"device b", FAST_PARAMS).unwrap();
     assert_eq!(b.verify(&asset).unwrap(), VerifyOutcome::Accept);
 }
 
@@ -109,6 +102,7 @@ fn a_restored_device_recovers_album_names_and_labels() {
         &a.sealed_identity(),
     )
     .unwrap();
+    b.extend_account_directory(&a.directory).unwrap();
     b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
         .unwrap();
 
@@ -272,7 +266,8 @@ fn the_attestation_key_pin_rides_the_backup_byte_for_byte() {
     let mut b = same_account_device(&a, lib_b.path());
     assert_eq!(
         b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap(),
+            .unwrap()
+            .added,
         1
     );
 
@@ -367,7 +362,8 @@ fn a_pin_of_a_newer_schema_does_not_block_the_restore() {
 
     assert_eq!(
         b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap(),
+            .unwrap()
+            .added,
         1
     );
 
@@ -389,7 +385,8 @@ fn an_artifact_without_a_pin_restores_as_before() {
 
     assert_eq!(
         b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap(),
+            .unwrap()
+            .added,
         1
     );
 
@@ -437,7 +434,7 @@ fn an_unreadable_evidence_log_fails_rather_than_vanishing() {
 
 /// A second device of `a`'s account in `dir`, holding none of its albums.
 fn same_account_device(a: &Workspace, dir: &Path) -> Workspace {
-    Workspace::create_from_master(
+    let mut b = Workspace::create_from_master(
         dir,
         b"device b",
         FAST_PARAMS,
@@ -445,7 +442,10 @@ fn same_account_device(a: &Workspace, dir: &Path) -> Workspace {
         a.user_id(),
         &a.sealed_identity(),
     )
-    .unwrap()
+    .unwrap();
+    // As a joining device does before it restores: an asset is verified against this.
+    b.extend_account_directory(&a.directory).unwrap();
+    b
 }
 
 /// A persisted label record that does not decode is left out of the export with a warning
@@ -492,7 +492,8 @@ fn an_unreadable_label_record_is_left_out_of_the_export() {
     let mut b = same_account_device(&a, lib_b.path());
     assert_eq!(
         b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap(),
+            .unwrap()
+            .added,
         1
     );
     assert_eq!(b.albums(), vec![(album, RECOVERED_ALBUM_NAME.to_string())]);
@@ -534,7 +535,8 @@ fn a_label_record_that_will_not_open_is_skipped_on_restore() {
     let mut b = same_account_device(&a, lib_b.path());
     assert_eq!(
         b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap(),
+            .unwrap()
+            .added,
         1
     );
     assert_eq!(b.albums(), vec![(album, "Trip".to_string())]);
@@ -578,9 +580,11 @@ fn an_adopted_drop_round_trips_through_backup() {
         &a.sealed_identity(),
     )
     .unwrap();
+    b.extend_account_directory(&a.directory).unwrap();
     assert_eq!(
         b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap(),
+            .unwrap()
+            .added,
         1
     );
     assert_eq!(b.read_plaintext(&asset).unwrap(), plaintext);
@@ -747,7 +751,8 @@ fn exporting_a_backup_holds_a_chunk_not_the_library() {
     let mut b = same_account_device(&a, lib_b.path());
     assert_eq!(
         b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap(),
+            .unwrap()
+            .added,
         assets.len()
     );
     for id in &assets {
@@ -817,6 +822,7 @@ fn paired(lib_a: &Path, lib_b: &Path, src: &Path, count: u8) -> (Workspace, Work
         &a.sealed_identity(),
     )
     .unwrap();
+    b.extend_account_directory(&a.directory).unwrap();
     b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
         .unwrap();
     (a, b, album)
@@ -874,7 +880,8 @@ fn a_new_peer_asset_is_written_and_survives_a_reopen() {
     assert!(b.asset(&new).is_none());
 
     let restored = restored_from(&a, src.path());
-    b.apply_peer_restored(&restored[&new]).unwrap();
+    b.apply_peer_restored(&restored[&new], &a.directory)
+        .unwrap();
 
     assert_eq!(b.local_heads().get(&new), a.local_heads().get(&new));
     assert_eq!(
@@ -903,7 +910,8 @@ fn a_forward_peer_update_keeps_the_held_media_path() {
     assert_ne!(b.local_heads().get(&held), a.local_heads().get(&held));
 
     let restored = restored_from(&a, src.path());
-    b.apply_peer_restored(&restored[&held]).unwrap();
+    b.apply_peer_restored(&restored[&held], &a.directory)
+        .unwrap();
 
     assert_eq!(b.local_heads().get(&held), a.local_heads().get(&held));
     assert_eq!(b.media_path(&b.assets[&held]), path_before);
@@ -928,7 +936,9 @@ fn a_peer_asset_of_an_album_not_held_is_refused_unwritten() {
     let restored = restored_from(&a, src.path());
     let mut c = fast_workspace(lib_c.path());
 
-    let refused = c.apply_peer_restored(&restored[&id]).unwrap_err();
+    let refused = c
+        .apply_peer_restored(&restored[&id], &a.directory)
+        .unwrap_err();
     assert!(
         matches!(refused, LifecycleError::NotFound(_)),
         "{refused:?}"
@@ -951,7 +961,8 @@ fn a_forward_peer_update_carries_the_peers_metadata_and_keeps_the_held() {
     let held = *b.assets.keys().next().unwrap();
     a.set_caption(&held, "the harbour").unwrap();
     let restored = restored_from(&a, src.path());
-    b.apply_peer_restored(&restored[&held]).unwrap();
+    b.apply_peer_restored(&restored[&held], &a.directory)
+        .unwrap();
     assert_eq!(
         b.assets[&held].sidecar.caption.get().map(String::as_str),
         Some("the harbour")
@@ -962,7 +973,8 @@ fn a_forward_peer_update_carries_the_peers_metadata_and_keeps_the_held() {
 
     a.tag_add(&held, "keeper").unwrap();
     let restored = restored_from(&a, src.path());
-    b.apply_peer_restored(&restored[&held]).unwrap();
+    b.apply_peer_restored(&restored[&held], &a.directory)
+        .unwrap();
 
     let sidecar = &b.assets[&held].sidecar;
     assert!(sidecar.tags_user.value().contains("keeper"));
@@ -997,7 +1009,7 @@ fn a_peer_update_whose_metadata_blob_does_not_bind_is_refused_unwritten() {
     let last = restored.metadata_blob.len() - 1;
     restored.metadata_blob[last] ^= 0x01;
 
-    let refused = b.apply_peer_restored(&restored).unwrap_err();
+    let refused = b.apply_peer_restored(&restored, &a.directory).unwrap_err();
     assert!(
         matches!(refused, LifecycleError::RestoredMetadata(_)),
         "{refused:?}"
@@ -1101,7 +1113,8 @@ fn a_peer_asset_edited_before_upload_arrives_with_its_creates_blob() {
 
     let restored = restored_from(&a, src.path());
     assert_eq!(restored[&new].create_metadata_blob, expected);
-    b.apply_peer_restored(&restored[&new]).unwrap();
+    b.apply_peer_restored(&restored[&new], &a.directory)
+        .unwrap();
 
     assert_eq!(b.upload_bundle(&new).unwrap().metadata_blob, expected);
 }
@@ -1131,7 +1144,8 @@ fn an_asset_with_no_kept_create_blob_still_round_trips() {
     let mut b = same_account_device(&a, lib_b.path());
     assert_eq!(
         b.import_backup(&archive, b"pw", &a.exporter_verifying_key())
-            .unwrap(),
+            .unwrap()
+            .added,
         1
     );
     assert_eq!(b.local_heads().get(&asset), a.local_heads().get(&asset));
@@ -1202,7 +1216,8 @@ fn a_forward_peer_update_without_a_create_blob_keeps_the_held_one() {
     fs::remove_file(a.create_metadata_blob_path(&held).unwrap()).unwrap();
     let restored = restored_from(&a, src.path());
     assert!(restored[&held].create_metadata_blob.is_empty());
-    b.apply_peer_restored(&restored[&held]).unwrap();
+    b.apply_peer_restored(&restored[&held], &a.directory)
+        .unwrap();
 
     assert_eq!(b.assets[&held].metadata_blob, a.assets[&held].metadata_blob);
     assert_eq!(b.upload_bundle(&held).unwrap().metadata_blob, expected);
@@ -1238,4 +1253,144 @@ fn restoring_keeps_a_held_blob_only_when_it_answers_the_create_and_is_replaced()
     a.restore_create_metadata_blob(replaced, &[], Some(&current))
         .unwrap();
     assert_eq!(fs::read(&kept).unwrap(), current);
+}
+
+/// Two assets in `a`'s library, the second's create re-signed by a key nobody published, and the
+/// artifact carrying both, whose own HMAC and signature are sound.
+fn artifact_with_an_unpublished_signer(
+    lib_a: &Path,
+    src: &Path,
+) -> (Workspace, Uuid, Uuid, std::path::PathBuf) {
+    let mut a = fast_workspace(lib_a);
+    let album = a.create_album("Trip").unwrap();
+    let mut import = |name: &str| {
+        let photo = src.join(name);
+        fs::write(&photo, [b"\xFF\xD8\xFF ", name.as_bytes()].concat()).unwrap();
+        a.import_asset(album, &photo).unwrap()
+    };
+    let (sound, forged) = (import("sound.jpg"), import("forged.jpg"));
+    let unpublished = HybridSigningKey::from_seed64(&[0x66; 64]);
+    let state = a.assets.get_mut(&forged).unwrap();
+    let core = state.chain.records()[0].manifest.core.clone();
+    let record = capsule_core::crypto::provenance::ProvenanceRecord::new(
+        forged,
+        core.sign(&unpublished, &unpublished).unwrap(),
+        None,
+    );
+    let mut chain = ProvenanceChain::new();
+    chain.append(record).unwrap();
+    state.chain = chain;
+    let archive = src.join("backup.tar");
+    a.export_backup_with_params(&archive, b"pw", FAST_PARAMS)
+        .unwrap();
+    (a, sound, forged, archive)
+}
+
+/// The artifact's own HMAC and signature vouch for the artifact, not for what is in it: an asset
+/// its own provenance refuses is refused and reported, nothing of it is written, and the rest
+/// restore.
+#[test]
+fn an_asset_its_own_provenance_refuses_is_not_restored() {
+    let (lib_a, lib_b, src) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let (a, sound, forged, archive) = artifact_with_an_unpublished_signer(lib_a.path(), src.path());
+    let mut b = same_account_device(&a, lib_b.path());
+    let import = b
+        .import_backup(&archive, b"pw", &a.exporter_verifying_key())
+        .unwrap();
+    assert_eq!(import.added, 1);
+    assert_eq!(import.refused.len(), 1);
+    assert_eq!(import.refused[0].asset_id, forged);
+    assert!(
+        import.refused[0].reason.contains("BadDeviceSig"),
+        "{import:?}"
+    );
+    assert_eq!(b.asset_ids(), vec![sound]);
+    assert_eq!(b.verify(&sound).unwrap(), VerifyOutcome::Accept);
+    // Nothing of it on disk either: a reopened library does not hold it.
+    drop(b);
+    let b = Workspace::open(lib_b.path(), b"device b", FAST_PARAMS).unwrap();
+    assert_eq!(b.asset_ids(), vec![sound]);
+}
+
+/// An asset that does not decrypt is one asset's failure, not the restore's.
+#[test]
+fn an_asset_that_does_not_decrypt_is_refused_and_the_rest_restore() {
+    let (lib_a, lib_b, src) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let mut a = fast_workspace(lib_a.path());
+    let album = a.create_album("Trip").unwrap();
+    let mut import = |name: &str| {
+        let photo = src.path().join(name);
+        fs::write(&photo, [b"\xFF\xD8\xFF ", name.as_bytes()].concat()).unwrap();
+        a.import_asset(album, &photo).unwrap()
+    };
+    let (sound, broken) = (import("sound.jpg"), import("broken.jpg"));
+    // The head names a nonce prefix the bytes were not sealed under.
+    let mut input = a.backup_input().unwrap();
+    let index = input
+        .assets
+        .iter()
+        .position(|asset| asset.asset_id == broken)
+        .unwrap();
+    let mut core = input.assets[index].provenance[0].manifest.core.clone();
+    core.nonce_prefix = [0xAB; 7];
+    let record = capsule_core::crypto::provenance::ProvenanceRecord::new(
+        broken,
+        core.sign(a.device_signer.as_ref(), a.device_signer.as_ref())
+            .unwrap(),
+        None,
+    );
+    input.assets[index].provenance = vec![record];
+    let bytes =
+        backup::export_with_params(&input, b"pw", FAST_PARAMS, a.device_signer.as_ref()).unwrap();
+    let archive = src.path().join("backup.tar");
+    fs::write(&archive, bytes).unwrap();
+
+    let mut b = same_account_device(&a, lib_b.path());
+    let import = b
+        .import_backup(&archive, b"pw", &a.exporter_verifying_key())
+        .unwrap();
+    assert_eq!(import.added, 1);
+    assert_eq!(import.refused.len(), 1);
+    assert_eq!(import.refused[0].asset_id, broken);
+    assert_eq!(b.asset_ids(), vec![sound]);
+}
+
+/// A peer's artifact is held to the same check before anything is written: the transfer verifies
+/// the artifact and reconciles heads, and no signature of a chain.
+#[test]
+fn a_peers_asset_its_own_provenance_refuses_is_not_written() {
+    let (lib_a, lib_b, src) = (
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+        TempDir::new().unwrap(),
+    );
+    let (mut a, mut b, album) = paired(lib_a.path(), lib_b.path(), src.path(), 1);
+    let photo = src.path().join("late.jpg");
+    fs::write(&photo, b"\xFF\xD8\xFF after the backup").unwrap();
+    let asset = a.import_asset(album, &photo).unwrap();
+    let mut restored = restored_from(&a, src.path()).remove(&asset).unwrap();
+    let unpublished = HybridSigningKey::from_seed64(&[0x66; 64]);
+    let core = restored.provenance[0].manifest.core.clone();
+    let sound = restored.clone();
+    restored.provenance = vec![capsule_core::crypto::provenance::ProvenanceRecord::new(
+        asset,
+        core.sign(&unpublished, &unpublished).unwrap(),
+        None,
+    )];
+    let refused = b.apply_peer_restored(&restored, &a.directory).unwrap_err();
+    assert!(
+        matches!(refused, LifecycleError::RestoredChain { .. }),
+        "{refused:?}"
+    );
+    assert!(b.asset(&asset).is_none());
+    b.apply_peer_restored(&sound, &a.directory).unwrap();
+    assert_eq!(b.verify(&asset).unwrap(), VerifyOutcome::Accept);
 }
