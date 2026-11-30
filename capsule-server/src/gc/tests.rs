@@ -895,6 +895,35 @@ impl AssetIndex for RacesTheListing {
         self.inner.find_references(address)
     }
 
+    fn apply_op_under<'a>(
+        &'a self,
+        op: LifecycleOp,
+        authority: &'a crate::index::authority::WritePrecondition,
+    ) -> crate::index::IndexFuture<'a, OpOutcome> {
+        self.inner.apply_op_under(op, authority)
+    }
+
+    fn issue_receipt<'a>(
+        &'a self,
+        custody: crate::index::Custody<'a>,
+    ) -> crate::index::IndexFuture<
+        'a,
+        Result<
+            capsule_core::crypto::receipts::CustodyReceipt,
+            crate::index::authority::AuthorityFault,
+        >,
+    > {
+        self.inner.issue_receipt(custody)
+    }
+
+    fn restore_under<'a>(
+        &'a self,
+        row: crate::index::AssetRow,
+        authority: &'a crate::index::authority::WritePrecondition,
+    ) -> crate::index::IndexFuture<'a, crate::index::RestoreOutcome> {
+        self.inner.restore_under(row, authority)
+    }
+
     fn apply_op(&self, op: LifecycleOp) -> crate::index::IndexFuture<'_, OpOutcome> {
         self.inner.apply_op(op)
     }

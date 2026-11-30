@@ -107,6 +107,25 @@ async fn fetch_through<C: ConnectionTrait>(
     }))
 }
 
+/// The directory in force for `user`, held still until `transaction` ends.
+///
+/// Takes the lock [`PostgresDeviceDirectory::publish`](DeviceDirectoryStore::publish) takes, in
+/// shared mode: a publish waits for this transaction, and two readers never wait for each other.
+pub(crate) async fn fetch_held(
+    transaction: &DatabaseTransaction,
+    user: &UserId,
+) -> Result<Option<PublishedDirectory>, StoreError> {
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_advisory_xact_lock_shared(hashtext('device_directories:' || $1))",
+            [Value::from(user.as_str().to_owned())],
+        ))
+        .await
+        .map_err(PORT.failing("holding an account's device directory"))?;
+    fetch_through(transaction, user).await
+}
+
 impl DeviceDirectoryStore for PostgresDeviceDirectory {
     fn publish(&self, record: PublishedDirectory) -> StoreFuture<'_, PublishOutcome> {
         Box::pin(async move {

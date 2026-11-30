@@ -56,6 +56,7 @@
 //!   cursor knows whether that was before or after this client last looked.
 //! - **It never hands a row to a caller who did not reserve it.** See [`Reservation::Conflict`].
 
+pub mod authority;
 pub mod conformance;
 pub mod memory;
 pub mod postgres;
@@ -66,6 +67,7 @@ use jiff::Timestamp;
 
 use crate::attestation::{ReceiptDraft, ReceiptSigner};
 use crate::blob::ContentAddress;
+use crate::index::authority::{AuthorityFault, WritePrecondition};
 use crate::ledger::LedgerHead;
 use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, StoreFuture};
 
@@ -390,6 +392,9 @@ pub enum BlobOutcome {
         /// The album's high-water mark the manifest fell below.
         stored: u64,
     },
+    /// The write's authority no longer holds ([`WritePrecondition`], invariant 15). Nothing was
+    /// written.
+    Unauthorized(AuthorityFault),
     /// There is no row for this asset — it was never reserved, or it was purged.
     NotFound,
 }
@@ -405,6 +410,8 @@ pub struct Custody<'a> {
     pub draft: &'a ReceiptDraft,
     /// The attestation key that signs it.
     pub signer: &'a dyn ReceiptSigner,
+    /// The authority the write is made under, decided again inside the same critical section.
+    pub authority: &'a WritePrecondition,
 }
 
 /// An index outcome, with the custody receipt committed alongside it.
@@ -759,6 +766,10 @@ pub enum OpOutcome {
         /// own signed delete fixed it, so it discloses nothing.
         retention_until: Timestamp,
     },
+    /// The write's authority no longer holds ([`WritePrecondition`], invariant 15). Nothing was
+    /// written. Decided after the replay check, so a retry of an applied op is still
+    /// [`OpOutcome::Replayed`].
+    Unauthorized(AuthorityFault),
     /// No such asset, not this caller's, or not in that album.
     ///
     /// One value for all three, as [`Reservation::Conflict`] is: the asset id is client-chosen,
@@ -823,6 +834,9 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
     /// one event — the same reason [`crate::store::UploadSessionStore::record_range`] is one
     /// call. Splitting them is how the retired server could publish an asset whose sequence
     /// number had not been minted yet.
+    ///
+    /// Decides no authority: no request reaches it. A request's write is
+    /// [`record_blob_with_receipt`](Self::record_blob_with_receipt).
     fn record_blob<'a>(
         &'a self,
         asset: &'a AssetId,
@@ -936,7 +950,26 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
     /// The retention window ([`restore_refusal`]) is decided in the same critical section, for
     /// the same reason the purge re-checks [`purge_refusal`] under the row lock: a restore and
     /// a purge of one tombstone serialize on that lock, so each sees the other's outcome.
+    ///
+    /// Decides no authority: no request reaches it. A request's op is
+    /// [`apply_op_under`](Self::apply_op_under).
     fn apply_op(&self, op: LifecycleOp) -> IndexFuture<'_, OpOutcome>;
+
+    /// [`apply_op`](Self::apply_op), with `authority` decided in the same critical section
+    /// (invariant 15): an op whose device, album or write membership changed since the route
+    /// read them is [`OpOutcome::Unauthorized`].
+    fn apply_op_under<'a>(
+        &'a self,
+        op: LifecycleOp,
+        authority: &'a WritePrecondition,
+    ) -> IndexFuture<'a, OpOutcome>;
+
+    /// Append a custody receipt for a blob that takes no index row of its own — a `replace`
+    /// member other than its manifest — with the authority decided in the same critical section.
+    fn issue_receipt<'a>(
+        &'a self,
+        custody: Custody<'a>,
+    ) -> IndexFuture<'a, Result<CustodyReceipt, AuthorityFault>>;
 
     /// [`apply_op`](Self::apply_op), with the custody receipt appended in the same critical
     /// section (#693).
@@ -1151,6 +1184,14 @@ pub trait AssetIndex: std::fmt::Debug + Send + Sync {
     /// and written later could be minted again by a server still accepting writes between the
     /// two; the allocator cannot.
     fn restore(&self, row: AssetRow) -> IndexFuture<'_, RestoreOutcome>;
+
+    /// [`restore`](Self::restore) on behalf of a client, with `authority` decided in the same
+    /// critical section (invariant 15).
+    fn restore_under<'a>(
+        &'a self,
+        row: AssetRow,
+        authority: &'a WritePrecondition,
+    ) -> IndexFuture<'a, RestoreOutcome>;
 }
 
 /// What restoring a rebuilt row did.
@@ -1160,6 +1201,8 @@ pub enum RestoreOutcome {
     Restored,
     /// A row for the asset already exists, unchanged. Here for the caller to compare.
     Present(Box<AssetRow>),
+    /// The write's authority no longer holds ([`WritePrecondition`]). Nothing was written.
+    Unauthorized(AuthorityFault),
 }
 
 /// The roles an asset may hold exactly one of.

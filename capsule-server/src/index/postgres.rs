@@ -36,12 +36,14 @@
 //! manifests count, or the collector reclaims the server's own rebuttal evidence.
 
 use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::receipts::CustodyReceipt;
 use jiff::Timestamp;
 use sea_orm::{
     AccessMode, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
     IsolationLevel, Statement, TransactionTrait, Value,
 };
 
+use super::authority::{AuthorityFault, WritePrecondition};
 use super::{
     AssetIndex, AssetRow, AssetState, BlobOutcome, BlobRecord, BlobRef, BlobReference, Custody,
     FeedEntry, HoldOutcome, IndexFuture, LifecycleOp, OpAction, OpOutcome, PendingAsset,
@@ -552,11 +554,33 @@ async fn commit(transaction: DatabaseTransaction) -> Result<(), StoreError> {
 // transaction before committing (#693).
 // -------------------------------------------------------------------------------------------
 
+/// Decide `authority` inside `transaction`, holding the facts it was decided on still until the
+/// transaction ends ([`super::authority`] fixes the order).
+///
+/// Taken before the asset row is locked. Each read is a statement of its own, so under
+/// `READ COMMITTED` it sees whatever the writer it waited for committed.
+async fn authority_held(
+    transaction: &DatabaseTransaction,
+    authority: &WritePrecondition,
+) -> Result<Result<(), AuthorityFault>, StoreError> {
+    let directory =
+        crate::directory::postgres::fetch_held(transaction, &authority.uploader).await?;
+    let album = crate::album::postgres::read_held(transaction, &authority.album).await?;
+    let membership = crate::membership::postgres::membership_held(
+        transaction,
+        &authority.album,
+        &authority.uploader,
+    )
+    .await?;
+    Ok(authority.judge(album.as_ref(), &membership, directory.as_ref()))
+}
+
 /// [`AssetIndex::record_blob`]'s decision and write, inside `transaction`.
 async fn record_in(
     transaction: &DatabaseTransaction,
     asset: &AssetId,
     blob: BlobRecord,
+    authority: Result<(), AuthorityFault>,
 ) -> Result<BlobOutcome, StoreError> {
     let Some(row) = hydrate_locked(transaction, asset).await? else {
         return Ok(BlobOutcome::NotFound);
@@ -570,6 +594,9 @@ async fn record_in(
         // A retried finalization. Idempotent by address rather than by role, so a genuine
         // retry is free.
         return Ok(BlobOutcome::AlreadyHeld(Box::new(row)));
+    }
+    if let Err(fault) = authority {
+        return Ok(BlobOutcome::Unauthorized(fault));
     }
     if is_singular(blob.role) && row.blobs.iter().any(|held| held.role == blob.role) {
         // Refused rather than overwritten: an upload that re-pointed a singular role would swap
@@ -711,6 +738,7 @@ async fn album_epoch_locked(
 async fn apply_in(
     transaction: &DatabaseTransaction,
     op: &LifecycleOp,
+    authority: Result<(), AuthorityFault>,
 ) -> Result<OpOutcome, StoreError> {
     // Idempotency first, before any invariant: a byte-identical resubmission of an
     // already-applied op is not a stale chain, it is the same op arriving twice. Checking 17
@@ -752,6 +780,10 @@ async fn apply_in(
     // A row nothing can see yet has no chain to extend.
     if row.state == AssetState::Pending {
         return Ok(OpOutcome::NotFound);
+    }
+
+    if let Err(fault) = authority {
+        return Ok(OpOutcome::Unauthorized(fault));
     }
 
     // Invariant 17, decided under the row lock rather than by the caller: a read-compare-write
@@ -867,6 +899,95 @@ async fn apply_in(
     })
 }
 
+/// [`AssetIndex::restore`] and [`AssetIndex::restore_under`], one transaction.
+async fn restore_row(
+    connection: &DatabaseConnection,
+    row: AssetRow,
+    authority: Option<&WritePrecondition>,
+) -> Result<RestoreOutcome, StoreError> {
+    let transaction = begin(connection).await?;
+    let verdict = match authority {
+        Some(authority) => authority_held(&transaction, authority).await?,
+        None => Ok(()),
+    };
+    if let Err(fault) = verdict {
+        // A row that is already there is compared, never written, so it answers first.
+        let existing = hydrate(&transaction, &row.asset_id).await?;
+        return Ok(
+            existing.map_or(RestoreOutcome::Unauthorized(fault), |existing| {
+                RestoreOutcome::Present(Box::new(existing))
+            }),
+        );
+    }
+    // `ON CONFLICT DO NOTHING`: a row that exists is compared by the caller, never
+    // overwritten, and the conflict is the check — a read-then-insert would race a
+    // finalization of the same asset.
+    let inserted = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO assets (asset_id, owner_id, album_id, protocol_version, \
+             crypto_suite_id, state, amk_version, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
+             ON CONFLICT (asset_id) DO NOTHING RETURNING asset_id",
+            [
+                Value::from(row.asset_id.as_str().to_owned()),
+                Value::from(row.owner_id.as_str().to_owned()),
+                Value::from(row.album_id.as_str().to_owned()),
+                Value::from(row.protocol_version.clone()),
+                Value::from(i32::from(row.crypto_suite_id)),
+                Value::from(state_token(row.state).to_owned()),
+                Value::from(row.amk_version as i64),
+                Value::from(to_micros(row.created_at)),
+                Value::from(to_micros(row.updated_at)),
+            ],
+        ))
+        .await
+        .map_err(PORT.failing("restoring an asset row"))?;
+    if inserted.is_none() {
+        let existing = hydrate(&transaction, &row.asset_id).await?;
+        commit(transaction).await?;
+        return existing
+            .map(|existing| RestoreOutcome::Present(Box::new(existing)))
+            .ok_or_else(|| StoreError::Rejected {
+                store: PORT.store,
+                detail: "an asset id conflicted with a row that could not then be read".to_owned(),
+            });
+    }
+    // An unprovable row is numbered by the owner's allocator inside this transaction, the
+    // same counter row every publication mints from, so a live server cannot hand the
+    // same number to another write.
+    let mut row = row;
+    let minted = if row.sync_seq.is_none() && row.state != AssetState::Pending {
+        let seq = mint(&transaction, &row.owner_id).await?;
+        row.sync_seq = Some(seq);
+        row.first_seq = Some(seq);
+        true
+    } else {
+        false
+    };
+    // The remaining columns and the collections, through the one writer every mutation
+    // here uses.
+    persist(&transaction, &row).await?;
+    if let Some(seq) = row.sync_seq.filter(|_| !minted) {
+        transaction
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "INSERT INTO owner_sequences (owner_id, next_seq) VALUES ($1, $2) \
+                 ON CONFLICT (owner_id) DO UPDATE \
+                 SET next_seq = GREATEST(owner_sequences.next_seq, EXCLUDED.next_seq)",
+                [
+                    Value::from(row.owner_id.as_str().to_owned()),
+                    Value::from(seq as i64),
+                ],
+            ))
+            .await
+            .map_err(PORT.failing("raising an owner's allocator past a restored row"))?;
+    }
+    commit(transaction).await?;
+    tracing::debug!(asset = %row.asset_id, sync_seq = ?row.sync_seq, "restored a rebuilt row");
+    Ok(RestoreOutcome::Restored)
+}
+
 impl AssetIndex for PostgresAssetIndex {
     fn reserve(&self, asset: PendingAsset) -> IndexFuture<'_, Reservation> {
         Box::pin(async move {
@@ -966,7 +1087,7 @@ impl AssetIndex for PostgresAssetIndex {
     ) -> IndexFuture<'a, BlobOutcome> {
         Box::pin(async move {
             let transaction = begin(&self.connection).await?;
-            let outcome = record_in(&transaction, asset, blob).await?;
+            let outcome = record_in(&transaction, asset, blob, Ok(())).await?;
             // Committed whatever the outcome: a refusal wrote nothing, so its commit is the
             // release of the row lock and nothing more.
             commit(transaction).await?;
@@ -983,7 +1104,8 @@ impl AssetIndex for PostgresAssetIndex {
     ) -> IndexFuture<'a, Receipted<BlobOutcome>> {
         Box::pin(async move {
             let transaction = begin(&self.connection).await?;
-            let outcome = record_in(&transaction, asset, blob).await?;
+            let authority = authority_held(&transaction, custody.authority).await?;
+            let outcome = record_in(&transaction, asset, blob, authority).await?;
             if !outcome.holds_the_blob() {
                 // Nothing was written; dropping the transaction rolls back nothing but a lock.
                 return Ok(Receipted {
@@ -1139,7 +1261,7 @@ impl AssetIndex for PostgresAssetIndex {
     fn apply_op(&self, op: LifecycleOp) -> IndexFuture<'_, OpOutcome> {
         Box::pin(async move {
             let transaction = begin(&self.connection).await?;
-            let outcome = apply_in(&transaction, &op).await?;
+            let outcome = apply_in(&transaction, &op, Ok(())).await?;
             // Only an application commits. Every other outcome is answered with the
             // transaction dropped, which rolls back whatever it holds — the number a conflicting
             // `applied_manifests` insert minted, in particular.
@@ -1151,6 +1273,44 @@ impl AssetIndex for PostgresAssetIndex {
         })
     }
 
+    fn apply_op_under<'a>(
+        &'a self,
+        op: LifecycleOp,
+        authority: &'a WritePrecondition,
+    ) -> IndexFuture<'a, OpOutcome> {
+        Box::pin(async move {
+            let transaction = begin(&self.connection).await?;
+            let held = authority_held(&transaction, authority).await?;
+            let outcome = apply_in(&transaction, &op, held).await?;
+            // Only an application commits, as `apply_op`.
+            if let OpOutcome::Applied { sync_seq, .. } = &outcome {
+                commit(transaction).await?;
+                log_application(&op, *sync_seq);
+            }
+            Ok(outcome)
+        })
+    }
+
+    fn issue_receipt<'a>(
+        &'a self,
+        custody: Custody<'a>,
+    ) -> IndexFuture<'a, Result<CustodyReceipt, AuthorityFault>> {
+        Box::pin(async move {
+            let transaction = begin(&self.connection).await?;
+            if let Err(fault) = authority_held(&transaction, custody.authority).await? {
+                return Ok(Err(fault));
+            }
+            let receipt = attestation::postgres::issue_in(
+                &transaction,
+                custody.draft.clone(),
+                custody.signer,
+            )
+            .await?;
+            commit(transaction).await?;
+            Ok(Ok(receipt))
+        })
+    }
+
     fn apply_op_with_receipt<'a>(
         &'a self,
         op: LifecycleOp,
@@ -1158,7 +1318,8 @@ impl AssetIndex for PostgresAssetIndex {
     ) -> IndexFuture<'a, Receipted<OpOutcome>> {
         Box::pin(async move {
             let transaction = begin(&self.connection).await?;
-            let outcome = apply_in(&transaction, &op).await?;
+            let authority = authority_held(&transaction, custody.authority).await?;
+            let outcome = apply_in(&transaction, &op, authority).await?;
             let receipt = match &outcome {
                 OpOutcome::Applied { sync_seq, .. } => {
                     // The receipt in the transaction that applied the op (#693): an error here
@@ -1191,6 +1352,7 @@ impl AssetIndex for PostgresAssetIndex {
                 OpOutcome::StaleChain { .. }
                 | OpOutcome::AmkRegressed { .. }
                 | OpOutcome::RetentionElapsed { .. }
+                | OpOutcome::Unauthorized(_)
                 | OpOutcome::NotFound => None,
             };
             Ok(Receipted { outcome, receipt })
@@ -1653,77 +1815,15 @@ impl AssetIndex for PostgresAssetIndex {
     }
 
     fn restore(&self, row: AssetRow) -> IndexFuture<'_, RestoreOutcome> {
-        Box::pin(async move {
-            let transaction = begin(&self.connection).await?;
-            // `ON CONFLICT DO NOTHING`: a row that exists is compared by the caller, never
-            // overwritten, and the conflict is the check — a read-then-insert would race a
-            // finalization of the same asset.
-            let inserted = transaction
-                .query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "INSERT INTO assets (asset_id, owner_id, album_id, protocol_version, \
-                     crypto_suite_id, state, amk_version, created_at, updated_at) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) \
-                     ON CONFLICT (asset_id) DO NOTHING RETURNING asset_id",
-                    [
-                        Value::from(row.asset_id.as_str().to_owned()),
-                        Value::from(row.owner_id.as_str().to_owned()),
-                        Value::from(row.album_id.as_str().to_owned()),
-                        Value::from(row.protocol_version.clone()),
-                        Value::from(i32::from(row.crypto_suite_id)),
-                        Value::from(state_token(row.state).to_owned()),
-                        Value::from(row.amk_version as i64),
-                        Value::from(to_micros(row.created_at)),
-                        Value::from(to_micros(row.updated_at)),
-                    ],
-                ))
-                .await
-                .map_err(PORT.failing("restoring an asset row"))?;
-            if inserted.is_none() {
-                let existing = hydrate(&transaction, &row.asset_id).await?;
-                commit(transaction).await?;
-                return existing
-                    .map(|existing| RestoreOutcome::Present(Box::new(existing)))
-                    .ok_or_else(|| StoreError::Rejected {
-                        store: PORT.store,
-                        detail: "an asset id conflicted with a row that could not then be read"
-                            .to_owned(),
-                    });
-            }
-            // An unprovable row is numbered by the owner's allocator inside this transaction, the
-            // same counter row every publication mints from, so a live server cannot hand the
-            // same number to another write.
-            let mut row = row;
-            let minted = if row.sync_seq.is_none() && row.state != AssetState::Pending {
-                let seq = mint(&transaction, &row.owner_id).await?;
-                row.sync_seq = Some(seq);
-                row.first_seq = Some(seq);
-                true
-            } else {
-                false
-            };
-            // The remaining columns and the collections, through the one writer every mutation
-            // here uses.
-            persist(&transaction, &row).await?;
-            if let Some(seq) = row.sync_seq.filter(|_| !minted) {
-                transaction
-                    .execute_raw(Statement::from_sql_and_values(
-                        DbBackend::Postgres,
-                        "INSERT INTO owner_sequences (owner_id, next_seq) VALUES ($1, $2) \
-                         ON CONFLICT (owner_id) DO UPDATE \
-                         SET next_seq = GREATEST(owner_sequences.next_seq, EXCLUDED.next_seq)",
-                        [
-                            Value::from(row.owner_id.as_str().to_owned()),
-                            Value::from(seq as i64),
-                        ],
-                    ))
-                    .await
-                    .map_err(PORT.failing("raising an owner's allocator past a restored row"))?;
-            }
-            commit(transaction).await?;
-            tracing::debug!(asset = %row.asset_id, sync_seq = ?row.sync_seq, "restored a rebuilt row");
-            Ok(RestoreOutcome::Restored)
-        })
+        Box::pin(async move { restore_row(&self.connection, row, None).await })
+    }
+
+    fn restore_under<'a>(
+        &'a self,
+        row: AssetRow,
+        authority: &'a WritePrecondition,
+    ) -> IndexFuture<'a, RestoreOutcome> {
+        Box::pin(async move { restore_row(&self.connection, row, Some(authority)).await })
     }
 
     fn album_feed_page<'a>(

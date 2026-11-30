@@ -60,6 +60,7 @@ use uuid::Uuid;
 
 use crate::attestation::AttestationContext;
 use crate::blob::ContentAddress;
+use crate::index::authority::WritePrecondition;
 use crate::index::{AssetRow, AssetState, BlobRef, OpAction, RestoreOutcome};
 use crate::ledger::{LedgerEvent, manifest};
 use crate::quota::{QuotaLimits, QuotaStore};
@@ -224,9 +225,10 @@ pub async fn reannounce(
             "the head is a deletion",
         ));
     }
-    let Some(owner) = authorize(context.upload, caller, &album, &head, &asset).await? else {
+    let Some(authority) = authorize(context.upload, caller, &album, &head, &asset).await? else {
         return Ok(refuse(Some(&asset), Refusal::Denied, "no write authority"));
     };
+    let owner = authority.owner.clone();
 
     if let Some(row) = context
         .upload
@@ -261,10 +263,11 @@ pub async fn reannounce(
         }
     };
 
-    commit(context, caller, &owner, &album, &asset, &chain, restore).await
+    commit(context, &authority, &asset, &chain, restore).await
 }
 
-/// Invariants 6 and 7 for the caller, and the namespace the row files under.
+/// Invariants 6 and 7 for the caller: the authority the restore's transaction decides again,
+/// which names the namespace the row files under.
 ///
 /// `None` is a refusal.
 async fn authorize(
@@ -273,7 +276,7 @@ async fn authorize(
     album: &AlbumId,
     head: &AssetManifest,
     asset: &AssetId,
-) -> Result<Option<OwnerId>, Unavailable> {
+) -> Result<Option<WritePrecondition>, Unavailable> {
     let access = upload
         .authority()
         .album_write_access(caller, album)
@@ -299,7 +302,13 @@ async fn authorize(
         .map_err(|error| Unavailable(error.to_string()))?;
     let signed_at = head.core.timestamp.parse::<Timestamp>().ok();
     match (added_at, signed_at) {
-        (Some(added_at), Some(signed_at)) if added_at <= signed_at => Ok(Some(owner_id)),
+        (Some(added_at), Some(signed_at)) if added_at <= signed_at => Ok(Some(WritePrecondition {
+            uploader: caller.clone(),
+            device: head.core.created_by_device,
+            album: album.clone(),
+            owner: owner_id,
+            protocol_pin,
+        })),
         _ => {
             tracing::debug!(%asset, "the signing device is not in the caller's directory at the manifest's time");
             Ok(None)
@@ -545,13 +554,12 @@ fn op_token(action: Action) -> Option<&'static str> {
 /// Ledger, restore, resolve, attribute.
 async fn commit(
     context: Reannounce<'_>,
-    caller: &UserId,
-    owner: &OwnerId,
-    album: &AlbumId,
+    authority: &WritePrecondition,
     asset: &AssetId,
     chain: &Chain,
     restore: Restore,
 ) -> Result<Answer, Unavailable> {
+    let (caller, owner, album) = (&authority.uploader, &authority.owner, &authority.album);
     let ledger = context.attestation.ledger();
     let signer = context.attestation.signer();
     let clock = context.upload.clock();
@@ -593,9 +601,23 @@ async fn commit(
     let outcome = context
         .upload
         .index()
-        .restore(restore.row.clone())
+        .restore_under(restore.row.clone(), authority)
         .await
         .map_err(|error| Unavailable(format!("restore the row: {error}")))?;
+    if let RestoreOutcome::Unauthorized(fault) = outcome {
+        append_best_effort(
+            context,
+            owner,
+            LedgerEvent::Refused {
+                upload_id: reannounce_id,
+                asset_id: asset.as_str().to_owned(),
+                reason: "the write's authority no longer holds".to_owned(),
+            },
+        )
+        .await;
+        tracing::info!(%asset, ?fault, "a re-announce was refused inside its index transaction");
+        return Ok(refuse(Some(asset), Refusal::Denied, "no write authority"));
+    }
     if let RestoreOutcome::Present(existing) = outcome {
         // A finalization or another device's re-announce landed between the read and the
         // restore. The custody entries are resolved as refused, so a rebuild does not replay

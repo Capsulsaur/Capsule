@@ -26,7 +26,7 @@ struct MemberRow {
 }
 
 #[derive(Debug, Default)]
-struct Inner {
+pub(crate) struct Inner {
     rosters: BTreeMap<AlbumId, RosterRecord>,
     members: BTreeMap<(AlbumId, UserId), MemberRow>,
 }
@@ -35,6 +35,27 @@ impl InMemoryMembership {
     /// An empty store.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Every roster, with roster writes held off until the guard drops.
+    pub(crate) fn held(&self) -> std::sync::MutexGuard<'_, Inner> {
+        lock(&self.inner)
+    }
+}
+
+impl Inner {
+    /// What `user` is to `album`.
+    pub(crate) fn membership(&self, album: &AlbumId, user: &UserId) -> Membership {
+        match self.members.get(&(album.clone(), user.clone())) {
+            None => Membership::Never,
+            Some(row) => match row.revoked {
+                Some(revocation) => Membership::Revoked(revocation),
+                None => Membership::Member {
+                    role: row.role,
+                    granted_epoch: row.granted_epoch,
+                },
+            },
+        }
     }
 }
 
@@ -108,19 +129,7 @@ impl MembershipStore for InMemoryMembership {
         album: &'a AlbumId,
         user: &'a UserId,
     ) -> StoreFuture<'a, Membership> {
-        Box::pin(async move {
-            let inner = lock(&self.inner);
-            Ok(match inner.members.get(&(album.clone(), user.clone())) {
-                None => Membership::Never,
-                Some(row) => match row.revoked {
-                    Some(revocation) => Membership::Revoked(revocation),
-                    None => Membership::Member {
-                        role: row.role,
-                        granted_epoch: row.granted_epoch,
-                    },
-                },
-            })
-        })
+        Box::pin(async move { Ok(lock(&self.inner).membership(album, user)) })
     }
 
     fn current_roster<'a>(&'a self, album: &'a AlbumId) -> StoreFuture<'a, Option<RosterRecord>> {

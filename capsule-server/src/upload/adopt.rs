@@ -47,6 +47,7 @@ use super::UploadContext;
 use super::finalize::{FinalizeFailure, ledger_custody, ledger_indexed, ledger_refused};
 use crate::attestation::{AttestationContext, ReceiptDraft};
 use crate::blob::ContentAddress;
+use crate::index::authority::{AuthorityFault, WritePrecondition};
 use crate::index::{BlobOutcome, BlobRecord, Custody, Receipted};
 use crate::store::{AssetId, BlobRole, OwnerId, UploadId, UserId};
 
@@ -67,6 +68,8 @@ pub struct Adoption<'a> {
     pub crypto_suite_id: u16,
     /// The album's pinned protocol date.
     pub protocol_version: &'a str,
+    /// The authority the create passed under, decided again in the index transaction.
+    pub authority: &'a WritePrecondition,
 }
 
 /// What adoption did.
@@ -89,6 +92,8 @@ pub enum Adopted {
     /// The same refusal finalization would make: a signed manifest names each singular role's
     /// bytes, and re-pointing one is not something a later upload may do.
     Conflict,
+    /// The create's authority no longer holds ([`WritePrecondition`]). Nothing was written.
+    Unauthorized(AuthorityFault),
 }
 
 /// Record `adoption.address` against `adoption.asset_id`, ledgered and receipted as a
@@ -164,6 +169,7 @@ pub async fn adopt(
             Custody {
                 draft: &draft,
                 signer: attestation.signer(),
+                authority: adoption.authority,
             },
         )
         .await
@@ -212,6 +218,17 @@ pub async fn adopt(
             )
             .await;
             Adopted::Conflict
+        }
+        BlobOutcome::Unauthorized(fault) => {
+            ledger_refused(
+                context,
+                attestation,
+                adoption.owner,
+                &draft,
+                "the write's authority no longer holds".to_owned(),
+            )
+            .await;
+            Adopted::Unauthorized(fault)
         }
         // Unreachable: an adoption never records a manifest (see the module docs), so it never
         // carries an epoch to refuse. Kept total as the server's own inconsistency.

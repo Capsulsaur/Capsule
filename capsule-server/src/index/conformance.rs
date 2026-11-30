@@ -27,19 +27,25 @@
 //! [`run_all`] does.
 
 use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::keys::{DeviceEntry, DirectoryCore, HybridSigningKey};
 use capsule_core::crypto::receipts::CustodyReceipt;
 use jiff::Timestamp;
+use uuid::Uuid;
 
+use super::authority::{AuthorityFault, WritePrecondition};
 use super::{
     AssetIndex, AssetRow, AssetState, BlobOutcome, BlobRecord, ChangeKind, Custody, HoldOutcome,
     LifecycleOp, OpAction, OpBlob, OpOutcome, PendingAsset, PurgeOutcome, Receipted, Reservation,
     RestoreOutcome, ServingHold, SizeRepair,
 };
+use crate::album::{AlbumRecord, AlbumStore};
 use crate::attestation::{ReceiptDraft, ReceiptLog, ReceiptSigner};
 use crate::blob::ContentAddress;
 use crate::blob::address::CONTENT_ADDRESS_LEN;
+use crate::directory::{DeviceDirectoryStore, PublishedDirectory};
 use crate::ledger::LedgerHead;
-use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, UploadId};
+use crate::membership::{MemberRole, MembershipStore, RosterRecord};
+use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, UploadId, UserId};
 
 /// Unwrap an index result, failing with the operation that was expected to work.
 #[track_caller]
@@ -2864,12 +2870,345 @@ async fn logged(receipts: &dyn ReceiptLog, upload: &UploadId) -> Option<CustodyR
     }
 }
 
+/// The stores a write's authority is decided on: each adapter's own three, over the data its
+/// index reads.
+#[derive(Clone, Copy)]
+pub struct Stand<'a> {
+    /// Device directories.
+    pub directories: &'a dyn DeviceDirectoryStore,
+    /// Albums.
+    pub albums: &'a dyn AlbumStore,
+    /// Rosters.
+    pub members: &'a dyn MembershipStore,
+}
+
+/// How a [`Stand`]'s case stops authorizing a write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lapse {
+    /// The device is revoked in a newer directory.
+    DeviceRevoked,
+    /// A newer directory does not list the device at all.
+    DeviceUnlisted,
+    /// The writer is removed by a newer roster.
+    WriterRemoved,
+    /// The writer is made a reader by a newer roster.
+    WriterDemoted,
+}
+
+impl Lapse {
+    /// Every way, for a case that holds for all of them.
+    pub const ALL: [Self; 4] = [
+        Self::DeviceRevoked,
+        Self::DeviceUnlisted,
+        Self::WriterRemoved,
+        Self::WriterDemoted,
+    ];
+
+    /// What the index answers once it happened.
+    pub fn fault(self) -> AuthorityFault {
+        match self {
+            Self::DeviceRevoked | Self::DeviceUnlisted => AuthorityFault::DeviceNotAuthorized,
+            Self::WriterRemoved | Self::WriterDemoted => AuthorityFault::AlbumNotWritable,
+        }
+    }
+}
+
+/// The device every [`Stand`] case writes with.
+const STAND_DEVICE: Uuid = Uuid::from_u128(0x0193_7b7c_0000_7000_8000_0000_0000_00d1);
+
+/// `user`'s directory at `version`. The store never reads a signature, so the key is a constant.
+pub(crate) fn stand_directory(
+    user: &UserId,
+    version: u64,
+    listed: bool,
+    revoked: bool,
+) -> PublishedDirectory {
+    let key = HybridSigningKey::from_seed64(&[7; 64]);
+    let core = DirectoryCore {
+        user_id: Uuid::nil(),
+        directory_version: version,
+        updated_at: "1970-01-01T00:00:00Z".to_owned(),
+        devices: listed
+            .then(|| DeviceEntry {
+                device_id: STAND_DEVICE,
+                dsk_public: key.verifying_key(),
+                dek_public: None,
+                added_at: "1970-01-01T00:00:00Z".to_owned(),
+                revoked_at: revoked.then(|| "1970-01-02T00:00:00Z".to_owned()),
+                unknown: std::collections::BTreeMap::new(),
+            })
+            .into_iter()
+            .collect(),
+        unknown: std::collections::BTreeMap::new(),
+    };
+    PublishedDirectory {
+        user_id: user.clone(),
+        directory_version: version,
+        document: capsule_core::cbor::to_canonical_vec(&core.sign(&key))
+            .expect("a directory serializes"),
+        identity_key: vec![7; 32],
+        published_at: Timestamp::UNIX_EPOCH,
+    }
+}
+
+/// `album`'s roster at `version`.
+pub(crate) fn stand_roster(album: &AlbumId, version: u64) -> RosterRecord {
+    RosterRecord {
+        album_id: album.clone(),
+        roster_version: version,
+        amk_epoch: version,
+        attested_by_device: STAND_DEVICE,
+        received_at: Timestamp::UNIX_EPOCH,
+        document: format!("{album}/v{version}").into_bytes(),
+    }
+}
+
+impl Stand<'_> {
+    /// Provision `case`'s album, and a writer member of it with one published device.
+    pub async fn provision(self, case: &str) -> WritePrecondition {
+        let row = pending(case, 1);
+        let writer = UserId::new(format!("{case}-writer"));
+        ok(
+            self.albums
+                .provision(AlbumRecord {
+                    album_id: row.album_id.clone(),
+                    owner_id: row.owner_id.clone(),
+                    protocol_version: row.protocol_version.clone(),
+                    created_at: Timestamp::UNIX_EPOCH,
+                    upgrade: None,
+                })
+                .await,
+            "provision an album",
+        );
+        ok(
+            self.directories
+                .publish(stand_directory(&writer, 1, true, false))
+                .await,
+            "publish a directory",
+        );
+        ok(
+            self.members
+                .apply_roster(
+                    stand_roster(&row.album_id, 1),
+                    vec![(writer.clone(), MemberRole::Writer)],
+                )
+                .await,
+            "apply a roster",
+        );
+        WritePrecondition {
+            uploader: writer,
+            device: STAND_DEVICE,
+            album: row.album_id,
+            owner: row.owner_id,
+            protocol_pin: row.protocol_version,
+        }
+    }
+
+    /// Take `authority` away, the way `lapse` names.
+    pub async fn lapse(self, authority: &WritePrecondition, lapse: Lapse) {
+        match lapse {
+            Lapse::DeviceRevoked | Lapse::DeviceUnlisted => {
+                let revoked = lapse == Lapse::DeviceRevoked;
+                let next = stand_directory(&authority.uploader, 2, revoked, revoked);
+                ok(self.directories.publish(next).await, "publish a directory");
+            }
+            Lapse::WriterRemoved | Lapse::WriterDemoted => {
+                let left = (lapse == Lapse::WriterDemoted)
+                    .then(|| (authority.uploader.clone(), MemberRole::Reader))
+                    .into_iter()
+                    .collect();
+                ok(
+                    self.members
+                        .apply_roster(stand_roster(&authority.album, 2), left)
+                        .await,
+                    "apply a roster",
+                );
+            }
+        }
+    }
+}
+
+/// Every write a request reaches is refused once its device or write membership lapsed, or the
+/// album is not the one the request read: no row, no number and no receipt (invariant 15).
+pub async fn a_write_whose_authority_lapsed_is_refused(
+    index: &dyn AssetIndex,
+    receipts: &dyn ReceiptLog,
+    signer: &dyn ReceiptSigner,
+    stand: Stand<'_>,
+) {
+    for (n, lapse) in Lapse::ALL.into_iter().enumerate() {
+        let case = format!("lapse-{n}");
+        let authority = stand.provision(&case).await;
+        stand.lapse(&authority, lapse).await;
+        refuses_every_write(index, receipts, signer, &case, &authority, lapse.fault()).await;
+    }
+    let held = stand.provision("lapse-album").await;
+    let changed = [
+        WritePrecondition {
+            album: AlbumId::new("lapse-nowhere"),
+            ..held.clone()
+        },
+        WritePrecondition {
+            owner: OwnerId::new("lapse-someone-else"),
+            ..held.clone()
+        },
+        WritePrecondition {
+            protocol_pin: "2025-01-01".to_owned(),
+            ..held
+        },
+    ];
+    for (n, authority) in changed.iter().enumerate() {
+        let case = format!("lapse-album-{n}");
+        let fault = AuthorityFault::AlbumNotWritable;
+        refuses_every_write(index, receipts, signer, &case, authority, fault).await;
+    }
+}
+
+/// Each authorized write of the port, against `case`'s assets, answers `fault` and writes nothing.
+async fn refuses_every_write(
+    index: &dyn AssetIndex,
+    receipts: &dyn ReceiptLog,
+    signer: &dyn ReceiptSigner,
+    case: &str,
+    authority: &WritePrecondition,
+    fault: AuthorityFault,
+) {
+    let (asset, seq) = publish(index, case, 1).await;
+    let head = head_of(index, &asset).await;
+    let before = ok(index.read(&asset).await, "read");
+
+    let original = blob(BlobRole::Original, &format!("{case}-o"));
+    let record_draft = draft(case, 1, "record", &original);
+    let custody = |draft| Custody {
+        draft,
+        signer,
+        authority,
+    };
+    let recorded = ok(
+        index
+            .record_blob_with_receipt(&asset, original.clone(), custody(&record_draft))
+            .await,
+        "record a blob",
+    );
+    assert_eq!(recorded.outcome, BlobOutcome::Unauthorized(fault), "{case}");
+    assert_eq!(recorded.receipt, None);
+
+    let hash = capsule_core::crypto::hash::hash_bytes(case.as_bytes());
+    let replace = op(case, 1, OpAction::Replace, head, hash);
+    let replace_draft = draft(case, 1, "replace", &original);
+    let replaced = ok(
+        index
+            .apply_op_with_receipt(replace, custody(&replace_draft))
+            .await,
+        "apply a replace",
+    );
+    assert_eq!(replaced.outcome, OpOutcome::Unauthorized(fault), "{case}");
+    assert_eq!(replaced.receipt, None);
+
+    let delete = op(case, 1, OpAction::Delete, head, hash);
+    assert_eq!(
+        ok(
+            index.apply_op_under(delete, authority).await,
+            "apply a delete"
+        ),
+        OpOutcome::Unauthorized(fault),
+        "{case}"
+    );
+
+    let member_draft = draft(case, 1, "member", &original);
+    assert_eq!(
+        ok(
+            index.issue_receipt(custody(&member_draft)).await,
+            "issue a receipt"
+        ),
+        Err(fault),
+        "{case}"
+    );
+
+    let lost = rebuilt(case, 2, seq + 1);
+    let lost_id = lost.asset_id.clone();
+    assert_eq!(
+        ok(index.restore_under(lost, authority).await, "restore a row"),
+        RestoreOutcome::Unauthorized(fault),
+        "{case}"
+    );
+    assert_eq!(ok(index.read(&lost_id).await, "read"), None);
+
+    assert_eq!(ok(index.read(&asset).await, "read"), before, "{case}");
+    assert_eq!(
+        ok(
+            index.head_seq(&OwnerId::new(format!("{case}-owner"))).await,
+            "read"
+        ),
+        seq
+    );
+    for refused in [&record_draft, &replace_draft, &member_draft] {
+        assert_eq!(logged(receipts, &refused.upload_id).await, None, "{case}");
+    }
+}
+
+/// A write that committed is answered as held, and an op as replayed, whatever has lapsed since:
+/// nothing is being written.
+pub async fn a_committed_write_is_held_after_its_authority_lapses(
+    index: &dyn AssetIndex,
+    receipts: &dyn ReceiptLog,
+    signer: &dyn ReceiptSigner,
+    stand: Stand<'_>,
+) {
+    let case = "lapse-after";
+    let authority = &stand.provision(case).await;
+    let (asset, _) = publish(index, case, 1).await;
+    let head = head_of(index, &asset).await;
+    let original = blob(BlobRole::Original, "lapse-after-o");
+    let draft = draft(case, 1, "u1", &original);
+    let custody = Custody {
+        draft: &draft,
+        signer,
+        authority,
+    };
+    let first = ok(
+        index
+            .record_blob_with_receipt(&asset, original.clone(), custody)
+            .await,
+        "record a blob",
+    );
+    assert!(matches!(first.outcome, BlobOutcome::Recorded { .. }));
+    let delete = op(case, 1, OpAction::Delete, head, manifest(251));
+    let applied = ok(
+        index.apply_op_under(delete.clone(), authority).await,
+        "apply a delete",
+    );
+    assert!(matches!(applied, OpOutcome::Applied { .. }));
+
+    stand.lapse(authority, Lapse::DeviceRevoked).await;
+    let again = ok(
+        index
+            .record_blob_with_receipt(&asset, original, custody)
+            .await,
+        "retry the record",
+    );
+    assert!(matches!(again.outcome, BlobOutcome::AlreadyHeld(_)));
+    assert_eq!(again.receipt, first.receipt);
+    assert_eq!(
+        logged(receipts, &draft.upload_id).await,
+        first.receipt,
+        "the retry gets the receipt it has"
+    );
+    let replayed = ok(
+        index.apply_op_under(delete, authority).await,
+        "retry the delete",
+    );
+    assert!(matches!(replayed, OpOutcome::Replayed { .. }));
+}
+
 /// A recorded blob and its receipt are one commit, and the receipt attests to what was recorded.
 pub async fn recording_with_a_receipt_commits_both(
     index: &dyn AssetIndex,
     receipts: &dyn ReceiptLog,
     signer: &dyn ReceiptSigner,
+    stand: Stand<'_>,
 ) {
+    let authority = &stand.provision("custody").await;
     let row = pending("custody", 1);
     let asset = row.asset_id.clone();
     ok(index.reserve(row).await, "reserve");
@@ -2884,6 +3223,7 @@ pub async fn recording_with_a_receipt_commits_both(
                 Custody {
                     draft: &draft,
                     signer,
+                    authority,
                 },
             )
             .await,
@@ -2918,7 +3258,9 @@ pub async fn a_retried_custody_write_returns_the_same_receipt(
     index: &dyn AssetIndex,
     receipts: &dyn ReceiptLog,
     signer: &dyn ReceiptSigner,
+    stand: Stand<'_>,
 ) {
+    let authority = &stand.provision("custody-retry").await;
     let row = pending("custody-retry", 1);
     let asset = row.asset_id.clone();
     ok(index.reserve(row).await, "reserve");
@@ -2927,6 +3269,7 @@ pub async fn a_retried_custody_write_returns_the_same_receipt(
     let custody = Custody {
         draft: &draft,
         signer,
+        authority,
     };
 
     let first = ok(
@@ -2967,7 +3310,9 @@ pub async fn a_refused_custody_write_writes_no_receipt(
     index: &dyn AssetIndex,
     receipts: &dyn ReceiptLog,
     signer: &dyn ReceiptSigner,
+    stand: Stand<'_>,
 ) {
+    let authority = &stand.provision("custody-refused").await;
     let row = pending("custody-refused", 1);
     let asset = row.asset_id.clone();
     ok(index.reserve(row).await, "reserve");
@@ -2989,6 +3334,7 @@ pub async fn a_refused_custody_write_writes_no_receipt(
                 Custody {
                     draft: &draft_conflict,
                     signer,
+                    authority,
                 },
             )
             .await,
@@ -3009,6 +3355,7 @@ pub async fn a_refused_custody_write_writes_no_receipt(
                 Custody {
                     draft: &draft_stray,
                     signer,
+                    authority,
                 },
             )
             .await,
@@ -3025,7 +3372,9 @@ pub async fn applying_with_a_receipt_commits_both(
     index: &dyn AssetIndex,
     receipts: &dyn ReceiptLog,
     signer: &dyn ReceiptSigner,
+    stand: Stand<'_>,
 ) {
+    let authority = &stand.provision("custody-op").await;
     let (asset, _) = publish(index, "custody-op", 1).await;
     let created = head_of(index, &asset).await;
     let provenance = blob(BlobRole::Provenance, "custody-op-p2");
@@ -3033,6 +3382,7 @@ pub async fn applying_with_a_receipt_commits_both(
     let custody = Custody {
         draft: &draft,
         signer,
+        authority,
     };
     let replace = op("custody-op", 1, OpAction::Replace, created, manifest(201));
 
@@ -3069,6 +3419,7 @@ pub async fn applying_with_a_receipt_commits_both(
                 Custody {
                     draft: &stale_draft,
                     signer,
+                    authority,
                 },
             )
             .await,
@@ -3088,11 +3439,14 @@ pub async fn run_custody(
     index: &dyn AssetIndex,
     receipts: &dyn ReceiptLog,
     signer: &dyn ReceiptSigner,
+    stand: Stand<'_>,
 ) {
-    recording_with_a_receipt_commits_both(index, receipts, signer).await;
-    a_retried_custody_write_returns_the_same_receipt(index, receipts, signer).await;
-    a_refused_custody_write_writes_no_receipt(index, receipts, signer).await;
-    applying_with_a_receipt_commits_both(index, receipts, signer).await;
+    recording_with_a_receipt_commits_both(index, receipts, signer, stand).await;
+    a_retried_custody_write_returns_the_same_receipt(index, receipts, signer, stand).await;
+    a_refused_custody_write_writes_no_receipt(index, receipts, signer, stand).await;
+    applying_with_a_receipt_commits_both(index, receipts, signer, stand).await;
+    a_write_whose_authority_lapsed_is_refused(index, receipts, signer, stand).await;
+    a_committed_write_is_held_after_its_authority_lapses(index, receipts, signer, stand).await;
 }
 
 /// A signer for the custody cases.

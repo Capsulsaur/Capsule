@@ -97,6 +97,7 @@ use crate::auth::AccessToken;
 use crate::blob::{BlobError, ContentAddress};
 use crate::client_addr::ClientAddr;
 use crate::counter::{Budget, CounterContext, CounterKey, Verdict, budgets, unix_seconds};
+use crate::index::authority::{AuthorityFault, WritePrecondition};
 use crate::store::{
     AlbumId, AssetId, BlobRole, Clock, CommittedSet, OwnerId, StoreError, UploadId,
     UploadSessionRecord, UploadSessionStatus, UserId,
@@ -1135,6 +1136,14 @@ pub async fn create_upload(
         device_added_at,
         server_clock: now,
     };
+    // What the index transaction decides again (invariant 15).
+    let authority = WritePrecondition {
+        uploader: uploader.clone(),
+        device,
+        album: album.clone(),
+        owner: owner.clone(),
+        protocol_pin: protocol_pin.clone(),
+    };
     // Two actions ride this surface and no others: a write that moves blob bytes is an
     // upload by definition, and `create` and `replace` are the two that do. The dispatch is on
     // the envelope's own token so an unknown action reaches `check_create` and is refused there
@@ -1304,6 +1313,7 @@ pub async fn create_upload(
             address: &address,
             crypto_suite_id: request.crypto_suite_id,
             protocol_version: &protocol_pin,
+            authority: &authority,
         };
         match crate::upload::adopt::adopt(&upload, &attestation, adoption).await {
             Ok(
@@ -1324,6 +1334,14 @@ pub async fn create_upload(
                 return Err(CreateRejection::from_gate(GateReject::EnvelopeMismatch(
                     "blob_role",
                 )));
+            }
+            Ok(crate::upload::adopt::Adopted::Unauthorized(
+                AuthorityFault::DeviceNotAuthorized,
+            )) => {
+                return Err(CreateRejection::device_not_authorized());
+            }
+            Ok(crate::upload::adopt::Adopted::Unauthorized(AuthorityFault::AlbumNotWritable)) => {
+                return Err(CreateRejection::album_access_denied());
             }
             Err(failure) => {
                 tracing::warn!(%failure, %asset_id, "a duplicate create could not adopt the blob");

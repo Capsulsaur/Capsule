@@ -81,6 +81,7 @@ use capsule_server::federation::{
     Subscription, SubscriptionStore,
 };
 use capsule_server::gc::memory::InMemoryCollection;
+use capsule_server::index::authority::{AuthorityFacts, AuthorityFault, WritePrecondition};
 use capsule_server::index::memory::InMemoryAssetIndex;
 use capsule_server::index::{
     AssetIndex, AssetRow, BlobOutcome, BlobRecord, Custody, FeedEntry, HoldOutcome, IndexFuture,
@@ -3014,6 +3015,8 @@ pub(crate) struct TestAuthority {
     /// A device's published signing key where a case set one; [`device_key`] otherwise.
     keys: Mutex<BTreeMap<(String, Uuid), capsule_core::crypto::keys::HybridVerifyingKey>>,
     unavailable: AtomicBool,
+    /// Forget a device as soon as the next lookup of it has answered.
+    forget_after_lookup: AtomicBool,
 }
 
 impl TestAuthority {
@@ -3104,6 +3107,12 @@ impl TestAuthority {
             .insert((user.as_str().to_owned(), device), key);
     }
 
+    /// Remove the next device looked up, once that lookup has answered: a revocation landing
+    /// between a handler's check and its write.
+    pub(crate) fn revoke_after_next_lookup(&self) {
+        self.forget_after_lookup.store(true, Ordering::SeqCst);
+    }
+
     /// Remove a device from the directory, as a revocation would.
     pub(crate) fn revoke_device(&self, user: &UserId, device: Uuid) {
         self.devices().remove(&(user.as_str().to_owned(), device));
@@ -3128,6 +3137,38 @@ impl TestAuthority {
 
     fn is_down(&self) -> bool {
         self.unavailable.load(Ordering::SeqCst)
+    }
+}
+
+/// The facts an index write's authority is decided on are this double's own, under its own locks.
+impl AuthorityFacts for TestAuthority {
+    fn while_held(
+        &self,
+        authority: &WritePrecondition,
+        write: &mut dyn FnMut(Result<(), AuthorityFault>),
+    ) -> Result<(), StoreError> {
+        if self.is_down() {
+            return SwitchableIndex::refuse();
+        }
+        let devices = self.devices();
+        let albums = self.albums();
+        let shares = self.shares();
+        let album = authority.album.as_str().to_owned();
+        let uploader = authority.uploader.as_str().to_owned();
+        let pinned = (
+            authority.owner.as_str().to_owned(),
+            authority.protocol_pin.clone(),
+        );
+        let writes = uploader == pinned.0
+            || shares.get(&(album.clone(), uploader.clone())) == Some(&MemberRole::Writer);
+        write(if !devices.contains_key(&(uploader, authority.device)) {
+            Err(AuthorityFault::DeviceNotAuthorized)
+        } else if albums.get(&album) != Some(&pinned) || !writes {
+            Err(AuthorityFault::AlbumNotWritable)
+        } else {
+            Ok(())
+        });
+        Ok(())
     }
 }
 
@@ -3174,10 +3215,13 @@ impl WriteAuthority for TestAuthority {
             if self.is_down() {
                 return Err(AuthorityError::unavailable(REFUSAL));
             }
-            Ok(self
-                .devices()
-                .get(&(user.as_str().to_owned(), device))
-                .copied())
+            let key = (user.as_str().to_owned(), device);
+            let mut devices = self.devices();
+            let added_at = devices.get(&key).copied();
+            if self.forget_after_lookup.swap(false, Ordering::SeqCst) {
+                devices.remove(&key);
+            }
+            Ok(added_at)
         })
     }
 
@@ -3364,7 +3408,7 @@ pub(crate) fn signed_provenance_by(
 /// Delegation, not reimplementation: with the switch off this *is* the adapter the shared
 /// conformance suite passes, so an assertion about a published asset is an assertion about the
 /// real thing.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct SwitchableIndex {
     inner: InMemoryAssetIndex,
     unavailable: AtomicBool,
@@ -3970,9 +4014,12 @@ impl DeviceDirectoryStore for SwitchableDirectories {
 }
 
 impl SwitchableIndex {
-    /// A working index.
-    pub(crate) fn new() -> Self {
-        Self::default()
+    /// A working index, deciding a write's authority on `authority`.
+    pub(crate) fn new(authority: Arc<TestAuthority>) -> Self {
+        Self {
+            inner: InMemoryAssetIndex::new().with_authority(authority),
+            unavailable: AtomicBool::new(false),
+        }
     }
 
     /// The receipt log the index appends finalization's custody receipts to, which the
@@ -4045,6 +4092,44 @@ impl AssetIndex for SwitchableIndex {
             return Box::pin(async { Self::refuse() });
         }
         self.inner.tombstone(asset, at)
+    }
+
+    fn apply_op_under<'a>(
+        &'a self,
+        op: LifecycleOp,
+        authority: &'a capsule_server::index::authority::WritePrecondition,
+    ) -> capsule_server::index::IndexFuture<'a, OpOutcome> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.apply_op_under(op, authority)
+    }
+
+    fn issue_receipt<'a>(
+        &'a self,
+        custody: capsule_server::index::Custody<'a>,
+    ) -> capsule_server::index::IndexFuture<
+        'a,
+        Result<
+            capsule_core::crypto::receipts::CustodyReceipt,
+            capsule_server::index::authority::AuthorityFault,
+        >,
+    > {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.issue_receipt(custody)
+    }
+
+    fn restore_under<'a>(
+        &'a self,
+        row: capsule_server::index::AssetRow,
+        authority: &'a capsule_server::index::authority::WritePrecondition,
+    ) -> capsule_server::index::IndexFuture<'a, capsule_server::index::RestoreOutcome> {
+        if self.is_down() {
+            return Box::pin(async { Self::refuse() });
+        }
+        self.inner.restore_under(row, authority)
     }
 
     fn apply_op(&self, op: LifecycleOp) -> IndexFuture<'_, OpOutcome> {
@@ -4508,7 +4593,7 @@ impl Fixture {
         // every manifest timestamp the suite writes is at or after it.
         authority.add_device(&user(), device(), clock.now());
 
-        let index = Arc::new(SwitchableIndex::new());
+        let index = Arc::new(SwitchableIndex::new(authority.clone()));
         let index_fault = Arc::new(fault::CrashBeforeCommit::new(index.clone()));
         let cursors = Arc::new(CursorCodec::new(&CURSOR_KEY));
         let directories = Arc::new(SwitchableDirectories::new());
@@ -4746,7 +4831,7 @@ impl Fixture {
         authority.add_device(&user(), device(), clock.now());
 
         let blobs = Arc::new(SwallowingBlobs::new());
-        let index = Arc::new(SwitchableIndex::new());
+        let index = Arc::new(SwitchableIndex::new(authority.clone()));
         let receipts = index.receipts();
         let members = Arc::new(InMemoryMembership::new());
         let albums = Arc::new(SwitchableAlbums::new());

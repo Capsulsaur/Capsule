@@ -3973,7 +3973,7 @@ async fn an_index_that_cannot_anchor_does_not_fail_the_append() {
 
     let fixture = Fixture::working();
     let inner = Arc::new(InMemoryLedger::new());
-    let index = Arc::new(support::SwitchableIndex::new());
+    let index = Arc::new(support::SwitchableIndex::new(fixture.authority.clone()));
     let ledger = AnchoredLedger::new(inner.clone(), index.clone());
     index.set_unavailable(true);
 
@@ -4413,4 +4413,181 @@ async fn a_slow_but_steady_chunk_body_past_the_stall_bound_lands() {
         .await
         .expect("the session survives");
     assert_eq!(record.committed.prefix(), 4096);
+}
+
+// ===========================================================================================
+// Facts that change between the battery (step 3) and the index transaction (step 6)
+// ===========================================================================================
+
+/// Drive `request`'s manifest to just past its commit (step 4), run `change` there, let the
+/// finalization go on, and return the terminal status and whether the index recorded the manifest.
+///
+/// A refused finalization also owes the collector its bytes and the rebuild its answer: the
+/// custody entry is resolved as refused, no receipt was written, and a collection past the grace
+/// window sweeps the committed blob and releases its attribution.
+async fn change_between_battery_and_index(
+    fixture: &Fixture,
+    bearer: &str,
+    request: &serde_json::Value,
+    whole: &[u8],
+    change: impl FnOnce(&Fixture),
+) -> (&'static str, bool) {
+    use capsule_server::index::AssetIndex as _;
+    use capsule_server::store::AssetId;
+
+    let (first, second) = two_chunks(whole);
+    let id = fixture.open_session_with(request, bearer).await;
+    fixture
+        .chunk(&id, 0, &first, bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    let hold = fixture.blobs.hold_commits();
+    fixture
+        .chunk(&id, 4096, &second, bearer)
+        .send()
+        .await
+        .assert_status(StatusCode::NO_CONTENT);
+    tokio::time::timeout(Duration::from_secs(10), hold.entered.notified())
+        .await
+        .expect("the finalization reaches its commit, past the battery");
+    change(fixture);
+    hold.release.add_permits(1);
+    let status = terminal_status(fixture, &id).await;
+    if status == "failed_processing" {
+        owes_nothing(fixture, &id, request).await;
+    }
+    let asset = request["manifest_envelope"]["file_id"]
+        .as_str()
+        .expect("an asset id");
+    let held = fixture
+        .index
+        .read(&AssetId::new(asset))
+        .await
+        .expect("the index answers")
+        .is_some_and(|row| row.chain_head.is_some());
+    (status, held)
+}
+
+/// What a finalization refused inside its index transaction leaves: the session's code, a
+/// resolved custody entry, no receipt, and a blob the collector takes.
+async fn owes_nothing(fixture: &Fixture, id: &str, request: &serde_json::Value) {
+    use capsule_server::attestation::ReceiptLog as _;
+    use capsule_server::blob::{BlobStore as _, ContentAddress};
+    use capsule_server::gc::{CollectionContext, Mode, collect};
+    use capsule_server::ledger::OwnerLedger as _;
+    use capsule_server::ledger::replay::{Resolution, custody};
+    use capsule_server::quota::QuotaStore as _;
+    use capsule_server::store::{UploadId, UploadSessionStore as _};
+
+    let upload = UploadId::new(id);
+    let session = fixture
+        .uploads
+        .read(&upload)
+        .await
+        .expect("the store answers")
+        .expect("the session is kept");
+    assert_eq!(
+        session.failure_code.as_deref(),
+        Some("error.upload.envelope_rejected")
+    );
+    let entries = fixture.ledger.scan(&owner()).await.expect("scan").entries;
+    let resolved = custody(&entries)
+        .into_iter()
+        .find(|entry| entry.upload_id == id)
+        .expect("the custody entry was written before the index was asked");
+    assert_eq!(resolved.resolution, Resolution::Refused);
+    assert_eq!(
+        fixture
+            .receipts
+            .for_upload(&upload)
+            .await
+            .expect("the log answers"),
+        None
+    );
+
+    let address = ContentAddress::parse(request["hash"].as_str().expect("a hash")).expect("parses");
+    assert!(
+        fixture.blobs.stat(&address).await.expect("stat").is_some(),
+        "the bytes were committed before the refusal"
+    );
+    let used = || async {
+        fixture
+            .quotas
+            .usage(&session.upload_user_id)
+            .await
+            .expect("the quota ledger answers")
+            .used
+    };
+    assert_ne!(used().await, 0);
+    let collector = CollectionContext::new(
+        fixture.index.clone(),
+        fixture.blobs.clone(),
+        fixture.marks.clone(),
+        fixture.quotas.clone(),
+        fixture.shares.clone(),
+        fixture.clock.clone(),
+        capsule_server::gc::DEFAULT_GRACE_WINDOW,
+    );
+    collect(&collector, Mode::Apply)
+        .await
+        .expect("the first pass marks");
+    fixture.clock.advance(jiff::SignedDuration::from_hours(49));
+    collect(&collector, Mode::Apply)
+        .await
+        .expect("the second pass sweeps");
+    assert!(fixture.blobs.stat(&address).await.expect("stat").is_none());
+    assert_eq!(used().await, 0, "the attribution goes with the bytes");
+}
+
+#[tokio::test]
+async fn a_device_revoked_between_battery_and_index_is_refused() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (request, whole) = provenance_upload(&fixture.clock, |_| {});
+    let got = change_between_battery_and_index(&fixture, &bearer, &request, &whole, |fixture| {
+        fixture.authority.revoke_device(&user(), device());
+    })
+    .await;
+    assert_eq!(got, ("failed_processing", false));
+}
+
+#[tokio::test]
+async fn an_album_closed_between_battery_and_index_is_refused() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (request, whole) = provenance_upload(&fixture.clock, |_| {});
+    let got = change_between_battery_and_index(&fixture, &bearer, &request, &whole, |fixture| {
+        fixture.authority.close_album(&owner(), &album());
+    })
+    .await;
+    assert_eq!(got, ("failed_processing", false));
+}
+
+#[tokio::test]
+async fn a_writer_removed_between_battery_and_index_is_refused() {
+    use capsule_server::membership::MemberRole;
+
+    let (fixture, bearer) = with_bob(Some(MemberRole::Writer)).await;
+    let (request, whole) = provenance_upload(&fixture.clock, |request| {
+        request["manifest_envelope"]["created_by_user"] = BOB.into();
+        request["manifest_envelope"]["created_by_device"] = bobs_device().to_string().into();
+    });
+    let got = change_between_battery_and_index(&fixture, &bearer, &request, &whole, |fixture| {
+        fixture
+            .authority
+            .unshare(&album(), &capsule_server::store::UserId::new(BOB));
+    })
+    .await;
+    assert_eq!(got, ("failed_processing", false));
+}
+
+/// With nothing changed, the same drive completes and records the manifest.
+#[tokio::test]
+async fn a_finalization_whose_authority_holds_completes() {
+    let fixture = Fixture::working();
+    let bearer = fixture.bearer().await;
+    let (request, whole) = provenance_upload(&fixture.clock, |_| {});
+    let got = change_between_battery_and_index(&fixture, &bearer, &request, &whole, |_| {}).await;
+    assert_eq!(got, ("completed", true));
 }

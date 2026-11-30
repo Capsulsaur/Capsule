@@ -14,8 +14,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use capsule_core::crypto::hash::Hash32;
+use capsule_core::crypto::receipts::CustodyReceipt;
 use jiff::Timestamp;
 
+use super::authority::{AuthorityFacts, AuthorityFault, WritePrecondition};
 use super::{
     AssetIndex, AssetRow, AssetState, BlobOutcome, BlobRecord, BlobRef, Custody, FeedEntry,
     HoldOutcome, IndexFuture, LifecycleOp, OpAction, OpOutcome, PendingAsset, PurgeOutcome,
@@ -25,7 +27,7 @@ use super::{
 use crate::attestation::InMemoryReceipts;
 use crate::blob::ContentAddress;
 use crate::ledger::LedgerHead;
-use crate::store::{AlbumId, AssetId, BlobRole, OwnerId};
+use crate::store::{AlbumId, AssetId, BlobRole, OwnerId, StoreError};
 
 /// Take a lock, recovering rather than propagating a poisoned one — see
 /// [`crate::store::memory`], which does the same for the same reason.
@@ -82,7 +84,12 @@ impl Inner {
     }
 
     /// [`AssetIndex::record_blob`], with the lock already held.
-    fn record(&mut self, asset: &AssetId, blob: BlobRecord) -> BlobOutcome {
+    fn record(
+        &mut self,
+        asset: &AssetId,
+        blob: BlobRecord,
+        authority: Result<(), AuthorityFault>,
+    ) -> BlobOutcome {
         let Some(row) = self.rows.get(asset).cloned() else {
             return BlobOutcome::NotFound;
         };
@@ -93,6 +100,9 @@ impl Inner {
             .any(|held| held.role == blob.role && held.address == blob.address)
         {
             return BlobOutcome::AlreadyHeld(Box::new(row));
+        }
+        if let Err(fault) = authority {
+            return BlobOutcome::Unauthorized(fault);
         }
         if is_singular(blob.role) && row.blobs.iter().any(|held| held.role == blob.role) {
             return BlobOutcome::Conflict;
@@ -173,7 +183,7 @@ impl Inner {
     }
 
     /// [`AssetIndex::apply_op`], with the lock already held.
-    fn apply(&mut self, op: LifecycleOp) -> OpOutcome {
+    fn apply(&mut self, op: LifecycleOp, authority: Result<(), AuthorityFault>) -> OpOutcome {
         // Idempotency first, before any invariant: a byte-identical resubmission of an op that
         // has already been applied is not a stale chain, it is the same op arriving twice.
         // Checking 17 first would answer `409` to a client whose only fault was losing an
@@ -205,6 +215,10 @@ impl Inner {
         // asset, not about which manifest.
         if row.state == AssetState::Pending {
             return OpOutcome::NotFound;
+        }
+
+        if let Err(fault) = authority {
+            return OpOutcome::Unauthorized(fault);
         }
 
         // Invariant 17.
@@ -298,6 +312,33 @@ impl Inner {
             sync_seq,
         }
     }
+
+    /// [`AssetIndex::restore`], with the lock already held.
+    fn restore(
+        &mut self,
+        mut row: AssetRow,
+        authority: Result<(), AuthorityFault>,
+    ) -> RestoreOutcome {
+        if let Some(existing) = self.rows.get(&row.asset_id) {
+            return RestoreOutcome::Present(Box::new(existing.clone()));
+        }
+        if let Err(fault) = authority {
+            return RestoreOutcome::Unauthorized(fault);
+        }
+        if let Some(seq) = row.sync_seq {
+            let minted = self.minted.entry(row.owner_id.clone()).or_insert(0);
+            *minted = (*minted).max(seq);
+        } else if row.state != AssetState::Pending {
+            // Unprovable: numbered by the allocator, under the same lock every publication
+            // mints under, so no concurrent write can be handed the same number.
+            let seq = self.mint(&row.owner_id.clone());
+            row.sync_seq = Some(seq);
+            row.first_seq = Some(seq);
+        }
+        tracing::debug!(asset = %row.asset_id, sync_seq = ?row.sync_seq, "restored a rebuilt row");
+        self.rows.insert(row.asset_id.clone(), row);
+        RestoreOutcome::Restored
+    }
 }
 
 /// The deterministic asset index.
@@ -308,6 +349,9 @@ pub struct InMemoryAssetIndex {
     /// lock (#693). Shared with the [`crate::attestation::AttestationContext`] that serves it,
     /// so what the index writes is what the receipt route reads.
     receipts: Arc<InMemoryReceipts>,
+    /// What a request's write has its authority decided on. An index given none refuses every
+    /// such write: there is nothing to decide it on.
+    facts: Option<Arc<dyn AuthorityFacts>>,
 }
 
 impl InMemoryAssetIndex {
@@ -324,7 +368,39 @@ impl InMemoryAssetIndex {
         Self {
             inner: Mutex::default(),
             receipts,
+            facts: None,
         }
+    }
+
+    /// The same index, deciding a request's write authority on `facts`.
+    #[must_use]
+    pub fn with_authority(mut self, facts: Arc<dyn AuthorityFacts>) -> Self {
+        self.facts = Some(facts);
+        self
+    }
+
+    /// Run `write` with the verdict on `authority`, under the facts' locks and then this
+    /// index's own: the order the PostgreSQL adapter takes them in.
+    fn decided<T>(
+        &self,
+        authority: &WritePrecondition,
+        write: impl FnOnce(&mut Inner, Result<(), AuthorityFault>) -> T,
+    ) -> Result<T, StoreError> {
+        let facts = self.facts.as_ref().ok_or_else(|| StoreError::Rejected {
+            store: "asset-index",
+            detail: "this index was given no authority to decide a write on".to_owned(),
+        })?;
+        let mut write = Some(write);
+        let mut written = None;
+        facts.while_held(authority, &mut |verdict| {
+            if let Some(write) = write.take() {
+                written = Some(write(&mut lock(&self.inner), verdict));
+            }
+        })?;
+        written.ok_or_else(|| StoreError::Rejected {
+            store: "asset-index",
+            detail: "the write's authority was read and its write never run".to_owned(),
+        })
     }
 
     /// The receipt log this index appends to.
@@ -384,7 +460,7 @@ impl AssetIndex for InMemoryAssetIndex {
         asset: &'a AssetId,
         blob: BlobRecord,
     ) -> IndexFuture<'a, BlobOutcome> {
-        Box::pin(async move { Ok(lock(&self.inner).record(asset, blob)) })
+        Box::pin(async move { Ok(lock(&self.inner).record(asset, blob, Ok(()))) })
     }
 
     fn record_blob_with_receipt<'a>(
@@ -396,12 +472,13 @@ impl AssetIndex for InMemoryAssetIndex {
         Box::pin(async move {
             // The row and the receipt under one held lock: no reader of this index sees the
             // blob before its receipt is in the log, and the append cannot fail.
-            let mut inner = lock(&self.inner);
-            let outcome = inner.record(asset, blob);
-            let receipt = outcome
-                .holds_the_blob()
-                .then(|| self.receipts.append(custody.draft.clone(), custody.signer));
-            Ok(Receipted { outcome, receipt })
+            self.decided(custody.authority, |inner, verdict| {
+                let outcome = inner.record(asset, blob, verdict);
+                let receipt = outcome
+                    .holds_the_blob()
+                    .then(|| self.receipts.append(custody.draft.clone(), custody.signer));
+                Receipted { outcome, receipt }
+            })
         })
     }
 
@@ -495,7 +572,26 @@ impl AssetIndex for InMemoryAssetIndex {
     }
 
     fn apply_op(&self, op: LifecycleOp) -> IndexFuture<'_, OpOutcome> {
-        Box::pin(async move { Ok(lock(&self.inner).apply(op)) })
+        Box::pin(async move { Ok(lock(&self.inner).apply(op, Ok(()))) })
+    }
+
+    fn apply_op_under<'a>(
+        &'a self,
+        op: LifecycleOp,
+        authority: &'a WritePrecondition,
+    ) -> IndexFuture<'a, OpOutcome> {
+        Box::pin(async move { self.decided(authority, |inner, verdict| inner.apply(op, verdict)) })
+    }
+
+    fn issue_receipt<'a>(
+        &'a self,
+        custody: Custody<'a>,
+    ) -> IndexFuture<'a, Result<CustodyReceipt, AuthorityFault>> {
+        Box::pin(async move {
+            self.decided(custody.authority, |_, verdict| {
+                verdict.map(|()| self.receipts.append(custody.draft.clone(), custody.signer))
+            })
+        })
     }
 
     fn apply_op_with_receipt<'a>(
@@ -505,12 +601,13 @@ impl AssetIndex for InMemoryAssetIndex {
     ) -> IndexFuture<'a, Receipted<OpOutcome>> {
         Box::pin(async move {
             // As `record_blob_with_receipt`: the op and its receipt under one held lock.
-            let mut inner = lock(&self.inner);
-            let outcome = inner.apply(op);
-            let receipt = outcome
-                .is_applied()
-                .then(|| self.receipts.append(custody.draft.clone(), custody.signer));
-            Ok(Receipted { outcome, receipt })
+            self.decided(custody.authority, |inner, verdict| {
+                let outcome = inner.apply(op, verdict);
+                let receipt = outcome
+                    .is_applied()
+                    .then(|| self.receipts.append(custody.draft.clone(), custody.signer));
+                Receipted { outcome, receipt }
+            })
         })
     }
 
@@ -736,26 +833,17 @@ impl AssetIndex for InMemoryAssetIndex {
     }
 
     fn restore(&self, row: AssetRow) -> IndexFuture<'_, RestoreOutcome> {
-        Box::pin(async move {
-            let mut inner = lock(&self.inner);
-            if let Some(existing) = inner.rows.get(&row.asset_id) {
-                return Ok(RestoreOutcome::Present(Box::new(existing.clone())));
-            }
-            let mut row = row;
-            if let Some(seq) = row.sync_seq {
-                let minted = inner.minted.entry(row.owner_id.clone()).or_insert(0);
-                *minted = (*minted).max(seq);
-            } else if row.state != AssetState::Pending {
-                // Unprovable: numbered by the allocator, under the same lock every publication
-                // mints under, so no concurrent write can be handed the same number.
-                let seq = inner.mint(&row.owner_id);
-                row.sync_seq = Some(seq);
-                row.first_seq = Some(seq);
-            }
-            tracing::debug!(asset = %row.asset_id, sync_seq = ?row.sync_seq, "restored a rebuilt row");
-            inner.rows.insert(row.asset_id.clone(), row);
-            Ok(RestoreOutcome::Restored)
-        })
+        Box::pin(async move { Ok(lock(&self.inner).restore(row, Ok(()))) })
+    }
+
+    fn restore_under<'a>(
+        &'a self,
+        row: AssetRow,
+        authority: &'a WritePrecondition,
+    ) -> IndexFuture<'a, RestoreOutcome> {
+        Box::pin(
+            async move { self.decided(authority, |inner, verdict| inner.restore(row, verdict)) },
+        )
     }
 
     fn album_feed_page<'a>(

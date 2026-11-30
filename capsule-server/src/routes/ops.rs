@@ -120,6 +120,7 @@ use serde::{Deserialize, Serialize};
 use crate::attestation::AttestationContext;
 use crate::auth::AccessToken;
 use crate::blob::ContentAddress;
+use crate::index::authority::{AuthorityFault, WritePrecondition};
 use crate::index::{LifecycleOp, OpAction, OpBlob, OpOutcome};
 use crate::ledger::LedgerEvent;
 use crate::store::{AlbumId, AssetId, OwnerId};
@@ -534,32 +535,41 @@ pub async fn apply_op(
             OpRejection::unavailable()
         })?;
 
+    // Invariant 15: what this handler read is decided again in the transaction that writes.
+    let authority = WritePrecondition {
+        uploader: caller.clone(),
+        device,
+        album: album.clone(),
+        owner: owner.clone(),
+        protocol_pin,
+    };
+    let op = LifecycleOp {
+        asset_id: asset_id.clone(),
+        owner_id: owner.clone(),
+        album_id: album,
+        action: op_action,
+        manifest_hash,
+        prior_provenance_hash,
+        amk_version: u64::from(request.manifest_envelope.amk_version),
+        // The sizes of the bytes this request carried and the store now holds: the feed
+        // serves them for a client to budget a fetch by (#1128).
+        provenance: OpBlob {
+            address: provenance,
+            size: manifest.len() as u64,
+        },
+        original: None,
+        metadata: metadata_address
+            .zip(metadata.as_ref())
+            .map(|(address, bytes)| OpBlob {
+                address,
+                size: bytes.len() as u64,
+            }),
+        retention_until,
+        at: now,
+    };
     let outcome = upload
         .index()
-        .apply_op(LifecycleOp {
-            asset_id: asset_id.clone(),
-            owner_id: owner.clone(),
-            album_id: album,
-            action: op_action,
-            manifest_hash,
-            prior_provenance_hash,
-            amk_version: u64::from(request.manifest_envelope.amk_version),
-            // The sizes of the bytes this request carried and the store now holds: the feed
-            // serves them for a client to budget a fetch by (#1128).
-            provenance: OpBlob {
-                address: provenance,
-                size: manifest.len() as u64,
-            },
-            original: None,
-            metadata: metadata_address
-                .zip(metadata.as_ref())
-                .map(|(address, bytes)| OpBlob {
-                    address,
-                    size: bytes.len() as u64,
-                }),
-            retention_until,
-            at: now,
-        })
+        .apply_op_under(op, &authority)
         .await
         .map_err(|error| {
             tracing::error!(%error, "the asset index could not apply a lifecycle write");
@@ -611,6 +621,17 @@ pub async fn apply_op(
                 retention_until: retention_until.to_string(),
                 code: error_codes::UPLOAD_RETENTION_ELAPSED.into(),
             })
+        }
+        OpOutcome::Unauthorized(AuthorityFault::DeviceNotAuthorized) => {
+            tracing::info!(%caller, "a lifecycle write was refused: its device is no longer in the directory");
+            Err(OpRejection::invalid(
+                error_codes::UPLOAD_DEVICE_NOT_AUTHORIZED,
+                "the manifest names a device this account has not published",
+            ))
+        }
+        OpOutcome::Unauthorized(AuthorityFault::AlbumNotWritable) => {
+            tracing::info!(%caller, "a lifecycle write was refused: write capability was withdrawn");
+            Err(OpRejection::album_access_denied())
         }
         OpOutcome::NotFound => {
             tracing::info!(%owner, asset = %asset_id, "a lifecycle write was refused: not this album's asset");

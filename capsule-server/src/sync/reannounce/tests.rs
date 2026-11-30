@@ -18,6 +18,7 @@ use crate::attestation::{InMemoryReceipts, LocalAttestationKey, PublishedKey, Re
 use crate::blob::{BlobStore as _, InMemoryBlobStore};
 use crate::gc::Mode;
 use crate::index::AssetIndex as _;
+use crate::index::authority::{AuthorityFacts, AuthorityFault, WritePrecondition};
 use crate::index::memory::InMemoryAssetIndex;
 use crate::ledger::rebuild::{RebuildContext, rebuild};
 use crate::ledger::replay::LedgerKeys;
@@ -109,6 +110,28 @@ impl WriteAuthority for Authority {
     }
 }
 
+/// The index decides a restore's authority on the same facts, under this double's own locks.
+impl AuthorityFacts for Authority {
+    fn while_held(
+        &self,
+        authority: &WritePrecondition,
+        write: &mut dyn FnMut(Result<(), AuthorityFault>),
+    ) -> Result<(), crate::store::StoreError> {
+        let writable = self.writable.lock().expect("no case panics holding it");
+        let devices = self.devices.lock().expect("no case panics holding it");
+        let uploader = authority.uploader.as_str().to_owned();
+        let album = (uploader.clone(), authority.album.as_str().to_owned());
+        write(if !devices.contains_key(&(uploader, authority.device)) {
+            Err(AuthorityFault::DeviceNotAuthorized)
+        } else if writable.get(&album) != Some(&authority.protocol_pin) {
+            Err(AuthorityFault::AlbumNotWritable)
+        } else {
+            Ok(())
+        });
+        Ok(())
+    }
+}
+
 /// One server's stores, with Alice's album writable and her device published.
 struct Server {
     index: Arc<InMemoryAssetIndex>,
@@ -126,11 +149,11 @@ struct Server {
 
 impl Server {
     fn new() -> Self {
-        let index = Arc::new(InMemoryAssetIndex::new());
+        let authority = Arc::new(Authority::default());
+        let index = Arc::new(InMemoryAssetIndex::new().with_authority(authority.clone()));
         let blobs = Arc::new(InMemoryBlobStore::new());
         let ledger = Arc::new(InMemoryLedger::new());
         let quotas = Arc::new(InMemoryQuota::new());
-        let authority = Arc::new(Authority::default());
         let clock = Arc::new(ManualClock::new(at()));
         let signer = Arc::new(LocalAttestationKey::new(
             "server.test",

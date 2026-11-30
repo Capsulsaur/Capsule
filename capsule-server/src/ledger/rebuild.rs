@@ -980,6 +980,14 @@ async fn compare_or_restore(
             }
             // A finalization landed between the read and the restore.
             RestoreOutcome::Present(existing) => Some(*existing),
+            // A rebuild names no authority: the ledger's own checks are what admit its rows.
+            RestoreOutcome::Unauthorized(fault) => {
+                return Err(StoreError::Rejected {
+                    store: "asset-index",
+                    detail: format!("a rebuild's restore was refused: {fault:?}"),
+                }
+                .into());
+            }
         },
     };
     match existing {

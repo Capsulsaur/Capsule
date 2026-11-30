@@ -1217,3 +1217,31 @@ async fn the_chain_verifies_after_finalizations_directory_publishes_and_ops() {
         "one owner, one chain, every producer in the order the server accepted its write"
     );
 }
+
+/// A device revoked after the handler read it and before the op reached the index is refused in
+/// the index transaction: nothing is applied, and no position is recorded for the op.
+#[tokio::test]
+async fn a_device_revoked_after_the_check_is_refused_by_the_index() {
+    use capsule_server::ledger::OwnerLedger as _;
+
+    let fixture = Fixture::working();
+    let bearer = token(&fixture).await;
+    let asset = publish(&fixture).await;
+    let before = fixture.index.read(&asset).await.expect("the index answers");
+    let body = bundle(&fixture, "delete", "late", Some(&created_head()), None);
+
+    fixture.authority.revoke_after_next_lookup();
+    let refused = apply(&fixture, &bearer, &body, StatusCode::BAD_REQUEST).await;
+    assert_eq!(refused["code"], "error.upload.device_not_authorized");
+
+    assert_eq!(
+        fixture.index.read(&asset).await.expect("the index answers"),
+        before
+    );
+    let entries = fixture.ledger.scan(&owner()).await.expect("scan").entries;
+    let recorded = capsule_server::ledger::replay::lifecycle(&entries);
+    assert!(
+        recorded.iter().all(|op| op.sync_seq.is_none()),
+        "{recorded:?}"
+    );
+}

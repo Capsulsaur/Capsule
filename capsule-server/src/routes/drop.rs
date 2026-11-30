@@ -1527,6 +1527,14 @@ async fn adopt_claimed(
     .map_err(|reject| AdoptRejection::refused(&format!("the manifest is refused: {reject:?}")))?;
 
     let asset_id = crate::store::AssetId::new(&request.asset_id);
+    // What the index transaction decides again (invariant 15).
+    let authority = crate::index::authority::WritePrecondition {
+        uploader: owner.clone(),
+        device,
+        album,
+        owner: owner_id.clone(),
+        protocol_pin,
+    };
 
     // The receipt is keyed by the drop id, which names no asset, so the binding is checked
     // here: a drop whose adoption already committed (its answer lost) has its receipt under
@@ -1556,8 +1564,8 @@ async fn adopt_claimed(
         .reserve(crate::index::PendingAsset {
             asset_id: asset_id.clone(),
             owner_id: owner_id.clone(),
-            album_id: album,
-            protocol_version: protocol_pin,
+            album_id: authority.album.clone(),
+            protocol_version: authority.protocol_pin.clone(),
             crypto_suite_id: request.crypto_suite_id,
             created_at: now,
         })
@@ -1618,6 +1626,7 @@ async fn adopt_claimed(
             crate::index::Custody {
                 draft: &draft,
                 signer: attestation.signer(),
+                authority: &authority,
             },
         )
         .await
@@ -1669,6 +1678,17 @@ async fn adopt_claimed(
         crate::index::BlobOutcome::Conflict => {
             tracing::info!(%owner, %asset_id, "an adoption was refused: the asset already holds a different original");
             let reason = "the asset already holds a different original";
+            let refused = crate::ledger::LedgerEvent::Refused {
+                upload_id: draft.upload_id.as_str().to_owned(),
+                asset_id: asset_id.as_str().to_owned(),
+                reason: reason.to_owned(),
+            };
+            ledger_resolution(attestation, &owner_id, entry, &asset_id, refused, now).await;
+            return Err(AdoptRejection::refused(reason));
+        }
+        crate::index::BlobOutcome::Unauthorized(fault) => {
+            tracing::info!(%owner, %asset_id, ?fault, "an adoption was refused inside its index transaction");
+            let reason = "the write's authority no longer holds";
             let refused = crate::ledger::LedgerEvent::Refused {
                 upload_id: draft.upload_id.as_str().to_owned(),
                 asset_id: asset_id.as_str().to_owned(),

@@ -816,7 +816,10 @@ async fn the_in_memory_collector_keeps_the_blobs_pulled_albums_hold() {
     let stores = super::base(&config, clock.clone())
         .await
         .expect("the base opens")
-        .in_memory(std::sync::Arc::new(super::InMemoryReceipts::new()));
+        .in_memory(
+            std::sync::Arc::new(super::InMemoryReceipts::new()),
+            super::InMemoryFacts::default(),
+        );
     // The in-memory pulled albums keep their blobs in memory; put the bytes in the blob root
     // as the durable adapter does, so the collector has something to sweep.
     let address = crate::blob::ContentAddress::parse(
@@ -958,7 +961,10 @@ async fn the_assembled_scrub_reports_the_drift_the_stores_quota_ledger_audits() 
     let mut stores = super::base(&config, std::sync::Arc::new(ManualClock::default()))
         .await
         .expect("the base opens")
-        .in_memory(std::sync::Arc::new(super::InMemoryReceipts::new()));
+        .in_memory(
+            std::sync::Arc::new(super::InMemoryReceipts::new()),
+            super::InMemoryFacts::default(),
+        );
     let user = crate::store::UserId::new("drifted");
     stores.quotas = std::sync::Arc::new(DriftedQuota {
         drift: vec![crate::quota::PulledDrift {
@@ -1003,7 +1009,10 @@ async fn the_in_memory_pulled_albums_charge_the_configured_peer_budget() {
     let stores = super::base(&config, std::sync::Arc::new(super::SystemClock))
         .await
         .expect("the base opens")
-        .in_memory(std::sync::Arc::new(super::InMemoryReceipts::new()));
+        .in_memory(
+            std::sync::Arc::new(super::InMemoryReceipts::new()),
+            super::InMemoryFacts::default(),
+        );
     a_new_pulled_blob_is_refused_at_a_zero_budget(&stores).await;
 }
 
@@ -1022,7 +1031,10 @@ async fn the_in_memory_quota_counts_the_blobs_pulled_albums_hold() {
     let stores = super::base(&config, std::sync::Arc::new(super::SystemClock))
         .await
         .expect("the base opens")
-        .in_memory(std::sync::Arc::new(super::InMemoryReceipts::new()));
+        .in_memory(
+            std::sync::Arc::new(super::InMemoryReceipts::new()),
+            super::InMemoryFacts::default(),
+        );
 
     let job = JobKey::new(PeerId::new("home.quota.test"), AlbumId::new("quota-a"));
     let (alice, bob) = (UserId::new("quota-alice"), UserId::new("quota-bob"));

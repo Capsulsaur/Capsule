@@ -156,6 +156,74 @@ async fn live_members<C: ConnectionTrait>(
         .collect()
 }
 
+/// What `user` is to `album`, read through `connection`.
+async fn membership_through<C: ConnectionTrait>(
+    connection: &C,
+    album: &AlbumId,
+    user: &UserId,
+) -> Result<Membership, StoreError> {
+    let Some(row) = connection
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT role, granted_epoch, revoked_at_version, revoked_epoch \
+             FROM album_members WHERE album_id = $1 AND user_id = $2",
+            [
+                Value::from(album.as_str().to_owned()),
+                Value::from(user.as_str().to_owned()),
+            ],
+        ))
+        .await
+        .map_err(PORT.failing("reading a membership"))?
+    else {
+        return Ok(Membership::Never);
+    };
+    let failed = PORT.failing("reading a membership");
+    let role: String = row.try_get("", "role").map_err(&failed)?;
+    // Validated on every row, revoked ones included: a stored fact is read as a fact,
+    // and a token no version of this server wrote is corruption whichever row holds it.
+    let role = role_from_token(&role)
+        .ok_or_else(|| PORT.undecodable(format!("`{role}` is not a member role")))?;
+    let granted_epoch: i64 = row.try_get("", "granted_epoch").map_err(&failed)?;
+    let revoked_at_version: Option<i64> = row.try_get("", "revoked_at_version").map_err(&failed)?;
+    let revoked_epoch: Option<i64> = row.try_get("", "revoked_epoch").map_err(&failed)?;
+    Ok(match (revoked_at_version, revoked_epoch) {
+        (Some(at_version), Some(at_epoch)) => Membership::Revoked(Revocation {
+            at_version: counter_from(at_version)?,
+            at_epoch: counter_from(at_epoch)?,
+        }),
+        (None, None) => Membership::Member {
+            role,
+            granted_epoch: counter_from(granted_epoch)?,
+        },
+        // The two revocation columns are written together; one without the other is a
+        // row this server did not write.
+        _ => {
+            return Err(PORT.undecodable("a member row carries half a revocation".to_owned()));
+        }
+    })
+}
+
+/// What `user` is to `album`, held still until `transaction` ends.
+///
+/// Takes the lock [`PostgresMembership::apply_roster`](MembershipStore::apply_roster) takes, in
+/// shared mode: a roster publish waits for this transaction, and two readers never wait for each
+/// other.
+pub(crate) async fn membership_held(
+    transaction: &DatabaseTransaction,
+    album: &AlbumId,
+    user: &UserId,
+) -> Result<Membership, StoreError> {
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_advisory_xact_lock_shared(hashtext($1))",
+            [Value::from(album.as_str().to_owned())],
+        ))
+        .await
+        .map_err(PORT.failing("holding an album's roster"))?;
+    membership_through(transaction, album, user).await
+}
+
 impl MembershipStore for PostgresMembership {
     fn apply_roster(
         &self,
@@ -300,51 +368,7 @@ impl MembershipStore for PostgresMembership {
         album: &'a AlbumId,
         user: &'a UserId,
     ) -> StoreFuture<'a, Membership> {
-        Box::pin(async move {
-            let Some(row) = self
-                .connection
-                .query_one_raw(Statement::from_sql_and_values(
-                    DbBackend::Postgres,
-                    "SELECT role, granted_epoch, revoked_at_version, revoked_epoch \
-                     FROM album_members WHERE album_id = $1 AND user_id = $2",
-                    [
-                        Value::from(album.as_str().to_owned()),
-                        Value::from(user.as_str().to_owned()),
-                    ],
-                ))
-                .await
-                .map_err(PORT.failing("reading a membership"))?
-            else {
-                return Ok(Membership::Never);
-            };
-            let failed = PORT.failing("reading a membership");
-            let role: String = row.try_get("", "role").map_err(&failed)?;
-            // Validated on every row, revoked ones included: a stored fact is read as a fact,
-            // and a token no version of this server wrote is corruption whichever row holds it.
-            let role = role_from_token(&role)
-                .ok_or_else(|| PORT.undecodable(format!("`{role}` is not a member role")))?;
-            let granted_epoch: i64 = row.try_get("", "granted_epoch").map_err(&failed)?;
-            let revoked_at_version: Option<i64> =
-                row.try_get("", "revoked_at_version").map_err(&failed)?;
-            let revoked_epoch: Option<i64> = row.try_get("", "revoked_epoch").map_err(&failed)?;
-            Ok(match (revoked_at_version, revoked_epoch) {
-                (Some(at_version), Some(at_epoch)) => Membership::Revoked(Revocation {
-                    at_version: counter_from(at_version)?,
-                    at_epoch: counter_from(at_epoch)?,
-                }),
-                (None, None) => Membership::Member {
-                    role,
-                    granted_epoch: counter_from(granted_epoch)?,
-                },
-                // The two revocation columns are written together; one without the other is a
-                // row this server did not write.
-                _ => {
-                    return Err(
-                        PORT.undecodable("a member row carries half a revocation".to_owned())
-                    );
-                }
-            })
-        })
+        Box::pin(async move { membership_through(&self.connection, album, user).await })
     }
 
     fn current_roster<'a>(&'a self, album: &'a AlbumId) -> StoreFuture<'a, Option<RosterRecord>> {

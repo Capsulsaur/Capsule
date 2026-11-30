@@ -169,6 +169,11 @@ impl InMemoryDeviceDirectory {
     pub fn new() -> Self {
         Self::default()
     }
+
+    /// Every published directory, with publication held off until the guard drops.
+    pub(crate) fn held(&self) -> std::sync::MutexGuard<'_, BTreeMap<UserId, PublishedDirectory>> {
+        lock(&self.published)
+    }
 }
 
 /// Take the lock, recovering from a poisoned mutex.
