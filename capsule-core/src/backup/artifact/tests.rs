@@ -1,4 +1,7 @@
+use proptest::prelude::*;
+
 use super::*;
+use crate::cbor::arbitrary::{from_newer_writer, unknown_keys};
 use crate::crypto::keys::{Amk, AmkVersion, HybridSigningKey};
 use crate::crypto::primitives::PROTOCOL_VERSION;
 use crate::crypto::provenance::{ASSET_MANIFEST_VERSION, Action, KeyMode, ManifestCore as MCore};
@@ -298,6 +301,7 @@ fn doc_listing(paths: &[&str], amk_version: u32) -> (ManifestCore, BTreeMap<Stri
                 path: (*path).to_string(),
                 hash: hash::hash_bytes(&data),
                 size: data.len() as u64,
+                unknown: Default::default(),
             }
         })
         .collect();
@@ -310,6 +314,7 @@ fn doc_listing(paths: &[&str], amk_version: u32) -> (ManifestCore, BTreeMap<Stri
         source_library_version: "1".into(),
         entries,
         provenance_heads: Vec::new(),
+        unknown: Default::default(),
     };
     (core, files)
 }
@@ -1093,4 +1098,36 @@ fn a_truncated_ledger_is_refused() {
     let keys = ArtifactKeys::derive(b"pw", &[9; 32], FAST).unwrap();
     assert!(keys.open_ledger(&[0; LEDGER_NONCE_LEN - 1]).is_err());
     assert!(keys.open_ledger(&[0; LEDGER_NONCE_LEN]).is_err());
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// A MANIFEST from a newer writer authenticates over the keys it added, its entries' included,
+    /// and not without them.
+    #[test]
+    fn a_backup_manifest_keeps_unknown_keys_under_both_authenticators(unknown in unknown_keys()) {
+        let f = Fix::new();
+        let path = format!("docs/album/{}", Uuid::from_u128(ALBUM));
+        let (core, _) = doc_listing(&[&path], 1);
+        let bytes = from_newer_writer(&core, &unknown, &["entries"]);
+        let keys = ArtifactKeys { seal: [1; 32], mac: [2; 32] };
+        let tag = keys.manifest_mac(&bytes).finalize().into_bytes();
+        let signature = f.device.sign(&bytes);
+        let authentic = |core: &ManifestCore| {
+            let bytes = cbor::to_canonical_vec(core).unwrap();
+            (
+                keys.manifest_mac(&bytes).verify_slice(&tag).is_ok(),
+                f.device.verifying_key().verify(&bytes, &signature),
+            )
+        };
+        let received: ManifestCore = cbor::from_slice(&bytes).unwrap();
+        prop_assert_eq!(authentic(&received), (true, true));
+        let mut stripped = received.clone();
+        stripped.unknown.clear();
+        prop_assert_eq!(authentic(&stripped), (false, false));
+        let mut stripped = received;
+        stripped.entries[0].unknown.clear();
+        prop_assert_eq!(authentic(&stripped), (false, false));
+    }
 }

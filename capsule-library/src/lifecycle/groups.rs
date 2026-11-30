@@ -45,6 +45,7 @@ impl Workspace {
             vec![MemberHint {
                 album_id,
                 home_server: home_server.to_string(),
+                unknown: Default::default(),
             }],
         );
         assertion.sign(&self.account.user_ik);
@@ -56,6 +57,7 @@ impl Workspace {
             siblings: vec![MemberHint {
                 album_id,
                 home_server: home_server.to_string(),
+                unknown: Default::default(),
             }],
         })
     }

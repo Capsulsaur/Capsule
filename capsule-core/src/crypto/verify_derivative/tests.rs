@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
+use proptest::prelude::*;
+
 use super::*;
+use crate::cbor::arbitrary::{from_newer_writer, unknown_keys};
 use crate::crypto::authority::ReferenceAuthority;
 use crate::crypto::hash;
 use crate::crypto::keys::directory::{DeviceEntry, DirectoryCore};
@@ -76,6 +79,7 @@ impl Fixture {
             model_version: None,
             generated_at: "2026-05-31T12:00:00Z".into(),
             prior_provenance_hash: prior,
+            unknown: Default::default(),
         }
     }
 
@@ -393,4 +397,25 @@ fn rejects_a_second_chain_start_for_a_role() {
         f.verify(&restart, Some(head.link_hash())),
         rejects(RejectReason::Replayed)
     );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// A derivative from a newer writer is accepted over the keys it added, and not without them.
+    #[test]
+    fn a_derivative_keeps_unknown_keys_under_the_signature(unknown in unknown_keys()) {
+        let f = Fixture::new();
+        let core = f.core(DerivativeRole::Thumbnail, None);
+        let signed_bytes = from_newer_writer(&core, &unknown, &[]);
+        let mut received = DerivativeManifest {
+            core: crate::cbor::from_slice(&signed_bytes).unwrap(),
+            device_sig: f.device.sign(&signed_bytes),
+            write_sig: f.write1.sign(&signed_bytes),
+        };
+        prop_assert_eq!(&received.signing_bytes(), &signed_bytes);
+        prop_assert_eq!(f.verify(&received, None), VerifyOutcome::Accept);
+        received.core.unknown.clear();
+        prop_assert_ne!(f.verify(&received, None), VerifyOutcome::Accept);
+    }
 }

@@ -105,3 +105,4 @@ Each invariant above has an automated test at the layer that owns it ([](/develo
 - **V6.** A client that sends a date other than the exported constant fails its platform's tests, and CI fails on a protocol-date literal in client source.
 - **V7.** An `UpgradeIntent` whose `deadline` exceeds the bound is refused.
 - **V8.** An `UpgradeIntent` for another album, by a revoked device, or (at a member) from another leaf than the proposer's is refused and leaves the album in normal operation.
+- **V9.** Each signed record that travels between builds (asset and derivative manifests, upgrade intents and lineages, album rosters, device directories, leaf bindings, epoch ledgers, group assertions, custody receipts, storage attestations, backup MANIFESTs) keeps the keys a newer writer added, nested records included, and verifies only with them.

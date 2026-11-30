@@ -30,9 +30,12 @@
 //! each with the same declared hashes in the same order. An attestation that answers a different
 //! question is not evidence about this one, however validly it is signed.
 
+use std::collections::BTreeMap;
+
+use ciborium::Value;
 use serde::{Deserialize, Serialize};
 
-use crate::cbor::{self, CanonicalError};
+use crate::cbor::{self, CanonicalError, OpenMap};
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{HybridSignature, HybridVerifyingKey};
 
@@ -49,7 +52,7 @@ pub const ATTESTATION_NONCE_LEN: usize = 32;
 pub type AttestationNonce = [u8; ATTESTATION_NONCE_LEN];
 
 /// One declared blob's verdict, as signed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AttestedBlob {
     /// The content address the client declared.
     pub hash: Hash32,
@@ -64,10 +67,32 @@ pub struct AttestedBlob {
     /// What a deep scan found — `intact`, `corrupt` or `rate_limited` — and absent when none ran.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deep: Option<String>,
+    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
+    /// over. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
+}
+
+// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
+impl Eq for AttestedBlob {}
+
+impl<'de> Deserialize<'de> for AttestedBlob {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("attested blob", d)?;
+        Ok(Self {
+            hash: m.take("hash")?,
+            role: m.take("role")?,
+            stored: m.take("stored")?,
+            indexed: m.take("indexed")?,
+            retrievable: m.take("retrievable")?,
+            deep: m.take_opt("deep")?,
+            unknown: m.into_unknown(),
+        })
+    }
 }
 
 /// One asset's verdict, as signed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AttestedAsset {
     /// The asset the client asked about.
     pub asset_id: String,
@@ -75,13 +100,32 @@ pub struct AttestedAsset {
     pub durable: bool,
     /// One entry per declared hash, in declaration order.
     pub blobs: Vec<AttestedBlob>,
+    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
+    /// over. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
+}
+
+// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
+impl Eq for AttestedAsset {}
+
+impl<'de> Deserialize<'de> for AttestedAsset {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("attested asset", d)?;
+        Ok(Self {
+            asset_id: m.take("asset_id")?,
+            durable: m.take("durable")?,
+            blobs: m.take("blobs")?,
+            unknown: m.into_unknown(),
+        })
+    }
 }
 
 /// The signed core of a [`StorageAttestation`] — every field the attestation key covers.
 ///
 /// Canonical CBOR with the manifest wire-presence discipline: an absent optional is an absent
 /// key, never a present `null`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StorageAttestationCore {
     /// Schema version ([`STORAGE_ATTESTATION_VERSION`]).
     pub version: String,
@@ -99,6 +143,31 @@ pub struct StorageAttestationCore {
     pub checked_at: String,
     /// One verdict per asset the client asked about, in request order.
     pub verdicts: Vec<AttestedAsset>,
+    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
+    /// over. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
+}
+
+// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
+impl Eq for StorageAttestationCore {}
+
+impl<'de> Deserialize<'de> for StorageAttestationCore {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("storage attestation core", d)?;
+        Ok(Self {
+            version: m.take("version")?,
+            server_id: m.take("server_id")?,
+            server_key_id: m.take("server_key_id")?,
+            account: m.take("account")?,
+            nonce: m
+                .take::<serde_bytes::ByteArray<ATTESTATION_NONCE_LEN>, _>("nonce")?
+                .into_array(),
+            checked_at: m.take("checked_at")?,
+            verdicts: m.take("verdicts")?,
+            unknown: m.into_unknown(),
+        })
+    }
 }
 
 impl StorageAttestationCore {

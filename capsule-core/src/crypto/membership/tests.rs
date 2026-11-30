@@ -1,4 +1,7 @@
+use proptest::prelude::*;
+
 use super::*;
+use crate::cbor::arbitrary::{from_newer_writer, unknown_keys};
 use crate::crypto::keys::{DeviceEntry, DirectoryCore};
 
 const OWNER: Uuid = Uuid::from_u128(0xA11CE);
@@ -49,12 +52,15 @@ fn roster() -> AlbumRoster {
             RosterMember {
                 user_id: BOB,
                 role: MemberRole::Writer,
+                unknown: Default::default(),
             },
             RosterMember {
                 user_id: CAROL,
                 role: MemberRole::Reader,
+                unknown: Default::default(),
             },
         ],
+        unknown: Default::default(),
     }
 }
 
@@ -159,4 +165,26 @@ fn roles_encode_as_their_snake_case_tokens() {
     let bytes = crate::cbor::to_canonical_vec(&MemberRole::Reader).expect("encodes");
     let value: ciborium::Value = ciborium::from_reader(bytes.as_slice()).expect("decodes");
     assert_eq!(value, ciborium::Value::Text("reader".into()));
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// A roster from a newer writer verifies over the keys it added, its members' included, and not
+    /// without them.
+    #[test]
+    fn a_roster_keeps_unknown_keys_under_the_signature(unknown in unknown_keys()) {
+        let signed_bytes = from_newer_writer(&roster(), &unknown, &["members"]);
+        let roster: AlbumRoster = crate::cbor::from_slice(&signed_bytes).unwrap();
+        prop_assert_eq!(&roster.signing_bytes().unwrap(), &signed_bytes);
+        let signed = SignedAlbumRoster { roster, attester_sig: dsk().sign(&signed_bytes) };
+        let directory = directory_for(OWNER, false);
+        prop_assert_eq!(signed.verify(&directory), Ok(()));
+        let mut stripped = signed.clone();
+        stripped.roster.unknown.clear();
+        prop_assert!(stripped.verify(&directory).is_err());
+        let mut stripped = signed;
+        stripped.roster.members[0].unknown.clear();
+        prop_assert!(stripped.verify(&directory).is_err());
+    }
 }

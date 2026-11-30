@@ -47,7 +47,7 @@ One row per scheme a user, a peer or stored data depends on. Not listed: peering
 | HKDF labels         | Each derivation      | `capsule-core::crypto::primitives`                         | `/v1` each               | Salt, input or output change      | R     | Distinctness only |
 | Blob header         | Blob layout          | Planned ([](/design/cryptography/encryption/#blob-header)) | 1                        | Layout, geometry or AAD change    | R     | Planned           |
 | Provenance record   | Record envelope      | `capsule-core::crypto::provenance::record`                 | 1                        | Field meaning change              | Q     | `golden_wire`     |
-| Asset manifest      | Signed core          | `capsule-core::crypto::provenance::manifest`               | `asset-manifest/v1`      | Non-additive change               | —     | Golden fixtures   |
+| Asset manifest      | Signed core          | `capsule-core::crypto::provenance::manifest`               | `asset-manifest/v1`      | Non-additive change               | Q     | Golden fixtures   |
 | Derivative manifest | Signed core          | `capsule-core::crypto::provenance::manifest`               | `derivative-manifest/v1` | Non-additive change               | R     | Unit              |
 | Sidecar             | Metadata map         | `capsule-core::sidecar::sidecar_v1`                        | 1                        | Non-additive change               | Q     | Unit              |
 | Album document      | Label record         | `capsule-core::sidecar::album_doc`                         | 1                        | Non-additive change               | Q     | Unit              |
@@ -55,7 +55,7 @@ One row per scheme a user, a peer or stored data depends on. Not listed: peering
 | LQIP                | Placeholder encoding | `capsule-core::lqip`                                       | 1                        | Any encoding change               | F     | Unit              |
 | Share metadata      | Share record         | `capsule-core::sharing`                                    | `share-metadata/v1`      | Non-additive change               | R     | Unit              |
 | Custody receipt     | Receipt              | `capsule-server::attestation`                              | `custody-receipt/v1`     | Non-additive change               | —     | Writer only       |
-| Storage attestation | Verdict              | `capsule-core::crypto::storage_attestation`                | `storage-attestation/v1` | Any change: unknown keys are lost | R     | Unit              |
+| Storage attestation | Verdict              | `capsule-core::crypto::storage_attestation`                | `storage-attestation/v1` | Non-additive change               | R     | Unit              |
 | Owner ledger        | Ledger entry         | `capsule-server::ledger`                                   | `owner-ledger/v1`        | New kind or field                 | R     | Conformance       |
 | Directory copy      | Ledger attachment    | `capsule-server::ledger::directory`                        | 1                        | Encoding change                   | R     | Unit              |
 | Backup artifact     | Portable archive     | `capsule-core::backup`                                     | 2                        | Required entry or crypto change   | R     | Unit              |

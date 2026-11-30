@@ -166,7 +166,9 @@ fn evidence_logs_ride_the_backup_and_restore_byte_for_byte() {
             asset_id: asset.to_string(),
             durable: true,
             blobs: Vec::new(),
+            unknown: Default::default(),
         }],
+        unknown: Default::default(),
     };
     let attestation = StorageAttestation {
         server_sig: server.sign(&core.signing_bytes()),

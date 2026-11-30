@@ -1,5 +1,8 @@
+use proptest::prelude::*;
+
 use super::*;
 use crate::ambient::testing::TestIds;
+use crate::cbor::arbitrary::{from_newer_writer, unknown_keys};
 
 fn dev(n: u128) -> Uuid {
     Uuid::from_u128(n)
@@ -91,6 +94,7 @@ fn merge_unions_hints_and_refuses_a_different_group() {
         vec![MemberHint {
             album_id: dev(0xA),
             home_server: "alice.tld".into(),
+            unknown: Default::default(),
         }],
     );
     let b = AlbumGroupAssertion::new(
@@ -101,6 +105,7 @@ fn merge_unions_hints_and_refuses_a_different_group() {
         vec![MemberHint {
             album_id: dev(0xB),
             home_server: "bob.tld".into(),
+            unknown: Default::default(),
         }],
     );
     assert!(a.merge(&b));
@@ -137,6 +142,7 @@ fn invite_seeds_a_joiner_assertion_with_siblings() {
         siblings: vec![MemberHint {
             album_id: creator_album,
             home_server: "creator.tld".into(),
+            unknown: Default::default(),
         }],
     };
     let own = dev(0x99);
@@ -392,4 +398,45 @@ fn empty_aggregate_is_well_formed() {
     assert_eq!(view.cover, None);
     assert_eq!(view.group_name, None);
     assert!(!view.partial);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(24))]
+
+    /// An assertion from a newer writer verifies over the keys it added, its hints' included, and
+    /// not without them; a merge keeps them.
+    #[test]
+    fn an_assertion_keeps_unknown_keys_under_the_signature(unknown in unknown_keys()) {
+        let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+        let hint = MemberHint {
+            album_id: dev(9),
+            home_server: "a.tld".into(),
+            unknown: BTreeMap::new(),
+        };
+        let plain = AlbumGroupAssertion::new(dev(7), "Trip", "2026-07-10T10:00:00Z", dev(1), vec![hint]);
+        let view: Value = cbor::from_slice(&plain.signing_bytes()).unwrap();
+        let signed_bytes = from_newer_writer(&view, &unknown, &["member_hint"]);
+        let signature: Value =
+            cbor::from_slice(&cbor::to_canonical_vec(&ik.sign(&signed_bytes)).unwrap()).unwrap();
+        let signed: Value = cbor::from_slice(&signed_bytes).unwrap();
+        let wire = from_newer_writer(
+            &signed,
+            &BTreeMap::from([("signature".to_owned(), signature)]),
+            &[],
+        );
+
+        let received: AlbumGroupAssertion = cbor::from_slice(&wire).unwrap();
+        prop_assert_eq!(&received.signing_bytes(), &signed_bytes);
+        prop_assert!(received.verify(&ik.verifying_key()));
+        prop_assert_eq!(cbor::to_canonical_vec(&received).unwrap(), wire);
+        let mut merged = plain;
+        prop_assert!(merged.merge(&received));
+        prop_assert_eq!(
+            merged.unknown.keys().collect::<Vec<_>>(),
+            unknown.keys().collect::<Vec<_>>()
+        );
+        let mut stripped = received;
+        stripped.unknown.clear();
+        prop_assert!(!stripped.verify(&ik.verifying_key()));
+    }
 }

@@ -43,6 +43,7 @@ async fn e2e_case_8_a_proposed_upgrade_quiesces_the_album_until_it_is_aborted() 
         proposer_user: a.user_id,
         proposer_device: a.proposer_id,
         deadline_secs: 300,
+        unknown: Default::default(),
     };
     let intent_id = intent.intent_id;
     let proposer_sig = a

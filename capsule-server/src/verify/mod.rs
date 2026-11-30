@@ -415,6 +415,7 @@ pub fn attested(
                         indexed: blob.indexed,
                         retrievable: blob.retrievable,
                         deep: blob.deep.map(|deep| deep.as_str().to_owned()),
+                        unknown: Default::default(),
                     })
                 })
                 .collect::<Result<Vec<_>, VerifyUnavailable>>()?;
@@ -422,6 +423,7 @@ pub fn attested(
                 asset_id: verdict.asset_id.to_string(),
                 durable: verdict.durable,
                 blobs,
+                unknown: Default::default(),
             })
         })
         .collect()

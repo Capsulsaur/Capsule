@@ -360,6 +360,7 @@ fn a_derivative_no_origin_signed_derivative_manifest_commits_to_is_refused() {
         model_version: None,
         generated_at: fixture.bundle.timestamp.clone(),
         prior_provenance_hash: None,
+        unknown: Default::default(),
     }
     .sign(&foreign, &foreign)
     .expect("signs");

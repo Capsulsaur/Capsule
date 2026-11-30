@@ -32,7 +32,7 @@ A derivative records which generator and parameters made it, so a client can tel
 - A tuple is **current**, **outdated** (known and lower) or **unknown** (this build does not list it). Comparison is only within one `(family, role, format)`. Unknown is never outdated: an older client never replaces a newer client's work.
 - `version` and `params` are constants beside the code they describe. A golden test per `(role, format)` pins the output of a fixture; changing the output without raising one of them fails it.
 - For `embedding`, `version` is the pipeline version and `model_id`/`model_version` keep their meaning ([](/design/ai/#embedding-provenance)).
-- `DerivativeCore` does not preserve unknown keys today, so the tuple and unknown-key preservation land together, before the [](/design/foundations/version-registry/#the-freeze).
+- `DerivativeCore` keeps unknown keys under both signatures, so the tuple is additive. It lands before the [](/design/foundations/version-registry/#the-freeze).
 - A manifest without the tuple is pre-freeze data. It reads as outdated.
 
 ## What Can Be Re-Optimised

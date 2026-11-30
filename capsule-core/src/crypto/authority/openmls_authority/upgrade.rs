@@ -142,6 +142,7 @@ impl OpenMlsAuthority {
             proposer_user: self.identity.user_id,
             proposer_device: self.identity.device_id,
             deadline_secs,
+            unknown: Default::default(),
         };
         let proposer_sig = self.identity.dsk.sign(&intent.signing_bytes()?);
         let signed = SignedUpgradeIntent {

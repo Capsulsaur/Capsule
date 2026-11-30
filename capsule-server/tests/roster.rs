@@ -454,6 +454,7 @@ async fn a_roster_attested_for_another_account_is_refused_even_by_the_owner() {
             attested_by_device: device(),
             attested_at: "2026-09-02T00:00:00Z".to_owned(),
             members: vec![],
+            unknown: Default::default(),
         }
     };
     let signed =

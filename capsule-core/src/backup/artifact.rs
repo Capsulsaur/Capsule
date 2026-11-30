@@ -33,6 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Read, Write};
 use std::sync::Arc;
 
+use ciborium::Value;
 use hmac::{Hmac, KeyInit as _, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
@@ -40,6 +41,7 @@ use uuid::Uuid;
 
 use super::{ARTIFACT_FORMAT_VERSION, BackupError};
 use crate::cbor;
+use crate::cbor::OpenMap;
 use crate::crypto::authority::{ReferenceAuthority, SignedEpochLedger};
 use crate::crypto::encryption::{blob_ciphertext_hash, decrypt_asset_vec, recover_file_key};
 use crate::crypto::hash::{self, Hash32};
@@ -218,15 +220,34 @@ pub struct BackupInput {
 }
 
 /// A manifest entry: a path and the SHA-256 + size of its content.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 struct EntryRef {
     path: String,
     hash: Hash32,
     size: u64,
+    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
+    /// over. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    unknown: BTreeMap<String, Value>,
+}
+
+// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
+impl Eq for EntryRef {}
+
+impl<'de> Deserialize<'de> for EntryRef {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("backup manifest entry", d)?;
+        Ok(Self {
+            path: m.take("path")?,
+            hash: m.take("hash")?,
+            size: m.take("size")?,
+            unknown: m.into_unknown(),
+        })
+    }
 }
 
 /// The signed core of the backup MANIFEST.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 struct ManifestCore {
     artifact_version: u16,
     crypto_suite_id: u16,
@@ -236,6 +257,30 @@ struct ManifestCore {
     source_library_version: String,
     entries: Vec<EntryRef>,
     provenance_heads: Vec<(Uuid, Hash32)>,
+    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
+    /// over. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    unknown: BTreeMap<String, Value>,
+}
+
+// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
+impl Eq for ManifestCore {}
+
+impl<'de> Deserialize<'de> for ManifestCore {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("backup manifest core", d)?;
+        Ok(Self {
+            artifact_version: m.take("artifact_version")?,
+            crypto_suite_id: m.take("crypto_suite_id")?,
+            min_protocol_version: m.take("min_protocol_version")?,
+            exporter_device: m.take("exporter_device")?,
+            export_timestamp: m.take("export_timestamp")?,
+            source_library_version: m.take("source_library_version")?,
+            entries: m.take("entries")?,
+            provenance_heads: m.take("provenance_heads")?,
+            unknown: m.into_unknown(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -588,6 +633,7 @@ fn export_inner(
         path: "keys/amk-ledger.cbor".into(),
         hash: hash::hash_bytes(&sealed_ledger),
         size: sealed_ledger.len() as u64,
+        unknown: Default::default(),
     });
 
     // Each included album's public authority, when the exporter holds one. Public data, so it
@@ -613,6 +659,7 @@ fn export_inner(
             path: path.clone(),
             hash: hash::hash_bytes(&data),
             size: data.len() as u64,
+            unknown: Default::default(),
         });
         payloads.push((path, Payload::Bytes(Cow::Owned(data))));
     }
@@ -630,6 +677,7 @@ fn export_inner(
             path: path.clone(),
             hash: hash::hash_bytes(&data),
             size: data.len() as u64,
+            unknown: Default::default(),
         });
         payloads.push((path, Payload::Bytes(Cow::Owned(data))));
     }
@@ -643,6 +691,7 @@ fn export_inner(
             path: ATTESTATION_KEY_PINS_ENTRY.into(),
             hash: hash::hash_bytes(data),
             size: data.len() as u64,
+            unknown: Default::default(),
         });
         payloads.push((
             ATTESTATION_KEY_PINS_ENTRY.into(),
@@ -664,6 +713,7 @@ fn export_inner(
             path: ct_path.clone(),
             hash: head.core.ciphertext_hash,
             size: a.ciphertext.size(),
+            unknown: Default::default(),
         });
         payloads.push((
             ct_path,
@@ -704,6 +754,7 @@ fn export_inner(
                 path: path.clone(),
                 hash: hash::hash_bytes(&data),
                 size: data.len() as u64,
+                unknown: Default::default(),
             });
             payloads.push((path, Payload::Bytes(data)));
         }
@@ -736,6 +787,7 @@ fn export_inner(
         source_library_version: input.source_library_version.clone(),
         entries,
         provenance_heads,
+        unknown: Default::default(),
     };
     let core_bytes = cbor::to_canonical_vec(&core).expect("manifest core serializes");
     let hmac = keys

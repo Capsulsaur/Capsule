@@ -33,10 +33,14 @@
 //! independent statement about its own view of the album, and a server that adjudicated it would
 //! be the single point the ceremony's *"hostile member sabotage"* defence exists to avoid.
 
+use std::collections::BTreeMap;
+
+use ciborium::Value;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::cbor::OpenMap;
 use crate::crypto::hash::Hash32;
 use crate::crypto::keys::{DeviceDirectory, HybridSignature};
 
@@ -65,7 +69,7 @@ pub const DEFAULT_UPGRADE_DEADLINE: jiff::SignedDuration = jiff::SignedDuration:
 
 /// The signed-over content of an upgrade proposal (versioning.md step 1). Every field is covered by
 /// the proposer's DSK hybrid signature in the enclosing [`SignedUpgradeIntent`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct UpgradeIntent {
     /// UUIDv7 idempotency key for the whole ceremony — a duplicate/contradictory proposal under a
     /// *different* id is rejected while one is in flight; a *replayed* one is a no-op.
@@ -89,6 +93,31 @@ pub struct UpgradeIntent {
     /// effective expiry is `received_at + deadline` on the **server's** trusted clock — see
     /// [`is_expired`](Self::is_expired); a member clock can neither extend nor shorten it.
     pub deadline_secs: u64,
+    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
+    /// over. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
+}
+
+// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
+impl Eq for UpgradeIntent {}
+
+impl<'de> Deserialize<'de> for UpgradeIntent {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("upgrade intent", d)?;
+        Ok(Self {
+            intent_id: m.take("intent_id")?,
+            album_id: m.take("album_id")?,
+            from_protocol_version: m.take("from_protocol_version")?,
+            to_protocol_version: m.take("to_protocol_version")?,
+            from_suite_id: m.take("from_suite_id")?,
+            to_suite_id: m.take("to_suite_id")?,
+            proposer_user: m.take("proposer_user")?,
+            proposer_device: m.take("proposer_device")?,
+            deadline_secs: m.take("deadline_secs")?,
+            unknown: m.into_unknown(),
+        })
+    }
 }
 
 impl UpgradeIntent {
@@ -169,7 +198,7 @@ impl SignedUpgradeIntent {
 
 /// The `upgraded_from` continuity pointer the fork's manifests carry — the normative link between
 /// the old album and its fork (never the MLS group name, which is an internal detail).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct UpgradeLineage {
     /// The album this fork was upgraded from.
     pub old_album_id: Uuid,
@@ -181,4 +210,28 @@ pub struct UpgradeLineage {
     pub from_suite_id: u16,
     /// The fork's `crypto_suite_id`.
     pub to_suite_id: u16,
+    /// Keys a newer writer added that this build does not know, preserved verbatim and signed
+    /// over. Empty (and so wire-absent) on everything this build writes.
+    #[serde(flatten)]
+    pub unknown: BTreeMap<String, Value>,
 }
+
+// `Value` holds floats, so it is only `PartialEq`; see `provenance::ManifestCore`.
+impl Eq for UpgradeLineage {}
+
+impl<'de> Deserialize<'de> for UpgradeLineage {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let mut m = OpenMap::deserialize("upgrade lineage", d)?;
+        Ok(Self {
+            old_album_id: m.take("old_album_id")?,
+            intent_id: m.take("intent_id")?,
+            frozen_state_hash: m.take("frozen_state_hash")?,
+            from_suite_id: m.take("from_suite_id")?,
+            to_suite_id: m.take("to_suite_id")?,
+            unknown: m.into_unknown(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

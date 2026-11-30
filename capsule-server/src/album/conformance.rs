@@ -81,6 +81,7 @@ fn quiescence(intent: u128, received_secs: i64, deadline_secs: u64) -> UpgradeQu
             proposer_user: Uuid::from_u128(0xA1),
             proposer_device: Uuid::from_u128(0xD1),
             deadline_secs,
+            unknown: Default::default(),
         },
         received_at: at(received_secs),
     }

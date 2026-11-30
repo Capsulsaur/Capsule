@@ -96,7 +96,9 @@ async fn share_with(owner: &Device, server: &Server, member: uuid::Uuid) {
         members: vec![RosterMember {
             user_id: member,
             role: MemberRole::Reader,
+            unknown: Default::default(),
         }],
+        unknown: Default::default(),
     };
     let signed = SignedAlbumRoster::sign(roster, &owner.proposer).expect("the roster signs");
     let published = AlbumClient::new(AlbumTransport::with_session(

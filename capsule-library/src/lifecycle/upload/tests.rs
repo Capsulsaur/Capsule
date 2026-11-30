@@ -596,6 +596,7 @@ fn signed_derivative_at_epoch(
         model_version: None,
         generated_at: "2026-09-02T00:00:00Z".into(),
         prior_provenance_hash: None,
+        unknown: Default::default(),
     }
     .sign(&device, &write)
     .expect("signing")

@@ -5630,8 +5630,10 @@ pub(crate) fn signed_roster(
             .map(|(user_id, role)| RosterMember {
                 user_id: Uuid::parse_str(user_id).expect("a member id is a uuid"),
                 role: *role,
+                unknown: Default::default(),
             })
             .collect(),
+        unknown: Default::default(),
     };
     let signed = SignedAlbumRoster::sign(roster, dsk).expect("a roster signs");
     base64::engine::general_purpose::STANDARD
@@ -5663,6 +5665,7 @@ pub(crate) fn signed_upgrade_intent(
         proposer_user: Uuid::parse_str(user().as_str()).expect("the seeded account id is a uuid"),
         proposer_device: device_id,
         deadline_secs,
+        unknown: Default::default(),
     };
     let proposer_sig = dsk.sign(&intent.signing_bytes().expect("an intent encodes"));
     capsule_core::cbor::to_canonical_vec(&SignedUpgradeIntent {

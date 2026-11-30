@@ -1059,6 +1059,7 @@ fn upgrade_forks_and_replays_stranded_writes() {
         frozen_state_hash: tomb.frozen_state_hash,
         from_suite_id: CRYPTO_SUITE_ID,
         to_suite_id: TARGET_SUITE,
+        unknown: Default::default(),
     };
     let mut fork_admin = OpenMlsAuthority::fork_upgrade(
         admin_dev.identity(),
@@ -1148,6 +1149,7 @@ fn tombstoned_album_refuses_writes_and_old_keys_do_not_verify_in_fork() {
         frozen_state_hash: tomb.frozen_state_hash,
         from_suite_id: CRYPTO_SUITE_ID,
         to_suite_id: CRYPTO_SUITE_ID,
+        unknown: Default::default(),
     };
     let fork_admin = OpenMlsAuthority::fork_upgrade(
         admin_dev.identity(),
@@ -1234,6 +1236,7 @@ fn upgrade_intent_signature_and_single_flight_are_enforced() {
         proposer_user: admin_dev.user_id,
         proposer_device: admin_dev.device_id,
         deadline_secs: 3600,
+        unknown: Default::default(),
     };
     let sig2 = admin_dev.dsk.sign(&intent2.signing_bytes().unwrap());
     let signed2 = SignedUpgradeIntent {
@@ -1276,6 +1279,7 @@ fn upgrade_intent_expiry_is_a_pure_clock_predicate() {
         proposer_user: Uuid::from_u128(1),
         proposer_device: Uuid::from_u128(2),
         deadline_secs: 7 * 24 * 3600,
+        unknown: Default::default(),
     };
     let received = jiff::Timestamp::from_second(1_760_000_000).unwrap();
     // One hour later: not expired.
@@ -1660,6 +1664,7 @@ fn e2e_case_8_album_upgrade_ceremony() {
         frozen_state_hash: tomb.frozen_state_hash,
         from_suite_id: CRYPTO_SUITE_ID,
         to_suite_id: CRYPTO_SUITE_ID,
+        unknown: Default::default(),
     };
     let mut fork_admin = OpenMlsAuthority::fork_upgrade(
         admin_dev.identity(),
