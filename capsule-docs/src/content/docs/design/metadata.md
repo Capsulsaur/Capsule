@@ -340,8 +340,8 @@ content key  = HKDF-SHA512(ikm = settings_key, salt = settings_doc_id || nonce, 
 - **Y6. Versioning.** Encoding is [](#canonical-cbor-encoding), with refuse-to-write when `max_known_settings_schema < settings_schema`, as for sidecars. A `SmartAlbumDefinition` with a newer `predicate_schema` is preserved verbatim and never evaluated or stripped.
 - **Y7. Merge.** Each mutation is a device-signed, sealed `(section, key, stamped value)` operation with the `prior_provenance_hash` link. Merge is field-wise LWW by position on the document's own operation chain, as in L2, with no cross-field invariants. The `ts` inside an operation is audit-only. The server sees only the header and ciphertext.
 
-- **Y8. Rotation.** A master-key rotation re-seals every live operation under the new `settings_key`, with a fresh nonce, **before** the old master key is dropped ([](/design/cryptography/keys/#key-rotation-and-revocation)).
-- **Y9. Sponsored accounts** hold no library-settings document until they are redesigned ([](/design/cryptography/keys/#delegatedsponsored-accounts)). An operation another device sealed under the old key and delivered after the rotation is opened with the old key, which the rotating device keeps until every device has acknowledged the new one, and is re-sealed on receipt.
+- **Y8. Rotation.** A master-key rotation re-seals every live operation under the new `settings_key`, with a fresh nonce, **before** the old master key is dropped ([](/design/cryptography/keys/#key-rotation-and-revocation)). An operation another device sealed under the old key and delivered after the rotation is opened with the old key, which the rotating device keeps until every device has acknowledged the new one, and is re-sealed on receipt.
+- **Y9. Sponsored accounts** hold no library-settings document until they are redesigned ([](/design/cryptography/keys/#delegatedsponsored-accounts)).
 
 ### Grouping Convergence (Requirement)
 
