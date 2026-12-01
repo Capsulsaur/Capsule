@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { handle, liveVersions } from './docs-router.mjs';
 
@@ -164,5 +167,39 @@ describe('liveVersions', () => {
             `${V01}/`,
             'https://docs-v0-2.capsule-22k.pages.dev/',
         ]);
+    });
+});
+
+/**
+ * Every script the Pages Function bundles, by path: `entry` and what it
+ * imports by relative path.
+ */
+function bundled(entry, found = new Map()) {
+    if (found.has(entry) || !/\.m?js$/.test(entry)) return found;
+    const source = readFileSync(entry, 'utf8');
+    found.set(entry, source);
+    for (const [, path] of source.matchAll(/\bfrom\s+'(\.[^']+)'/g)) {
+        bundled(resolve(dirname(entry), path), found);
+    }
+    return found;
+}
+
+describe('the bundled Pages Function', () => {
+    // Cloudflare bundles it with wrangler 3, not the one in package.json: an
+    // import attribute builds here and fails every deployment.
+    it('uses no import attribute', () => {
+        const entry = fileURLToPath(
+            new URL('../../functions/[[path]].js', import.meta.url),
+        );
+        const files = bundled(entry);
+        expect(files.size).toBeGreaterThanOrEqual(3);
+        const offending = [...files]
+            .filter(([, source]) =>
+                /\b(?:from|import)\s*['"][^'"]+['"]\s*(?:with|assert)\s*\{/.test(
+                    source,
+                ),
+            )
+            .map(([path]) => path);
+        expect(offending).toEqual([]);
     });
 });

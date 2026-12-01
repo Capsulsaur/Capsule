@@ -5,7 +5,10 @@
 // a tree that holds these Functions too, and production proxies to it with the
 // `/v/X.Y` prefix removed: routing there would redirect the proxied page back
 // into the proxy, forever.
-import recordedJson from '../../public/versions.json' with { type: 'json' };
+//
+// No import attribute on the JSON: Cloudflare Pages bundles the Functions with
+// its own wrangler 3, whose parser rejects `with { type: 'json' }`.
+import recordedJson from '../../public/versions.json';
 import {
     aliasHost,
     branchForVersion,
