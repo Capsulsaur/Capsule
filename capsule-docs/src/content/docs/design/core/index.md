@@ -2,9 +2,17 @@
 title: Core
 description: "The stateless Rust every client shares: cryptography, metadata and media"
 audit: none
+governs:
+  - capsule-core/src/lib.rs
+  - capsule-core/Cargo.toml
+  - capsule-core/src/ambient.rs
+  - capsule-core/src/ambient/**
+  - capsule-core/src/constants.rs
 ---
 
-`capsule-core` is stateless and does no I/O of its own. Every client links it, and the server links it without its client features.
+`capsule-core` is the code that every client shares and that decides what is valid: cryptography, metadata and media. It opens no file, socket or database. Two things keep it from being a pure function: it draws randomness from the operating system, and an MLS group it holds changes as it processes commits. Persisting that state is the caller's work.
+
+Every client links it. The server links it without the MLS and media features, and uses its key-free checks, so that client and server cannot disagree about what a valid object is. The browser build links it without MLS, because the MLS provider does not target it.
 
 <!-- map:start -->
 

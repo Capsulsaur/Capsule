@@ -1,36 +1,50 @@
 ---
 title: Metrics
-description: The metric catalogue for server and client, with units, labels, alert thresholds, the endpoint and the privacy rules
+description: The metric catalogue for server and client, with the privacy rules that bound it and the endpoint that serves it
 maturity: tentative
 audit: none
+governs:
+    - capsule-server/src/request_span.rs
+    - capsule-server/src/health
+    - capsule-server/src/routes/health.rs
+    - capsule-sdk/src/events.rs
 ---
 
-Every metric Capsule defines. **Where it lives:** server metrics in `capsule-server`, scraped; client metrics in `capsule-sdk` and `capsule-library`, read on the device. **Public surface:** the names below and one endpoint. **Status: Planned** ([#1389](https://github.com/Capsulsaurus/Capsule/issues/1389)); no metrics endpoint exists. Built today: the request span ([`capsule-server::request_span`](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-server/src/request_span.rs)), structured logs and the SDK's transfer events (`capsule-sdk::events`).
+An operator needs to know that uploads fail, a disk fills or a scrub found rot, before a user does. Metrics tell them, and they are also the easiest place to leak: a per-account counter is a diary. This page is the closed catalogue of what may be measured and the rules that keep it from describing anyone.
 
-**Defers to:** [](/development/performance/) (client timing definitions, benchmarks, no telemetry), [](/design/server/storage/failure-matrix/) (what a finding means and the command), [](/guides/self-hosting/#maintenance) (jobs).
+No metrics endpoint exists. Built today are the request span, structured logs, `/livez` and `/readyz`, and the SDK's transfer events.
+
+## Threat
+
+A metrics endpoint left reachable, a label that names a person, a series set that grows until it takes the server down. On a server with one user every counter is that user's activity, which no label rule can fix; that is why the endpoint is off by default and never public.
 
 ## Privacy Rules
 
-1. **No client metric leaves the device.** No telemetry, no push gateway, no third party. A user may export the page by hand ([](/design/clients/#developer-live-metrics)).
-2. **No per-subject label.** Never an account, device, session, asset, album, blob address, upload, link, peer, hostname, address, filename or User-Agent.
-3. **Closed label sets.** Every label is a compile-time enum or a route template. An unknown route is `<unmatched>`.
-4. **Bounded series.** At most 5,000 per process, asserted by a test; a label over its set is a build failure.
-5. **No content-derived value.** The server never decrypts to measure. Sizes are ciphertext sizes.
-6. **No small-population leak.** Gauges count the whole deployment. On a single-user server a counter is that user's activity, so the endpoint is private by default.
+:::rules[Privacy]{complete planned="#1389"}
+
+P1. No client metric leaves the device: no telemetry, no push gateway, no third party. A user may export the page by hand ([](/design/clients/#developer-live-metrics)).
+
+P2. No label names an account, device, session, asset, album, blob address, upload, link, peer, hostname, address, file name or User-Agent.
+
+P3. Every label is a compile-time enum or a route template; an unknown route is `<unmatched>`. A process has at most 5,000 series.
+
+P4. Nothing is derived from content. The server never decrypts to measure, and sizes are ciphertext sizes. Gauges count the whole deployment.
+
+:::
 
 ## Endpoint
 
-| Property | Contract                                                                                                                                  |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Format   | [OpenMetrics 1.0](https://github.com/prometheus/OpenMetrics/blob/main/specification/OpenMetrics.md) text                                  |
-| Listener | Separate: `METRICS_ADDR`, unset by default (no listener); never on the public listener or under `/v1`                                     |
-| Auth     | Loopback or Unix socket: none. Any other address **requires** `METRICS_TOKEN` (bearer, constant-time compare) or `serve` refuses to start |
-| TLS      | The operator's proxy                                                                                                                      |
-| Cost     | No query per scrape: gauges are sampled on a timer (60 s; blob-root totals from the last scrub). Scrape budget 50 ms, to measure          |
-| Jobs     | `gc`, `purge`, `scrub` and `rebuild` write their results to a job table that `serve` reads, so no gateway is needed                       |
-| Health   | `/livez` and `/readyz` ([](/guides/self-hosting/#container-image)), not metrics                                                           |
+:::rules[Endpoint]{complete planned="#1389"}
 
-Types: C counter, G gauge, H histogram. Histograms are fixed-bucket. "tm" is _to measure_: no threshold is set until a baseline exists. Prefix `capsule_` is omitted.
+E1. The format is [OpenMetrics 1.0](https://github.com/prometheus/OpenMetrics/blob/main/specification/OpenMetrics.md) text on a separate listener, unset by default and never on the public one.
+
+E2. Loopback and a Unix socket need no authentication. Any other address requires a bearer token, compared in constant time, or `serve` refuses to start. TLS is the operator's proxy.
+
+E3. A scrape runs no query: gauges are sampled on a timer. Maintenance commands write their results to a table that `serve` reads, so no gateway is needed.
+
+:::
+
+Types: C counter, G gauge, H histogram with fixed buckets. "tm" is _to measure_: no threshold is set until a baseline exists. The prefix `capsule_` is omitted. The tables below are closed.
 
 ## Server: Runtime
 
@@ -81,6 +95,8 @@ Types: C counter, G gauge, H histogram. Histograms are fixed-bucket. "tm" is _to
 
 ## Server: Storage and Efficiency
 
+`blob_root_degraded` and `blobs_lost` measure states the server does not have yet ([](/design/transfer/#f4), [](/design/transfer/#r2)).
+
 | Name                            | Type | Unit  | Labels                                     | SLI or alert                                                       |
 | ------------------------------- | ---- | ----- | ------------------------------------------ | ------------------------------------------------------------------ |
 | `blob_root_free_bytes`          | G    | bytes | —                                          | < reserve × 2: warn; < reserve: page                               |
@@ -100,7 +116,7 @@ Types: C counter, G gauge, H histogram. Histograms are fixed-bucket. "tm" is _to
 
 ## Server: Integrity and Compliance
 
-"Compliance" means checks that a promise in the design holds, not regulation.
+"Compliance" means checks that a promise in the design holds, not regulation. `ledger_unsigned_entries` waits on signed checkpoints ([](/design/filesystem/ledger/#l2)).
 
 | Name                                 | Type | Unit  | Labels                                       | SLI or alert                                                                 |
 | ------------------------------------ | ---- | ----- | -------------------------------------------- | ---------------------------------------------------------------------------- |
@@ -128,7 +144,7 @@ Read through the diagnostics snapshot and `--json`. Never scraped or uploaded. L
 
 | Name                                     | Type | Unit  | Labels             | Target                                                                  |
 | ---------------------------------------- | ---- | ----- | ------------------ | ----------------------------------------------------------------------- |
-| Chain timings                            | H    | s     | `format`           | [](/development/performance/#upload-to-preview-chain) owns them         |
+| Chain timings                            | H    | s     | `format`           | [](/development/performance/) owns them         |
 | `import_assets_total`                    | C    | 1     | `outcome`          | Failed share; tm                                                        |
 | `import_stage_seconds`                   | H    | s     | `stage`, `format`  | tm                                                                      |
 | `derivatives_deferred`                   | G    | 1     | `reason`           | —                                                                       |
@@ -161,14 +177,8 @@ Uptime is measured from outside. A process cannot report its own absence.
 
 ## Validation
 
-- **Catalogue (unit).** The registry's names, types, units and labels equal this page's tables; a drift fails.
-- **Cardinality (unit).** Random requests, ids and headers never create a series outside the closed sets.
-- **No subject (property).** No planted id, address, filename or User-Agent appears in the output.
-- **Refusal (unit).** A non-loopback listener with no token refuses to start.
-- **No upload (E2E).** A client session opens no connection other than to its configured servers.
+Nothing to test yet. With [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389): the registry equals these tables; random requests and ids create no series outside the closed sets; no planted id, address or file name appears in the output; a non-loopback listener with no token refuses to start; and a client session opens no connection beyond its configured servers.
 
-## Open Decisions
+## Gaps
 
-1. Pull endpoint (proposed), or an OTLP push exporter. Push needs an outbound destination and more configuration.
-2. `backup` success is an operator-written job marker; Capsule cannot observe the backup itself.
-3. Whether account and asset totals are exposed at all on a single-user server.
+The whole page, with three open decisions (a pull endpoint or an OTLP exporter, the operator's backup marker, and whether totals are exposed at all on a single-user server): [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).

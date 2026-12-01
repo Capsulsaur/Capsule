@@ -2,9 +2,27 @@
 title: Versioning
 description: Update and versioning policy for servers and apps, and the invariants that stop any client and any server from corrupting each other's data
 audit: none
+governs:
+  - capsule-core/src/crypto/primitives.rs
+  - capsule-core/src/crypto/upgrade.rs
+  - capsule-core/src/crypto/authority/openmls_authority/upgrade.rs
+  - capsule-core/src/validation/protocol.rs
+  - capsule-server/src/negotiation.rs
+  - capsule-server/src/upload/policy.rs
+  - capsule-server/src/album/**
+  - capsule-sdk/src/net/negotiation.rs
+  - capsule-sdk/src/upgrade.rs
+  - capsule-library/src/db/**
+  - capsule-cli/src/db/**
 ---
 
 Any server may meet any client: an app months older than its server, a server older than a freshly updated app, a federated peer on code Capsule never shipped. Both sides hold data the other cannot recreate: the client its keys and unsynced edits, the server the only copy of uploaded ciphertext. This page fixes the rules that keep every pairing safe: **reads stay compatible forever, writes fail closed, and nothing is ever dropped to resolve a mismatch.**
+
+## Failure it answers
+
+The dangerous mismatch is not the one that fails. It is the one that half succeeds: an old client reads a newer record, drops the field it does not know, signs what is left and uploads it. Every signature verifies and a user's data is gone. The other direction is as bad: a migration that resets what it cannot read. So the rules below prefer a refused write to a clever one, everywhere.
+
+Two limits are admitted here. Unknown keys nested inside a known sidecar value do not survive today ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)), and registers still order writes by device clocks ([](/design/threat-model/risks/#r12)), so invariants 2 and 6 hold only in part.
 
 ## System Invariants
 
@@ -22,48 +40,79 @@ Every client and server implementation, of any version, MUST uphold these. Toget
 
 ## Version Identifiers
 
-| Identifier                        | Carried on                                           | Owner                                                       |
-| --------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------- |
-| `protocol_version` (`YYYY-MM-DD`) | every request, every album pin                       | [](/design/threat-model/validation/#universal-headers)      |
-| `crypto_suite_id`                 | every manifest and metadata blob                     | [](/design/cryptography/primitives/#versioning-identifiers) |
-| `sidecar_schema`                  | every sidecar, key 0                                 | [](/design/metadata/#schema-versioning-rules)               |
-| provenance record version         | every provenance record, leading field               | [](/design/cryptography/provenance/)                        |
-| client build (semver)             | `X-Capsule-Min-Client-Build` floor in every response | [](/design/threat-model/validation/#universal-headers)      |
-| catalog `PRAGMA user_version`     | the client's SQLite catalog                          | [](#client-catalog-migration)                               |
-| server schema migrations          | PostgreSQL `seaql_migrations`                        | [](/design/filesystem/server/)                              |
+Three values decide whether two builds may write to each other: the protocol date (`protocol_version`), the crypto suite (`crypto_suite_id`) and the sidecar schema (`sidecar_schema`). Every other version in the system, with its value, its bump rule and what a reader does with a newer one, is in [](/design/foundations/version-registry/).
 
 ### Protocol Version Source
 
-- **P1.** The protocol date a build speaks is one constant, `PROTOCOL_VERSION` in `capsule-core::crypto::primitives`. Every client and every test that means "this build's protocol" reads it from there.
-- **P2. Exported, never restated.** The core exports it over UniFFI and over wasm (`capsule-wasm`), so Swift, Kotlin and the web client read the value instead of typing it. No client source holds a protocol date literal. Test fixtures that pin a historical date are the one exception.
-- **P3. Never a parameter.** No API takes the protocol date as an argument. The transport sets `X-Capsule-Protocol` from the constant on every request, generated and hand-written alike. A per-call or per-client argument would let one binary send two dates, which invariant 8 forbids.
-- **P4. Checked in CI.** A gate fails on a protocol-date literal in client source outside fixtures. Each client's tests assert that the header it sends equals the exported constant.
+The protocol date is a promise about semantics. Two copies of it in one binary are two promises, and the second one drifts on the next bump.
+
+:::rules[One source for the protocol date]{complete}
+
+P1. The protocol date a build speaks is one constant in the core. Every client, and every test that means "this build's protocol", reads it from there.
+
+P2 (planned #1471). The core exports it over UniFFI and wasm, so Swift, Kotlin and the web client read the value. No client source holds a protocol-date literal. Fixtures that pin a historical date are the one exception.
+
+P3 (planned #1471). No API takes the protocol date as an argument. The transport sets `X-Capsule-Protocol` from the constant on every request, so no binary can send two dates (invariant 8).
+
+P4 (planned #1471). CI fails on a protocol-date literal in client source outside fixtures, and each client's tests assert that the header it sends equals the constant.
+
+:::
+
+::source{file="capsule-core/src/crypto/primitives.rs" symbol="PROTOCOL_VERSION"}
 
 ## Update Policy
 
-- **U1. Servers update first.** A server release accepts a closed window `[Min, Max]` of `protocol_version` values and advertises it on every response. The window MUST include every version spoken by an app release still inside its support period, so a staggered app rollout never strands a user. A version leaves the window only through the deprecation policy ([](/design/threat-model/schema-rules/#min-supported-client-deprecation-policy)): announced ahead, after which writes from it are refused with `426` and reads keep working.
-- **U2. Apps stay lenient.** A native app must work against any server whose window contains its version, and treats every unknown response field as preserved data, not an error. It refuses to write, and tells the user to update, when the server answers `426` or advertises a minimum client build above its own. The web client ([](/design/clients/)) is the one exception: it is served by its own server and assumes that server's exact version.
-- **U3. Server upgrades are forward-only.** Migrations run before `serve` (which refuses an unmigrated schema), never downgrade, and are preceded by a backup. A failed migration means restoring the backup, never rolling back and continuing.
-- **U4. Compatibility is checked on every request.** The server gates every request against its window and answers every response with it. The client latches the window each response advertises, per origin, and refuses a write the latched window already refuses before it leaves, with the same typed upgrade error a server `426` produces. Neither side soft-degrades: a write outside the window fails loudly, and both sides agree on `protocol_version`, `crypto_suite_id` and `sidecar_schema` for every operation that proceeds.
+A server accepts a closed window `[Min, Max]` of protocol dates and says so on every response. The window is compared with the date a request, a manifest or a pulled entry declares, and never with a clock. The shipped `Max` is therefore not an expiry date: the day it names passes without effect. What it does mean is that a client built to a later protocol date is refused writes until the operator, or a server release, raises `Max`.
+
+::source{file="capsule-server/src/upload/policy.rs" symbol="DEFAULT_PROTOCOL_MAX"}
+
+::source{file="capsule-core/src/validation/protocol.rs" symbol="protocol_gate"}
+
+:::rules[Servers and apps]{complete}
+
+U1. Servers update first. The window includes every version spoken by an app release inside its support period, so a staggered rollout strands nobody. A version leaves only through the [](/design/threat-model/schema-rules/#min-supported-client-deprecation-policy): writes from it are then refused with `426` and reads keep working.
+
+U2. A native app works against any server whose window contains its version, and keeps an unknown response field rather than failing on it. It refuses to write, and tells the user to update, when the server answers `426` or advertises a minimum client build above its own. The web client is the exception: its own server serves it, and it assumes that server's version ([](/design/clients/#web-client)).
+
+U3. Server upgrades are forward-only. Migrations run before `serve`, which refuses an unmigrated schema, and are preceded by a backup. A failed migration means restoring the backup, never rolling back and continuing.
+
+U4. Compatibility is checked on every request. The server gates each one against its window and answers with the window. The client remembers it per origin and refuses a write it already knows will be refused, with the same typed error. Neither side degrades softly.
+
+:::
 
 ## Client Catalog Migration
 
-- **C1.** The client catalog is the library as the user experiences it, so it carries the server schema's obligation: a **forward-only stepwise migrator keyed on `PRAGMA user_version`**, one step per version, no downgrade.
-- **C2.** Rebuilding from sidecars is the repair path for a known-inconsistent index ([](/design/filesystem/maintenance/#repair)), not a migration strategy: it can only return what the sidecars carry.
-- **C3.** The derived cache (thumbnails, previews) is dropped and regenerated instead of migrated.
-- **C4.** A catalog stamped **above** the binary's version is refused with an error naming both versions and left byte-for-byte untouched (invariant 5). An older binary writing to it would fill columns it does not know are authoritative; refusing costs the user an update.
-- **C5.** The CLI's own database, `capsule.sqlite` (the sync store and peering's directory floor and tombstones), follows the same rule with its own `user_version` migrator. A copy written by an earlier sea-orm build is adopted in place, in one transaction, and one listing a migration this build does not know is refused untouched rather than recreated, so peering state is never discarded.
+The client catalog is the library as the user sees it, so it carries the same duty as the server's schema.
+
+:::rules[Catalogs]{complete}
+
+C1. The catalog has a forward-only, stepwise migrator keyed on SQLite's `user_version`: one step per version, no downgrade.
+
+C2. Rebuilding from sidecars repairs an index known to be wrong ([](/design/filesystem/maintenance/#repair)). It is not a migration, because it returns only what the sidecars carry. Thumbnails and previews are dropped and made again instead of migrated.
+
+C3. A catalog stamped above the binary's version is refused with an error naming both versions, and left byte for byte untouched (invariant 5). An older binary writing to it would fill columns it does not know are authoritative.
+
+C4. The CLI's own database (the sync store, and peering's directory floor and tombstones) follows C1 and C3 with its own version. A copy an earlier build wrote is adopted in place in one transaction, and one that lists an unknown migration is refused untouched, so peering state is never discarded.
+
+:::
 
 ## Album Protocol Version Pinning
 
-- **A1.** Each album declares a `protocol_version` at creation, immutable for its lifetime, and every event in it must conform. A faulty implementation of a newer version can therefore only corrupt albums of that version, which matters most under [](/design/federation/).
-- **A2.** A client below the server's `Min` cannot write to any album.
-- **A3.** A client below an album's pin cannot write to that album, even if the server still accepts its version elsewhere.
-- **A4.** Reads are never affected by either rule.
+An album is the unit of damage. Pinning it to one version means a faulty implementation of a newer one can corrupt only albums of that version, which matters most under [](/design/federation/), where the other implementation may not be ours.
+
+:::rules[Pinning]{complete}
+
+A1. An album declares a protocol version when it is created. It never changes, and every event in the album conforms to it.
+
+A2. A client below the server's `Min` writes to no album, and one below an album's pin does not write to that album, even where the server accepts its version elsewhere.
+
+A3. Reads are affected by neither.
+
+:::
 
 ## Album Upgrade Ceremony
 
-- **E1.** An album moves to a newer version by **tombstone plus fork**: the old album freezes, a new album at the target version is forked from its frozen state, and members move over. It is atomic per client and resumable, and every step is keyed by an `intent_id` (UUIDv7) so a retried or contradictory proposal can never produce two forks.
+An album moves to a newer version by tombstone and fork: the old one freezes, a new one at the target version is forked from its frozen state, and members move over. The steps are atomic per client and resumable.
 
 ```mermaid title="Album upgrade ceremony"
 stateDiagram-v2
@@ -78,7 +127,7 @@ stateDiagram-v2
     Frozen --> Active: AlbumTombstone commit,<br/>queued v_old writes replayed
 ```
 
-1. **Propose.** One of the album owner's devices sends `UpgradeIntent { album_id, from_version, to_version, intent_id, proposer_device, deadline }`, signed by its device key, under the owner's session. A member and the server each refuse an intent whose `album_id` is not the album it was sent to, or whose proposer is revoked in the device directory; a member also refuses one whose MLS sender leaf is not the proposer's. `deadline` is a duration of at most 7 days, and the server refuses a longer one. Expiry is measured on the server's clock. Only one intent may be live per album. Any of the owner's devices that holds the live `intent_id` can abort it, so one compromised device cannot hold an album read-only past an abort by another.
+1. **Propose.** One of the album owner's devices sends `UpgradeIntent { album_id, from_version, to_version, intent_id, proposer_device, deadline }`, signed by its device key, under the owner's session. A member and the server each refuse an intent whose `album_id` is not the album it was sent to, or whose proposer is revoked in the device directory; a member also refuses one whose MLS sender leaf is not the proposer's. `deadline` is a duration (E4). Expiry is measured on the server's clock. Only one intent may be live per album. Any of the owner's devices that holds the live `intent_id` can abort it, so one compromised device cannot hold an album read-only past an abort by another.
 2. **Quiesce.** Members queue new writes locally, flagged with the `intent_id`. The server refuses writes that do not name the live `intent_id` (`409 error.upload.album_quiescing`).
 3. **Drain.** The ceremony waits until no upload session against the album is in flight. On expiry it aborts by absence of state, and queued writes return to the old album.
 4. **Tombstone.** The proposing device commits `AlbumTombstone { intent_id, frozen_state_hash }`, a hash over the album's members, accepted manifests and provenance head. Every member recomputes it; a mismatch aborts the upgrade for that member.
@@ -86,23 +135,49 @@ stateDiagram-v2
 6. **Replay.** Each member re-encodes its queued writes for `to_version` and replays them.
 7. **Resume.** A client that crashed mid-ceremony reads its local pending state and the album's phase from the server and continues from there.
 
-- **E2.** The server does only what clients cannot do themselves: verifying the proposer against the account's device directory ([](/design/cryptography/keys/#device-directory)), the expiry clock, the write filter and the drain count (upgrade routes in [](/reference/api/albums/)). It never judges `frozen_state_hash`, which is each member's independent statement about its own view.
 
-## Known Gaps
+:::rules[Upgrade ceremony]{complete}
 
-- **The protocol date is restated.** The web client (`capsule-web/src/lib/api.ts`) and the Android app (`ServerSessions.kt`) type the literal. Neither UniFFI nor wasm exports the constant. The FFI client constructor and every generated gated operation take the date as an argument, and the hand-written upload path sends the constructor's value rather than the constant's. No CI gate compares them ([#1471](https://github.com/Capsulsaurus/Capsule/issues/1471)).
-- **The upgrade deadline is unbounded.** The server accepts any `deadline` ([#1472](https://github.com/Capsulsaurus/Capsule/issues/1472)).
+E1. Every step is keyed by an `intent_id` (UUIDv7), so a retried or contradictory proposal never produces two forks. One intent is live per album.
+
+E2. The server and every member refuse an intent whose `album_id` is another album's or whose proposer is revoked. A member also refuses one whose MLS sender leaf is not the proposer's.
+
+E3. The server does only what clients cannot: it checks the proposer against the account's device directory, runs the expiry clock, filters writes and counts the drain. It never judges `frozen_state_hash`, which is each member's own statement about its own view.
+
+E4 (planned #1472). The deadline is at most 7 days and the server refuses a longer one, so one device cannot hold an album read-only past it.
+
+:::
+
+The routes are in [](/reference/api/albums/). Production albums do not run on MLS yet ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)), so the member half of the ceremony is exercised by tests only.
+
+## Failure handling
+
+| Failure                                   | What happens                                                          |
+| ----------------------------------------- | --------------------------------------------------------------------- |
+| Request outside the window                | `426` on a write, served on a read                                    |
+| Record newer than the reader              | Kept verbatim, not applied; resumes after an update                   |
+| Catalog newer than the binary             | Refused untouched, both versions named                                |
+| Server migration fails                    | The operator restores the backup                                      |
+| Ceremony expires or is abandoned          | Aborts by absence of state; queued writes return to the old album     |
+| Client crashes after the tombstone        | Reads the phase from the server and continues; no second fork         |
+| A member computes another frozen state    | The upgrade aborts for that member, with no queued write lost         |
 
 ## Validation
 
-Each invariant above has an automated test at the layer that owns it ([](/development/testing/)). The version-specific ones:
+Not every invariant has a test that could prove it. These are the ones that exist for the rules of this page:
 
-- **V1.** A request outside the window is refused with `426` on every write route class and admitted on a read, and the client surfaces one typed upgrade error.
-- **V2.** Golden records and wire messages from every released protocol version still decode, verify and round-trip byte-identically, unknown fields included.
-- **V3.** An older reader handed a newer record stores it verbatim and refuses to apply or modify it.
-- **V4.** A catalog at every historical `user_version` migrates to the current one; a newer catalog is refused untouched.
-- **V5.** The upgrade ceremony survives a crash after the tombstone without a second fork, and a divergent member aborts it cleanly with no queued write lost.
-- **V6.** A client that sends a date other than the exported constant fails its platform's tests, and CI fails on a protocol-date literal in client source.
-- **V7.** An `UpgradeIntent` whose `deadline` exceeds the bound is refused.
-- **V8.** An `UpgradeIntent` for another album, by a revoked device, or (at a member) from another leaf than the proposer's is refused and leaves the album in normal operation.
-- **V9.** Each signed record that travels between builds (asset and derivative manifests, upgrade intents and lineages, album rosters, device directories, leaf bindings, epoch ledgers, group assertions, custody receipts, storage attestations, backup MANIFESTs) keeps the keys a newer writer added, nested records included, and verifies only with them.
+- Window: `capsule-e2e/tests/protocol_contract.rs::e2e_case_9_a_server_outside_this_builds_window_refuses_writes_with_426`, `capsule-e2e/tests/protocol_contract.rs::e2e_case_9_reads_at_an_old_protocol_succeed_and_carry_the_window`, `capsule-server/src/negotiation/tests.rs::a_protocol_outside_the_window_is_426_on_a_write_and_admitted_on_a_read`, `capsule-sdk/src/net/negotiation/tests.rs::the_latch_refuses_writes_and_never_reads`, `capsule-server/src/upload/policy/tests.rs::the_default_window_admits_the_protocol_version_core_speaks`.
+- Old records: `capsule-e2e/tests/golden_wire.rs::golden_records_decode_verify_and_round_trip_byte_identically` and `golden_directory_and_receipt_from_a_newer_writer_keep_their_unknown_fields` in the same file.
+- Newer records: `capsule-e2e/tests/golden_wire.rs::a_golden_record_from_a_newer_writer_is_refused_not_misread`, `capsule-core/tests/provenance_forward_compat.rs::a_record_from_a_future_writer_verifies_and_round_trips_byte_identically`.
+- Unknown keys, nested records included, must survive under the signature of every record that travels between builds: asset and derivative manifests, upgrade intents and lineages, album rosters, device directories, leaf bindings, epoch ledgers, group assertions, custody receipts, storage attestations and backup manifests. Tests for some of them: `capsule-core/tests/codec_properties.rs::sidecar_unknown_fields_survive_a_re_sign`, `capsule-core/src/crypto/upgrade/tests.rs::an_intent_keeps_unknown_keys_under_the_signature`, `capsule-core/src/crypto/authority/openmls_authority/identity/tests.rs::a_leaf_binding_keeps_unknown_keys_under_the_signature`, `capsule-core/src/crypto/keys/directory/tests.rs::a_directory_from_a_newer_writer_keeps_its_unknown_keys_under_the_signature`.
+- Catalogs: `capsule-library/src/db/migrate/tests.rs::migrating_from_each_historical_version_reaches_the_current_version` and `refusal_leaves_the_catalog_untouched`; `capsule-cli/src/db/migrate/tests.rs::a_newer_database_is_refused_untouched`.
+- Ceremony: `capsule-core/src/crypto/authority/openmls_authority/tests.rs::upgrade_idempotency_no_second_fork_after_resume`, `upgrade_aborts_on_divergent_frozen_state`, `an_upgrade_intent_is_bound_to_its_album` and `an_upgrade_intent_is_accepted_only_from_its_proposers_leaf`; `capsule-server/tests/upgrade.rs::an_intent_by_a_revoked_device_is_refused`.
+
+Not tested: the header each client sends against the constant, on every platform, and the deadline bound.
+
+## Known Gaps
+
+- The web client and the Android app type the protocol date, the FFI constructor takes it as an argument, and no gate compares them ([#1471](https://github.com/Capsulsaurus/Capsule/issues/1471)).
+- The upgrade deadline is unbounded ([#1472](https://github.com/Capsulsaurus/Capsule/issues/1472)).
+- Nested unknown sidecar keys are dropped or refused, against invariant 2 ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)).
+- Albums do not run on MLS in production ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).

@@ -8,7 +8,7 @@ governs:
   - capsule-core/tests/**
   - capsule-core/fuzz/**
   - capsule-server/fuzz/**
-  - capsule-cli/tests/**
+  - capsule-cli/**
   - capsule-test-postgres/**
   - xtask/src/test_layout.rs
   - .config/nextest.toml

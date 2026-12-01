@@ -1,120 +1,187 @@
 ---
 title: Web Upload
-description: Browser-based guest drops — upload-link provisioning, the sealed drop format, and adoption into the library
+description: Guest drops through a browser — upload links, the sealed drop, the inbox and adoption into the library
 audit: none
+governs:
+  - capsule-core/src/drop
+  - capsule-server/src/drop
+  - capsule-server/src/routes/drop.rs
+  - capsule-library/src/lifecycle/drops.rs
+  - capsule-web/src/lib/drop-seal.ts
+  - capsule-web/src/lib/drop-upload.ts
+  - capsule-web/src/lib/drop-fragment.ts
 ---
 
-Web upload lets a guest with no Capsule account, the non-registered account class ([](/design/authentication/#account-types)) using the browser _web client_, send assets to a user. The guest holds no album key or MLS membership and cannot sign, so it never writes into the library:
+A guest without an account wants to give a user photos through a browser. The guest holds no album key, belongs to no group and cannot sign, so nothing the guest sends may become part of the library by itself. The guest seals files to a key in the link, they wait in the user's inbox, and they become assets only when the user **adopts** them on a trusted client.
 
-1. the user **provisions an upload link**;
-2. the guest's browser **encrypts each asset and seals its key to the link's Drop Key**;
-3. the sealed bytes land in the user's **staging inbox**;
-4. nothing becomes a library asset until the user **adopts it on a native client**, which authors the provenance.
+## Threat
 
-This doc owns the upload-link capability, the drop wire object and the adoption transition. [](/design/cryptography/keys/#non-registered-accounts) owns the Drop Key and its escrow, [](/design/cryptography/encryption/#asset-key-derivation) the key rewrap, and [](/design/cryptography/provenance/#asset-manifest) `key_mode`/`wrapped_file_key`. Endpoints and error codes are in [](/reference/api/drops/), emitted by [`capsule-server/src/routes/drop.rs`](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-server/src/routes/drop.rs).
+The server must not read what guests send. A guest must not read the library or write into it. A leaked link must cost no more than some space. The files themselves are hostile input.
+
+**The bound on the first of these:** the guest's browser runs code the server serves, and that code sees the plaintext. Server-blindness holds against a server that serves honest code, exactly as for [share links](/design/share-links/).
+
+The feature has four further limits today:
+
+- **A link with a passphrase refuses every honest guest**, because the browser and the server encode the proof differently ([#1371](https://github.com/Capsulsaurus/Capsule/issues/1371)). The proof is also static, so a captured one could be replayed ([#1473](https://github.com/Capsulsaurus/Capsule/issues/1473)), and no native client provisions a passphrase.
+- **The garbage collector does not know the inbox.** A drop that waits longer than the grace window can be deleted before it is reviewed ([#1366](https://github.com/Capsulsaurus/Capsule/issues/1366)).
+- No client offers review and adoption. Only tests adopt a drop ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)), and adoption holds the whole drop in memory ([#1474](https://github.com/Capsulsaurus/Capsule/issues/1474)).
+- The key wrap does not bind the descriptor it belongs to ([#1511](https://github.com/Capsulsaurus/Capsule/issues/1511)).
 
 ## Two Confidentiality Properties
 
-1. **T1. Server-blind.** The server stores only ciphertext and a KEM-encapsulated key it cannot open. The Drop Key public half reaches the guest in the link's **URL fragment**, which browsers never transmit, so the server cannot substitute a key it controls.
-2. **T2. Contribute-only.** The guest holds only the public Drop Key half, with no AMK, device key or write-tier key. It cannot read the library, other guests' drops or the album's contents.
+A drop is **server-blind**: the server stores ciphertext and a key encapsulated to a public key that reaches the guest in the fragment of the link. Browsers do not transmit the fragment, so the server cannot substitute a key it controls. A drop is **contribute-only**: the guest holds only the public half of the drop key. It cannot read the library, other guests' drops or its own drop after sending it.
 
-- **T3.** Server-blindness has the bound every browser surface has: the guest's browser runs code the server serves, and that code reads the fragment and sees the plaintext.
-- **T4.** Both properties hold against a server that serves honest code, as [](/design/share-links/#security-contract) states for share links, and an installed native client opens upload links itself.
+```mermaid title="Life of a drop"
+flowchart LR
+    P[Provision link] --> G[Guest seals in the browser]
+    G --> U[Upload under the link]
+    U --> I[Inbox]
+    I -->|owner discards| X[Gone]
+    I -->|claim| A[Adopting]
+    A -->|asset written| L[Library]
+    A -->|refused| I
+```
 
-## Scope
+The link a person opens is `https://server.tld/u/{opaque_id}#{drop_pubkey}`, served by the web client. The web client calls the API under `/d/{opaque_id}`.
 
-- **S1.** In v1: link provisioning with per-link caps (expiry, cumulative bytes, file count, per-file size, single- or multi-use) and revocation; browser drop upload of originals; a per-user inbox charged to the provisioning user's quota; adopt-in-place; discard.
-- **S2.** Not in v1: guest-produced derivatives, metadata or provenance (the adopter produces them); guest read-back; adoption by anyone but the provisioning user (the Drop Key is escrowed only under their hierarchy); writable share links ([](/design/share-links/)).
+In v1 a guest sends originals. Guest-made derivatives or metadata, reading back, and adoption by anyone but the link's owner are out of scope.
 
 ## Security Contract
 
-- **C1. Link format.** `https://server.tld/u/{opaque_id}#{drop_pubkey}`.
-- **C2.** `{opaque_id}` follows the share-link opaque-id rule of [](/design/share-links/#security-contract), and `{drop_pubkey}` rides the fragment.
-- **C3. Drops never enter the library.** A drop lives only in the provisioning user's inbox, never on any sync feed ([](/design/sync/#discovering-what-changed)), and is served only to that user's devices.
-- **C4.** A drop carries no `AssetManifest` and never reaches `verify_asset` ([](/design/cryptography/keys/#write-authorization)).
-- **C5.** Library state is reachable only through adoption by a trusted client.
-- **C6. Per-link caps are enforced server-side at drop-session creation**, decided and reserved in one store operation so concurrent guests cannot both take the last slot.
-- **C7.** A leaked link is bounded to wasted quota and inbox space.
-- **C8. Quota is charged to the link owner at drop-session creation**, the single enforcement point ([](/design/quota/#enforcement-points)).
-- **C9. Probing reveals nothing.** An unknown, expired, revoked or spent link and an unknown session all return one indistinguishable `404`, never `410`.
-- **C10.** A cumulative cap on a live link is the distinct `409 error.drop.cap_exhausted`, because the guest holds a real link and needs a new one.
-- **C11. Rate limits.** Drop-session creation is limited per source IP, then per `{opaque_id}` ([](/design/authorization/#rate-limits); `429 error.drop.rate_limited`), before the link is resolved, failing closed.
-- **C12.** The source is resolved as [](/design/share-links/#security-contract) resolves it.
-- **C13. An optional passphrase gates the write, not confidentiality.** The link record stores an Argon2id verifier ([](/design/cryptography/primitives/#password-based-kdf)), and the guest's browser derives the same value from the passphrase. The guest never sends that value. It sends `passphrase_proof`, an HMAC-SHA-256 keyed by the derived value over a domain-separated message holding the opaque id, the guest's timestamp and a fresh 16-byte nonce, together with the timestamp and nonce. The server recomputes it from the verifier and compares in constant time **before any cap is reserved**, so wrong guesses cannot burn the link down. It refuses a timestamp more than **5 minutes** from its clock and a nonce this link saw in the last **10 minutes**, and spends the nonce only after the proof verifies.
-- **C14.** Every refusal of the proof (missing, wrong, stale or replayed) is `403 error.drop.passphrase_required`, not `404`, since the caller already holds the id.
-- **C15.** The verifier held by the server is itself passphrase-equivalent for the write gate, which is acceptable because the server already decides every write.
-- **C16. Home-server-only.** Like a share link, an upload link is served only by the album owner's home server ([](/design/federation/#album-ownership-v1-single-home-server)); a peer refuses with a `{ home_server }` pointer.
-- **C17. Adopted bytes are external-origin.** Every client decodes them only in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)).
-- **C18. Before the sandbox ships.** The sandboxed decoder is post-v1 and web upload is in v1, so until a platform has the sandbox, that platform decodes drop bytes only through the memory-safe default codecs of `capsule-core::media` ([](/design/thumbnails/#media-is-rawshifts)), at review and at adoption, and never hands them to a platform image or video decoder. A drop those codecs cannot decode is reviewed from its descriptor alone (name, type, size) and adopted without derivatives; its derivatives are generated once the sandbox exists. This is the documented v1 deviation for this surface, not an exemption from the sandbox rule.
+:::rules[The link]{complete}
+
+C1. The opaque id follows the rule for share links ([](/design/share-links/#s1)), and the drop key's public half travels only in the fragment.
+
+C2. An unknown, expired, revoked or spent link and an unknown session are one `404`, never `410`. A cumulative cap reached on a live link is a distinct refusal, because that guest holds a real link and needs a new one.
+
+C3. Caps on expiry, total bytes, file count, file size and single use are enforced when a drop session is created, and decided and reserved in one store operation, so two guests cannot both take the last slot.
+
+C4. Quota is charged to the link's owner when the session is created ([](/design/quota/)).
+
+C5. Session creation is charged per source and then per link before the link is resolved, and a failing limiter refuses ([](/design/rate-limits/)).
+
+C6 (planned #0). Only the album owner's home server serves an upload link. Another server refuses with a pointer to it.
+
+C7. A suspended account provisions no link and adopts no drop.
+
+:::
+
+:::rules[The boundary]{complete}
+
+B1. A drop lives only in its owner's inbox and is served only to that account. It is on no sync feed, carries no manifest and never reaches `verify_asset`. Library state is reachable only through adoption.
+
+B2. A descriptor has no signature, album or provenance, and an attempt to name an album is refused. It is untrusted until a trusted client has decapsulated the key and checked every chunk.
+
+B3. A drop's bytes are external-origin input. Until a platform has the [sandboxed decoder](/design/clients/#sandboxed-decoder), they are decoded only by the memory-safe default codecs, at review and at adoption, and never by a platform decoder. A drop those codecs cannot decode is reviewed from its descriptor and adopted without derivatives.
+
+:::
+
+::source{file="capsule-core/src/drop/mod.rs" symbol="DropDescriptor"}
+
+A passphrase on a link gates writing and not confidentiality. The record stores an Argon2id verifier, and whoever holds the verifier can pass the gate. That is acceptable because the server already decides every write.
+
+:::rules[Passphrase]{complete}
+
+W1. The proof is checked in constant time before any cap is reserved, so wrong guesses cannot use up a link.
+
+W2 (planned #1473). The guest never sends the derived value. It sends an HMAC-SHA-256 keyed by it over a domain-separated message holding the opaque id, the guest's time and a fresh 16-byte nonce. The server refuses a time more than 5 minutes from its clock and a nonce seen within 10 minutes, and spends the nonce only once the proof verifies.
+
+W3. A missing or wrong proof is a distinct refusal and not the `404`, because the caller already holds the id. A proof presented to a link without a passphrase is ignored.
+
+W4 (planned #1371). One vector, consumed by the browser and the server, pins the proof's encoding.
+
+:::
 
 ## Drop and Adoption Lifecycle
 
 ### 1. Provision (native client)
 
-- **P1.** The client mints a Drop Key ([](/design/cryptography/keys/#non-registered-accounts)), escrows the private half under the master key and the user's OGK ([](/design/cryptography/keys/#owner-group-keys-ogks)), and registers the link record: opaque id, caps, pinned `protocol_version` and `crypto_suite_id`, and optional passphrase verifier.
-- **P2.** The server never sees `{drop_pubkey}`.
+The client mints a drop key and seals its private half under the master key ([](/design/cryptography/keys/)). It registers the opaque id, the caps, the pinned protocol version and suite, and the optional verifier.
+
+:::rules[Provision]{complete}
+
+P1. The server never receives the drop key's public half from the owner.
+
+:::
 
 ### 2. Seal and upload (web client)
 
-- **U1.** Per asset, the browser draws a random 32-byte key `K`, encrypts under the unchanged STREAM construction ([](/design/cryptography/encryption/#stream-construction)) behind a blob header with `key_epoch = 0`, since `K` is not derived from an AMK ([](/design/cryptography/encryption/#blob-header)), and encapsulates `K` to `{drop_pubkey}` as `kem_ct`.
-- **U2.** The browser uploads the ciphertext with an unsigned `DropDescriptor`: content type, plaintext size, STREAM chunk size and nonce prefix, `ciphertext_hash`, `kem_ct` and an advisory `suggested_filename`.
-- **U3.** Transfer follows the chunk, finalization and session-lifetime rules of the upload protocol ([](/design/transfer/upload/), [](/design/transfer/upload/#session-lifetime-and-discard)) under link-capability auth.
-- **U4.** A descriptor is not a manifest. It has no signatures, `album_id` or provenance, and is untrusted until a trusted client decapsulates `K` and the STREAM tags verify.
+For each file the browser draws a random 32-byte key, encrypts under the ordinary [STREAM construction](/design/cryptography/encryption/#stream-construction), and encapsulates the key to the drop key. It uploads the ciphertext with the unsigned descriptor.
+
+:::rules[Seal]{complete}
+
+U1. The sealed bytes a browser produces equal those the Rust implementation produces for the same inputs.
+
+U2 (planned #1357). The ciphertext carries a blob header whose epoch is 0, because the key is not derived from an album key.
+
+U3. Transfer follows the chunk, finalization and lifetime rules of [](/design/transfer/upload/) under the link. A session is reachable only through its own link.
+
+:::
 
 ### 3. Stage (server)
 
-- **G1.** The server validates the session against the link record and the drop invariants ([](/design/threat-model/validation/#on-post-dopaque_id-upload-link-drop-session-and-adoption)), charges quota, and stores the ciphertext as a content-addressed blob referenced by a drop-inbox row.
-- **G2.** The drop then appears on the user's native clients as a quarantine surface ([](/design/threat-model/scenarios/#quarantine-surfaces)) awaiting review.
-- **G3. Filed exactly once.** A finished drop session is deposited under the upload protocol's finalization claim ([](/design/transfer/upload/#finalization-and-integrity)). The server re-hashes the ciphertext against `ciphertext_hash` before committing it, then moves the held descriptor into the inbox in one store operation.
-- **G4. Detached.** A claimed deposit reaches a terminal state whatever happens to the guest's request or the server process.
-- **G5.** The guest reads its outcome through the drop's status probe under the link capability.
-- **G6. Recovered.** A full drop session nobody claimed, because the process died between recording its last chunk and claiming, is deposited on the next boot, or sooner when the guest resends one of its chunks.
-- **G7. Reservation returned.** A deposit that fails before filing, or a drop session discarded under pressure or for a missing stage, gives the link its reservation back.
+:::rules[Stage]{complete}
+
+G1. The server checks the session against the link and the drop invariants ([](/design/threat-model/validation/)). At the end it hashes the ciphertext again and refuses bytes that are not the declared ones.
+
+G2. A finished drop is filed exactly once. Its descriptor moves to the inbox in one store operation, and a claimed deposit reaches a final state whatever happens to the request or the process.
+
+G3. A complete drop nobody claimed, because the process died, is filed on the next boot or when the guest resends a chunk.
+
+G4. A deposit that fails before it is filed gives the link its reservation back.
+
+G5. The guest reads the outcome through a probe that answers one `404` for everything but the link's own drop.
+
+G6 (planned #1366). An inbox row is a reference source for the garbage collector.
+
+:::
 
 ### 4. Review and adopt-in-place (native client, provisioning user)
 
-The client decapsulates `K`, previews in the sandboxed decoder, and on approval:
+The owner's client decapsulates the key and lets the owner review. On approval it signs values a guest chose, among them the hash and the nonce prefix, so it has to establish them first. The argument is canonical form: if encrypting the decrypted plaintext again gives exactly the staged bytes, the guest chose nothing but the plaintext and the key.
 
-1. **A1. Checks the guest's values before signing any of them.** The descriptor is guest-asserted, and the adopter signs `ciphertext_hash` and `nonce_prefix` it did not produce. In one streaming pass, with bounded memory, it decrypts every chunk (every STREAM tag verifies), re-encrypts the plaintext under `K`, the descriptor's nonce prefix and `key_epoch = 0`, and requires the result to be byte-identical to the staged ciphertext, its plaintext length to equal `plaintext_size` and its chunk size to equal the suite's ([](/design/cryptography/encryption/#stream-construction)). Any mismatch refuses the drop. A guest therefore cannot choose a chunk size, a size claim or a non-canonical encoding that would make the asset fail its own later verification.
-2. **A2.** Authors the signed sidecar ([](/design/metadata/#sidecar-schema-v1)) with an unverified guest-origin note. The guest is never a signer.
-3. **A3.** Wraps `K` under the destination album's AMK (`asset-keywrap/v1`) as `wrapped_file_key`. An externally chosen `K` cannot be derived, so it is carried.
-4. **A4.** Signs a `create` manifest with `ciphertext_hash` and `nonce_prefix` from the drop, `key_mode = wrapped` and the **adopter** as author, and appends the `create` provenance record.
-5. **A5.** Submits it to `POST /v1/drops/{drop_id}/adopt`. The server re-runs the create validation battery and requires the referenced blob to be a drop in the **caller's own inbox**. Only the metadata and provenance blobs are new bytes. The ciphertext hash is not recomputed, since that ran at the drop's finalization.
+:::rules[Adoption]{complete}
 
-- **A6.** Server-side adoption is **claim → write asset → settle**. A crash leaves the row visible in the owner's inbox marked `adopting`, never lost or duplicated. The client drops its local inbox row only after the asset is written locally. Afterwards the asset is ordinary: later edits use the derived-key path, and only this `create` sets `key_mode = wrapped`.
+A1. Before signing anything, the client decrypts every chunk, encrypts the plaintext again with the descriptor's key and nonce prefix, and requires byte-identical ciphertext, the stated size and the suite's chunk size. Any mismatch refuses the drop, which stays in the inbox.
+
+A2 (planned #1474). That check runs in one streaming pass with bounded memory.
+
+A3. The adopter is the author of the create manifest and its signer. The sidecar is signed by the adopter and notes an unverified guest origin. The guest is never a signer.
+
+A4. The key is wrapped under the destination album's key and carried in the manifest with `key_mode` wrapped. Both fields are under the device and the write signature, so a forged one fails `verify_asset`.
+
+A5. The server runs the create checks again and requires the blob to be a drop in the caller's own inbox and the asset id to be the signed file id. An adoption for another account, onto another owner's asset, or onto an asset with another original is refused and keeps the drop.
+
+A6. Adoption is claim, write the asset, settle. A crash leaves the row in the inbox marked as adopting, never lost and never duplicated. A retry returns the same receipt.
+
+A7. Afterwards the asset is ordinary. Only this create sets the wrapped mode.
+
+:::
 
 ### 5. Discard
 
-- **D1.** A rejected or expired drop's inbox row is removed and its blob garbage-collected ([](/design/filesystem/server/#deletion-and-garbage-collection)), freeing quota.
-- **D2.** No provenance is involved.
+Only the owner discards a drop. The row goes, the blob becomes an orphan, and the space is freed. No provenance is involved.
 
 ## Why Adopt-in-Place
 
-- **W1.** Adoption rewraps the 32-byte key and keeps one copy. The one divergence is that the adopted asset's file key is carried wrapped rather than derived. That divergence affects only key recovery, never authorization, provenance or STREAM.
+Adoption rewraps a 32-byte key and keeps the one copy of the ciphertext, instead of downloading, decrypting and uploading it again. The single divergence is that the file key is carried wrapped and not derived. It affects how the key is recovered and nothing about authorization, provenance or encryption.
 
-## Failure Modes
+## Failure handling
 
-- **F1. Leaked link:** bounded by caps, quota, rate limits and revocation; it cannot inject into the library.
-- **F2. Server reads drops:** impossible without `{drop_pubkey}`, which it never receives, while it serves honest code ([](#two-confidentiality-properties)).
-- **F3. Hostile file:** decoded only in the sandbox, for the sensitive-content check on arrival ([](/design/ai/#sensitive-content)) and after owner review; until the sandbox ships, only by the memory-safe default codecs ([](#security-contract)).
-- **F4. Captured passphrase proof:** fresh for minutes and single-use.
-- **F5. Guest-chosen STREAM parameters:** refused unless the drop is the canonical encryption of its plaintext.
-- **F6. Forged `wrapped_file_key` or mismatched `key_mode`:** covered by `device_sig` and `write_sig`; fails `verify_asset` and is quarantined.
-- **F7. Weak guest `K`:** compromises only that asset.
-
-## Known Gaps
-
-- `passphrase_proof` is the static Argon2id output. The browser also sends it as hex while the server decodes base64, so a passphrase-gated link refuses every honest guest, and no native client provisions a verifier ([#1473](https://github.com/Capsulsaurus/Capsule/issues/1473)).
-- Adoption decrypts and re-encrypts the whole drop in memory ([#1474](https://github.com/Capsulsaurus/Capsule/issues/1474)).
-- `DropAdopter::adopt` has no caller outside tests ([#1475](https://github.com/Capsulsaurus/Capsule/issues/1475)).
+| Failure | Bound |
+| --- | --- |
+| Leaked link | Caps, quota, budgets and revocation; it never reaches the library |
+| Guest-chosen encryption parameters | Refused unless the drop is the canonical encryption of its plaintext |
+| Weak key chosen by a guest | Compromises that asset only |
+| Full disk under a guest's chunk | A distinct refusal, and a retry lands |
+| Stage lost acknowledged bytes | The session fails and the link gets its reservation back |
 
 ## Validation
 
-- **V1.** Seal → decapsulate → STREAM-decrypt round-trips byte-identically; `kem_ct` length matches the suite.
-- **V2.** Upload-link ids are 128-bit and non-sequential.
-- **V3.** An adopted manifest with `key_mode = wrapped` passes `verify_asset`, and a second member unwraps and decrypts the unchanged ciphertext; a forged wrapped key or mismatched `key_mode` is rejected.
-- **V4.** A `DropDescriptor` cannot reach any album-write path, and the inbox never appears on the sync feed.
-- **V5.** Caps, quota, the per-source and per-link limiters, and the indistinguishable `404` each refuse as specified.
-- **V6.** A crash mid-adoption leaves an `adopting` row, never a lost or duplicated asset.
-- **V7.** A replayed, stale or wrong `passphrase_proof` is refused before any cap is reserved, and a proof produced by the web client verifies on the server (a cross-implementation vector pins the encoding).
-- **V8.** A drop with a wrong chunk size, a false `plaintext_size` or a non-canonical encoding is refused before anything is signed, within the adoption memory bound.
+Core and library: `drop/tests.rs::drop_descriptor_carries_no_authorization_fields`, `drop/tests.rs::opaque_id_entropy`, `drop/tests.rs::adoption_rewrap_verifies_and_decrypts`, `drops/tests.rs::a_non_canonical_drop_is_refused_and_stays_in_the_inbox` and `drops/tests.rs::a_tampered_wrapped_file_key_is_a_verify_reject`. Server: `drops.rs::an_unknown_expired_revoked_or_spent_link_is_one_answer`, `drops.rs::a_links_caps_are_spent_once_per_drop_and_refunded_when_one_is_refused`, `drops.rs::a_wrong_proof_is_refused_and_spends_no_cap`, `drops.rs::a_session_cannot_be_appended_to_through_another_account_s_link`, `drops.rs::a_full_drop_whose_process_died_before_its_claim_is_deposited_at_boot`, `drops.rs::an_adoption_that_is_refused_returns_the_drop_to_the_inbox`, `drops.rs::a_retried_adoption_returns_the_same_receipt` and `drops.rs::an_adoption_attributed_to_another_account_is_refused_and_keeps_the_drop`. `capsule-web/src/lib/drop-seal.test.ts` compares the browser's seal with the Rust one byte for byte.
+
+No test presents the browser's proof to the server, which is how #1371 went unnoticed. `capsule-e2e/tests/case_13_web_drop_adopt.rs` is not run in full ([#409](https://github.com/Capsulsaurus/Capsule/issues/409)).
+
+## Gaps
+
+The planned rules above, [#1475](https://github.com/Capsulsaurus/Capsule/issues/1475), [#1511](https://github.com/Capsulsaurus/Capsule/issues/1511), [#1410](https://github.com/Capsulsaurus/Capsule/issues/1410) and [#1513](https://github.com/Capsulsaurus/Capsule/issues/1513).

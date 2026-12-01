@@ -1,116 +1,135 @@
 ---
 title: Library Maintenance and Atomic Writes
-description: How Capsule keeps client and server storage consistent, repairs what it can, and writes atomically
+description: How a client's library survives a crash, what it checks about itself, and what it may and may not repair
 audit: none
+governs:
+    - capsule-library/src/library/scrub.rs
+    - capsule-library/src/library/rebuild.rs
+    - capsule-library/src/lifecycle/import.rs
+    - capsule-library/src/lifecycle/unanchored.rs
+    - capsule-library/src/sidecar_io.rs
+    - capsule-library/src/utils
 ---
 
-- **G1.** A client never assumes its library is consistent: it periodically proves it, repairs what is safe and surfaces the rest.
-- **G2.** The server runs an equivalent integrity scrub ([](#server-side-integrity-scrub)).
-- **G3.** All routines are conservative: irreplaceable data MUST NOT be removed without explicit user confirmation.
-- **G4.** This page is the canonical statement of the atomic-write rules ([](#atomic-writes-and-crash-recovery)); other docs link rather than restate them.
+A photo library lives for decades on disks that fail, under apps that are killed mid-write. A client must never leave a half-written photo behind, must find damage it did not cause, and must not "repair" its way into deleting the last good copy. One rule governs all of it: **ephemeral data is rebuilt silently; irreplaceable data is never destroyed to resolve an inconsistency.**
+
+## Failure it answers
+
+A crash between two files of one photo. A row for a file that is gone, or a file with no row. A sidecar nobody can parse. An original whose bytes silently changed.
+
+Most of the last two is not built. A client does not re-hash its originals ([](#c1)), so nothing finds bit rot in a local original, and it does not set damaged files aside ([](#r5)): they are reported and left where they are. An index rebuild verifies no signature, because it holds no key; `verify_asset` does that when a workspace opens the asset.
+
+## Atomic Writes and Crash Recovery
+
+Every write that must not tear stages a temporary file on the destination filesystem, flushes it, renames it into place and flushes the directory. The order of the renames carries the rest of the argument.
+
+```mermaid title="Writing one asset"
+flowchart LR
+    original["Original staged, hashed,<br/>renamed"]:::client --> sidecar["Sidecar renamed"]:::client
+    sidecar --> blob["Sealed metadata<br/>blob renamed"]:::client
+    blob --> chain["Provenance chain<br/>renamed last"]:::accent
+    chain --> dir["Directory<br/>flushed"]:::store
+    dir --> row["Index row"]:::server
+```
+
+The chain anchors an asset, so it lands last. A crash before it leaves a sidecar that the next open reports, never a chain that claims an asset whose files are missing.
+
+:::rules[Client writes]{complete}
+
+A1. A signed artifact is staged beside its target, flushed and renamed. All of an asset's artifacts are staged before any is renamed, in the order sidecar, metadata blob, chain.
+
+A2. An imported original is copied, hashed in its staged copy and renamed only if it matches the signed digest. It is never a hard link to its source.
+
+A3 (planned #0). An asset's files commit as one bundle: a rewrite stages the version it displaces, and any failure rolls the completed renames back. Today an edit interrupted between renames leaves a new sidecar beside an old chain.
+
+A4 (planned #0). A stack edit commits every sidecar and chain it touches as one batch, or none.
+
+A5. An asset's index rows are written after its files are durable, in one transaction. A bulk import commits them in bounded batches, each asset a savepoint, and a batch commits before any source is released.
+
+A6. Opening a workspace re-indexes, from its sidecar, any bundle on disk that has no row.
+
+:::
+
+The server's order is [](/design/transfer/upload/#finalization-and-integrity): no index row without a committed blob, and no receipt without custody. Neither side publishes anything before its integrity is verified. On startup each scrubs its own incomplete work.
 
 ## Scrubbing
 
-- **S1.** A startup scrub removes `.tmp` debris under `media/` older than an age floor, so it never races an in-flight write, at most once per interval. Both constants live in [`capsule-library::library::scrub`](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-library/src/library/scrub.rs).
-- **S2.** Every removal is logged. The server sweeps stale `incoming/*.bin` likewise.
+:::rules[Debris]{complete}
+
+S1. On opening, at most once per interval, a client removes `.tmp` files under `media/` older than an age floor, so it never races a write in flight, and logs each removal.
+
+:::
 
 ## Self-Validation
 
 ### Structural Validation (Cheap, at Startup)
 
-- **L1.** Checks the client layout ([](/design/filesystem/client/#desktop-library-layout)):
-  - **L1.1.** Every original has a sidecar and provenance chain.
-  - **L1.2.** Every sidecar parses, has its required fields, a `sidecar_schema` ≤ the client's max known ([](/design/principles/#postels-law-asymmetric)), and a valid signature from a directory device.
-  - **L1.3.** A sidecar's `uuid` matches its filename. Date-bucket drift is expected after a capture-date correction and repaired as a rename bundle; it is a fault only when unexplained.
-  - **L1.4.** Every `cache/` entry refers to a known asset.
-  - **L1.5.** Each provenance chain walks from `create` to head.
-  - **L1.6.** A break is a quarantine surface, never skipped.
-  - **L1.7.** Index rows reference existing files ([](/design/filesystem/client/#local-index-staleness)).
+:::rules[Structure]{open="checks beyond what opening and rebuilding make"}
+
+L1. Opening refuses a library whose version is missing or whose catalog is newer than the build, and changes nothing.
+
+L2. A sidecar that does not decode as the signed shape is reported and skipped, never indexed and never touched. A sidecar with no chain is listed as unanchored and left.
+
+L3 (planned #0). At startup every original has a sidecar and chain, every sidecar parses, names its own file, and carries a valid signature from a directory device, every chain walks from `create` to head, and every cache entry refers to a known asset. A break is surfaced, never skipped. Date-bucket drift after a capture-date correction is expected and not a fault.
+
+:::
 
 ### Content Validation (Expensive, Scheduled)
 
-- **C1.** Re-hashes each local original against the sidecar's plaintext `hash`, with the algorithm set by the sidecar's `crypto_suite_id` (which governs plaintext and ciphertext digests in lockstep).
-- **C2.** Nothing else detects silent bit rot of an original.
-- **C3.** Content validation MUST NOT run at startup; it runs idle, on power, unmetered, throttled and on a slow rolling cadence, or on demand.
+:::rules[Content]{complete}
+
+C1 (planned #0). Each local original is re-hashed against the plaintext digest its signed sidecar names. Nothing else detects silent rot of an original.
+
+C2 (planned #0). This never runs at startup. It runs idle, on power, unmetered, throttled, on a rolling cadence, or on demand.
+
+:::
 
 ## Server-Side Integrity Scrub
 
-- **K1.** An operator-invoked, schedulable command that verifies a Postgres + blob-store pair on a code path separate from the write path, so one bug cannot hide another.
-- **K2.** The scrub is **read-only** except for check 3's quarantine of bytes that fail their re-hash: it classifies and reports, never repairs.
-- **K3.** Repair stays with GC ([](/design/filesystem/server/#deletion-and-garbage-collection)), index rebuild ([](/design/filesystem/server/#recovering-the-index-from-blobs-alone), which also rebuilds drifted pulled quota totals) or the operator. [`capsule-server::scrub`](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-server/src/scrub/mod.rs) defines the finding classes.
-
-1. **Row → blob.** Every committed reference resolves under `blobs/`. A miss is a dangling reference, except a missing original on an `awaiting-original` asset ([](/design/transfer/upload/#upload-tiering-staged-uploads)) and an address already recorded as lost, which is reported with its age as awaiting repair.
-2. **Blob → row.** Every blob is referenced by something the collector counts ([](/design/filesystem/server/#deletion-and-garbage-collection)): a committed row, a live share link, a pulled album's claim, a drop in an inbox or a live session declaring it; otherwise it is an orphan, reported for GC.
-3. **Byte integrity (deep mode).** Blobs re-hash to their names, rolling and throttled, with the same semantics as `deep` in [](/design/transfer/durability/), reading past the page cache. A deployment SHOULD schedule it so every blob is re-read at least once every 30 days. A blob that fails, or cannot be read, is the one finding the scrub acts on rather than only reporting: it is quarantined and recorded lost exactly as a failed `deep` verify does ([](/design/transfer/#repairing-a-lost-or-corrupt-blob)). The bytes are moved, never deleted.
-4. **Chain ⇄ index.** Each asset's chain walks back to a `create` through retained manifests, stopping at the first break, and the head must name a held provenance blob. Signatures are not verified; that is the client's `verify_asset` ([](/design/cryptography/keys/#write-authorization)).
-5. **Mirrored facts.** Facts Postgres mirrors from the signed manifest match the manifest's own copies.
-6. **Ledger ⇄ index.** Every owner ledger chain ([](/design/filesystem/server/#the-owner-ledger)) verifies, and every entry has its row. It verifies signatures when the host holds `ATTESTATION_KEY_SEED`, links and positions otherwise, and the report says which. It reports a ledgered upload the index has no row for. Each ledger is verified against its owner's anchor ([](/design/filesystem/server/#anchor)), so a tail cut exactly at an entry boundary is reported whenever the index survived. The scrub reads the anchor and never moves it.
-7. **Debris and quarantine inventory.** Unattached `incoming/` files and everything in `quarantine/` are listed, with the quarantine's object count, byte total and oldest entry ([](/design/filesystem/server/#quarantine-retention)).
-8. **Quota ledger.** Every account's stored pulled quota total ([](/design/quota/#accounting-model)) and holdings equal what its subscriptions, pulled blobs and attributions derive; an account that differs is a drift finding. A ledger that derives the total on every read cannot drift and reports none. The derivation is the authority by definition, so `rebuild --apply` rebuilds every drifted account under its lock and a dry-run rebuild names them; the scrub only reports.
-
-- **K4.** Checks 4 and 5 decode manifests through the server's single manifest parser, shared with rebuild ([](/design/filesystem/server/#rebuild)); the write path never decodes them.
-- **K5.** The server retains an asset's whole manifest chain until purge, which makes check 4 and the proof-of-loss rebuttal ([](/design/transfer/durability/#proof-of-loss)) possible.
-- **K6.** Findings are **classified, never adjudicated**: the report names the check and both sides' evidence without assuming which side is wrong.
-- **K7.** Findings are logged structured; a non-zero count is the exit signal.
+The server's equivalent is [](/design/filesystem/operations/#integrity-scrub).
 
 ## Repair
 
-- **R1.** _Ephemeral data is rebuilt silently; irreplaceable data is never destroyed to resolve an inconsistency._
+:::rules[Repair]{complete}
 
-| #   | Finding                          | Action                                                                                                                                                                                            |
-| --- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R2  | Stale `.tmp`                     | Deleted by the scrub.                                                                                                                                                                             |
-| R3  | Orphaned `cache/` entry          | Deleted.                                                                                                                                                                                          |
-| R4  | Bundle without an index row      | Re-indexed on open from its sidecar and chain, through the same per-asset path as a rebuild ([](#atomic-writes-and-crash-recovery)).                                                              |
-| R5  | Index inconsistency              | Rebuilt from sidecars and chains: row, user tags and stacks. Safe but not lossless (index-only state such as importer-formed stack placement is lost), so rebuild is never a schema-upgrade path. |
-| R6  | Sidecar without original         | Expected under metadata-only sync scope ([](/design/sync/#synchronization-scope)); otherwise re-fetch the original.                                                                               |
-| R7  | Original without sidecar         | Never deleted: quarantined, surfaced, minimal sidecar re-derived.                                                                                                                                 |
-| R8  | Sidecar without provenance chain | Not restored on open; listed as unanchored and left untouched. A write renames its chain into place last, so an interrupted one leaves this rather than a torn chain.                             |
-| R9  | Malformed sidecar                | Bytes quarantined verbatim with reason, never silently skipped; current sidecar re-fetched first.                                                                                                 |
-| R10 | Invalid sidecar signature        | Quarantined, never overwritten; persistent failure shown as "provenance broken".                                                                                                                  |
-| R11 | Corrupt original                 | Re-fetched and derivatives regenerated if the server holds it; surfaced loudly if this is the only copy.                                                                                          |
+R1. Irreplaceable data is never removed without the user's explicit confirmation.
 
-- **R12.** Every finding and repair is logged.
+R2 (planned #0). A cache entry of no known asset is deleted. Stale temporary files already are ([](#s1)).
+
+R3. A bundle without a row is re-indexed from its sidecar and chain. Losing the whole index rebuilds it the same way, idempotently: rows, user tags, trash state and stacks. Index-only state is lost, so a rebuild is never a way to change schemas.
+
+R4. A sidecar without its original is expected under a metadata-only scope and is not a fault.
+
+R5 (planned #0). An original with no sidecar, a sidecar that will not parse and one whose signature fails are kept byte for byte in quarantine with the reason, and shown. The current sidecar is fetched first, and nothing is overwritten.
+
+R6 (planned #0). A corrupt or missing original that the server holds is fetched again and its derivatives regenerated. If this was the only copy, that is shown loudly.
+
+R7. Every repair is logged.
+
+:::
 
 ## Deduplication
 
-- **D1.** Three distinct layers:
-  - **D1.1.** **Server ciphertext dedup**: [](/design/filesystem/server/#content-addressing-and-deduplication).
-  - **D1.2.** **Import-time dedup**: [](/design/transfer/upload/#deduplication-and-merge).
-  - **D1.3.** **Intra-library dedup** (here): byte-identical originals within one library, from overlapping imports or a restore over a live library.
-- **D2.** The key is the sidecar's plaintext `hash`, not the ciphertext hash, which differs per album key. Dedup is not stacking ([](/design/organization/#asset-stacking)) and never acts on merely similar images.
-- **D3.** Resolution is user-chosen, never automatic.
-- **D4.** The survivor takes the union of albums and tags (OR-set semantics, [](/design/metadata/#collaborative-metadata)), the highest rating and the earliest timestamps.
-- **D5.** The loser is soft-deleted with a signed provenance record, so the action is reversible.
+Two other layers remove duplicates elsewhere: the server's, over ciphertext ([](/design/filesystem/server/#content-addressing-and-deduplication)), and the import's ([](/design/transfer/upload/#deduplication-and-merge)). This one is for byte-identical originals already inside one library, whose ciphertexts differ because album keys differ.
 
-## Atomic Writes and Crash Recovery
+:::rules[Intra-library deduplication]{complete planned="#0"}
 
-- **A1.** Every write that must not tear stages a temp file on the destination filesystem, then renames. Cross-doc invariants: [](/design/threat-model/validation/#atomicity-invariants).
-- **A2. Client single file.** Stage `{name}.tmp` in the destination directory, then rename. Never overwrite in place.
-- **A3. Client per-asset bundle.** Stage all files, then rename in fixed order: original, sidecar, provenance. A rewrite first stages the displaced version as `.prev` so rollback can restore it. Any failure rolls back completed renames, so a new provenance record implies a committed bundle.
-- **A4. Client stack edit.** All sidecars and per-asset provenance records stage and rename as one batch; there is no partial stack.
-- **A5. Client index write.** An asset's index rows (row, user tags, original's cache entry) are written after its bundle is durable, in one transaction, so a reader never sees a row with a partial tag set.
-- **A6.** A bulk import commits these rows once per bounded batch, each asset a savepoint within it, and the batch commits before any source is released.
-- **A7.** A crash between bundle and commit leaves a bundle with no row; opening the workspace compares the indexed ids with the bundles on disk and re-indexes the missing ones from their sidecars, at the cost of one id scan when none is missing.
-- **A8. Server finalization.** Order: claim (CAS), re-hash the staged file, envelope checks, `BlobStore::commit` (atomic rename + directory fsync, replacing any file already at the address), owner-ledger append, then index record and custody receipt in one transaction ([](/design/transfer/upload/#finalization-and-integrity)). A failed flush at any step fails the finalization and is never retried ([](/design/transfer/#failure-model)).
-  - **A8.1.** A crash before commit leaves `incoming/` debris. A crash after commit but before the index transaction leaves an orphan GC reclaims (or a ledger entry rebuild replays), and the retry is idempotent because the content address is one object.
-  - **A8.2.** An indexed blob without a receipt, or a receipt without custody, MUST NOT occur.
-  - **A8.3.** The session stays `WaitingForProcessing` until finalization completes or fails cleanly.
-- **A9.** On startup each side scrubs incomplete work. On the server the session's committed set, not the staged file, is authoritative ([](/design/transfer/upload/#session-lifetime-and-discard)).
-- **A10.** Neither side publishes anything before its integrity is verified.
+D1. The key is the plaintext digest. It never acts on merely similar images and is not stacking ([](/design/organization/#asset-stacking)).
 
-## Encrypted Backups
+D2. The user chooses; nothing is merged automatically.
 
-- **B1.** A backup is an export artifact outside both `{library_root}` and `{blob_root}`; see [](/design/backup-recovery/).
+D3. The survivor takes the union of albums and tags, the highest rating and the earliest timestamps. The other is soft-deleted with a signed record, so it is reversible.
+
+:::
 
 ## Validation
 
-- **V1. Scrub age floor (unit).** Young `.tmp` kept; aged one removed.
-- **V2. Structural validation (unit).** One negative case per check, each yielding a structured finding.
-- **V3. Content validation throttling (smoke).** Respects power and connectivity gates; does not stall the app.
-- **V4. Repair safety (unit).** Each table row asserts its exact action.
-- **V5. Intra-library dedup (unit).** Correct survivor merge; reversible soft-delete with provenance.
-- **V6. Atomic-write crash simulation (smoke).** Interrupt between every staged step; no partial bundle on restart.
-- **V7. Server scrub corruption matrix (smoke).** Each seeded class reported exactly, non-zero exit, store and index byte-identical afterward.
-- **V8. Server scrub clean store (unit).** Zero findings, identical on re-run; `awaiting-original` gap yields no finding.
-- **V9. Server scrub rot (smoke).** A blob whose bytes are flipped on disk is quarantined and recorded lost, the asset's verdict turns non-durable, and a re-upload of the same bytes restores it.
+- Write order: `capsule-library/src/lifecycle/unanchored/tests.rs::a_failure_before_the_chain_rename_leaves_a_reported_chainless_sidecar`, `capsule-library/src/lifecycle/unanchored/tests.rs::a_failure_before_the_sidecar_rename_leaves_nothing_unanchored`.
+- Rebuild: `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_is_idempotent`, `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_recovers_trash_state_and_album_from_the_provenance_chain`, `capsule-library/src/library/rebuild/tests.rs::an_unsigned_sidecar_is_skipped_not_indexed`.
+- Index batches: `capsule-library/src/db/driver/tests.rs::a_batch_commits_once_and_a_failed_scope_inside_it_rolls_back_alone`.
+- Debris: `capsule-library/src/library/scrub/tests.rs::test_scrub_keeps_files_newer_than_cutoff`.
+- Not tested: a real power cut, and a disk that returns damaged bytes.
+
+## Gaps
+
+Content validation, quarantine, re-fetch, bundle commits and deduplication have no issue yet. Near-duplicate review, a different feature, is [#1289](https://github.com/Capsulsaurus/Capsule/issues/1289).

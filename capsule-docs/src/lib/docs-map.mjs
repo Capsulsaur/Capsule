@@ -146,12 +146,7 @@ const D = (/** @type {string} */ name) => `design/${name}`;
 /** @type {Page[]} */
 export const PAGES = [
     page('design', 'foundations/rules'),
-    page(
-        D('principles'),
-        'foundations/rules',
-        ['Principles', 'Audit status'],
-        [],
-    ),
+    page(D('principles'), 'foundations/rules', ['Principles'], []),
     page(
         D('versioning'),
         'foundations/rules',
@@ -182,8 +177,34 @@ export const PAGES = [
     page(
         D('cryptography/keys'),
         'core/crypto',
-        ['Key hierarchy', 'Device coordination'],
+        ['Key hierarchy', 'Account roots and recovery'],
         ['design/cryptography/primitives', 'design/versioning'],
+    ),
+    page(
+        D('cryptography/devices'),
+        'core/crypto',
+        ['Device keys', 'Device directory', 'Safety codes'],
+        ['design/cryptography/primitives', 'design/cryptography/keys'],
+    ),
+    page(
+        D('cryptography/album-keys'),
+        'core/crypto',
+        ['Album keys', 'Key delivery', 'Rotation'],
+        [
+            'design/cryptography/primitives',
+            'design/cryptography/keys',
+            'design/cryptography/devices',
+        ],
+    ),
+    page(
+        D('cryptography/write-authorization'),
+        'core/crypto',
+        ['Write authorization'],
+        [
+            'design/cryptography/primitives',
+            'design/cryptography/devices',
+            'design/cryptography/album-keys',
+        ],
     ),
     page(D('cryptography/encryption'), 'core/crypto', [
         'Asset and metadata encryption',
@@ -200,6 +221,12 @@ export const PAGES = [
         ],
     ),
     page(
+        D('cryptography/comments'),
+        'core/crypto',
+        ['Comments'],
+        ['design/cryptography/encryption', 'design/cryptography/mls'],
+    ),
+    page(
         D('cryptography/provenance'),
         'core/crypto',
         ['Provenance chains', 'Signed manifests'],
@@ -209,17 +236,16 @@ export const PAGES = [
             'design/cryptography/encryption',
         ],
     ),
-    page(D('core/crypto/streaming-encryption'), 'core/crypto', [
-        'Streaming payloads',
-    ]),
-    page(D('core/crypto/single-shot-encryption'), 'core/crypto', [
-        'Single-shot payloads',
-    ]),
     page(D('core/crypto/envelopes'), 'core/crypto', ['Key envelopes']),
+    page(
+        D('core/crypto/payloads'),
+        'core/crypto',
+        ['Payload inventory', 'Plaintext release'],
+        ['design/cryptography/encryption'],
+    ),
     page(D('core/crypto/signature-coverage'), 'core/crypto', [
         'Signature coverage',
     ]),
-    page(D('core/crypto/owner-group-key'), 'core/crypto', ['Owner group key']),
     page(
         D('mls-resilience'),
         'core/crypto',
@@ -240,6 +266,24 @@ export const PAGES = [
             'design/cryptography/keys',
             'design/cryptography/provenance',
         ],
+    ),
+    page(
+        D('metadata/merge'),
+        'core/metadata',
+        ['Merge rules', 'Register order'],
+        ['design/metadata', 'design/cryptography/provenance'],
+    ),
+    page(
+        D('metadata/privacy'),
+        'core/metadata',
+        ['Export stripping', 'Coarse location'],
+        ['design/metadata'],
+    ),
+    page(
+        D('metadata/settings'),
+        'core/metadata',
+        ['Library settings document'],
+        null,
     ),
     page(
         D('thumbnails'),
@@ -295,20 +339,50 @@ export const PAGES = [
     page(
         D('networking'),
         'protocol/api',
-        ['Connection and retry classes', 'Transport security'],
+        ['Transport security'],
         ['design/versioning', 'design/api-surfaces'],
+    ),
+    page(
+        D('networking-admission'),
+        'protocol/api',
+        ['Connection classes', 'Admission'],
+        ['design/networking'],
+    ),
+    page(
+        D('networking-adverse'),
+        'protocol/api',
+        ['Retry classes', 'Server advice'],
+        ['design/networking'],
     ),
     page('development/api-practices', 'protocol/api'),
     page(
         D('authentication'),
         'protocol/identity',
-        ['Tokens', 'Identity binding', 'Auth flow'],
+        ['Identity binding', 'Auth flow'],
         [
             'design/cryptography/keys',
             'design/cryptography/primitives',
             'design/metadata',
             'design/networking',
         ],
+    ),
+    page(
+        D('oidc'),
+        'protocol/identity',
+        ['OIDC sign-in'],
+        ['design/authentication', 'design/networking'],
+    ),
+    page(
+        D('sessions'),
+        'protocol/identity',
+        ['Tokens'],
+        ['design/authentication', 'design/cryptography/primitives'],
+    ),
+    page(
+        D('cohorts'),
+        'protocol/identity',
+        ['Device cohorts'],
+        ['design/authentication', 'design/metadata'],
     ),
     page(
         D('device-enrollment'),
@@ -355,15 +429,27 @@ export const PAGES = [
         ],
     ),
     page(
+        D('transfer/upload-client'),
+        'protocol/transfer',
+        ['Upload client'],
+        ['design/transfer/upload'],
+    ),
+    page(
         D('transfer/download'),
         'protocol/transfer',
-        ['Download', 'Transfer scheduler'],
+        ['Download'],
         [
             'design/transfer',
             'design/cryptography/encryption',
             'design/thumbnails',
             'design/networking',
         ],
+    ),
+    page(
+        D('transfer/scheduler'),
+        'protocol/transfer',
+        ['Transfer scheduler'],
+        null,
     ),
     page(
         D('transfer/durability'),
@@ -382,7 +468,7 @@ export const PAGES = [
     page(
         D('sync'),
         'protocol/transfer',
-        ['Sync feed', 'Auto-sync'],
+        ['Sync feed'],
         [
             'design/transfer',
             'design/cryptography/keys',
@@ -392,6 +478,12 @@ export const PAGES = [
             'design/notifications',
             'design/authentication',
         ],
+    ),
+    page(
+        D('transfer/auto-sync'),
+        'protocol/transfer',
+        ['Sync criteria'],
+        ['design/sync', 'design/networking-admission'],
     ),
     page(
         D('share-links'),
@@ -426,6 +518,18 @@ export const PAGES = [
             'design/sync',
             'design/metadata',
         ],
+    ),
+    page(
+        D('federation-pull'),
+        'protocol/federation',
+        ['Egress pull'],
+        ['design/federation'],
+    ),
+    page(
+        D('federation-albums'),
+        'protocol/federation',
+        ['Aggregated albums'],
+        ['design/federation'],
     ),
 
     page(D('library'), 'library/storage'),
@@ -576,7 +680,7 @@ export const PAGES = [
     page(
         D('filesystem/server'),
         'server/storage',
-        ['Server filesystem', 'Required services'],
+        ['Server filesystem'],
         [
             'design/cryptography/encryption',
             'design/cryptography/provenance',
@@ -585,6 +689,18 @@ export const PAGES = [
             'design/transfer/durability',
             'design/versioning',
         ],
+    ),
+    page(
+        D('filesystem/ledger'),
+        'server/storage',
+        ['Owner ledger', 'Index rebuild'],
+        ['design/filesystem/server'],
+    ),
+    page(
+        D('filesystem/operations'),
+        'server/storage',
+        ['Required services', 'Server clock', 'Migrations'],
+        ['design/filesystem/server'],
     ),
     page(
         D('quota'),
@@ -603,12 +719,7 @@ export const PAGES = [
     page(
         D('authorization'),
         'server/access',
-        [
-            'Lifecycle action set',
-            'Rate limits',
-            'Freshness gates',
-            'Server-side membership',
-        ],
+        ['Lifecycle action set', 'Freshness gates', 'Server-side membership'],
         [
             'design/cryptography/keys',
             'design/cryptography/provenance',
@@ -616,6 +727,12 @@ export const PAGES = [
             'design/authentication',
             'design/metadata',
         ],
+    ),
+    page(
+        D('rate-limits'),
+        'server/access',
+        ['Rate limits'],
+        ['design/filesystem/server'],
     ),
     page(
         D('activity-log'),
@@ -638,6 +755,12 @@ export const PAGES = [
 
     page(D('sdk'), 'sdk/network'),
     page(
+        D('sdk/network-path'),
+        'sdk/network',
+        ['SDK guarantees'],
+        ['design/networking', 'design/versioning'],
+    ),
+    page(
         D('peering'),
         'sdk/peering',
         ['LAN discovery', 'Peer channel'],
@@ -655,6 +778,16 @@ export const PAGES = [
             'design/organization',
             'design/authorization',
             'design/filesystem/server',
+        ],
+    ),
+    page(
+        D('peering-delegation'),
+        'sdk/peering',
+        ['Upload delegation'],
+        [
+            'design/peering',
+            'design/transfer/upload',
+            'design/transfer/durability',
         ],
     ),
 
@@ -788,6 +921,7 @@ export const PAGES = [
     page('development/local-development', 'process/workflow'),
     page(D('developer-docs'), 'process/workflow', [
         'Developer-reference generation',
+        'Audit status',
     ]),
 ];
 
@@ -796,6 +930,14 @@ export const PAGES = [
  * retired page outlives it.
  */
 export const REDIRECTS = {
+    '/design/core/crypto/streaming-encryption/':
+        '/design/core/crypto/payloads/',
+    '/design/core/crypto/single-shot-encryption/':
+        '/design/core/crypto/payloads/',
+    '/design/core/crypto/owner-group-key/':
+        '/design/cryptography/keys/#owner-group-keys-ogks',
+    '/features/smart-albums/': '/design/organization/',
+    '/features/offline-library/': '/design/local-gallery/',
     '/design/module-map/': '/design/principles/',
     '/design/dependencies/': '/design/licensing/',
     '/design/cryptography/failure-modes/':

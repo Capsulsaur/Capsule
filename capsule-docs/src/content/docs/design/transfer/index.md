@@ -2,43 +2,39 @@
 title: Transfer Protocol
 description: The bidirectional, content-addressed protocol that moves encrypted blob bytes between Capsule clients and their home server
 audit: none
+governs:
+    - capsule-server/src/upload
+    - capsule-server/src/serve
+    - capsule-sdk/src/upload.rs
+    - capsule-sdk/src/upload
+    - capsule-sdk/src/fetch.rs
+    - capsule-sdk/src/fetch
 ---
 
-The **transfer protocol** moves blob bytes between a client and its home server in both directions. It is Capsule-owned and offers no generic transfer library or TUS compatibility.
+A photo leaves a phone as ciphertext, crosses a connection that may die at any byte, and must then exist on a server's disk before the phone deletes it. The transfer protocol is the contract for that journey, in both directions. It is Capsule's own and claims no compatibility with a generic upload protocol.
 
-| Page                             | Covers                                                                                    |
-| -------------------------------- | ----------------------------------------------------------------------------------------- |
-| [](/design/transfer/upload/)     | Resumable upload sessions, chunk rules, finalization, staged tiers T0/T1/T2, error codes  |
-| [](/design/transfer/download/)   | Tiered and ranged fetch, blob access scoping, the fallback ladder, the transfer scheduler |
-| [](/design/transfer/durability/) | Storage verification, deep re-hash, custody receipts, releasing local originals           |
+| Page                                  | Covers                                                                        |
+| ------------------------------------- | ----------------------------------------------------------------------------- |
+| [](/design/transfer/upload/)          | Upload sessions, chunk admission, finalization, error codes                   |
+| [](/design/transfer/upload-client/)   | The client half: recovery, source guards, chunk sizing, staged tiers, queues  |
+| [](/design/transfer/download/)        | Ranged fetch, who may fetch, what to show when a representation is missing    |
+| [](/design/transfer/durability/)      | When a client may release its own copy, storage verdicts, receipts            |
+| [](/design/transfer/scheduler/)       | Transfer order across both directions (unbuilt)                               |
 
-The metadata feed a client reads before deciding what to fetch is [](/design/sync/), not this protocol. Implementations: `capsule-server::upload`, `capsule-server::blob`, `capsule-server::verify`, `capsule-server::attestation`, `capsule-sdk::upload`, `capsule-sdk::fetch`, `capsule-sdk::verify`, `capsule-sdk::staged`. Wire shapes are the OpenAPI contract ([](/reference/api/)); these pages fix the semantics the schema cannot express.
+The metadata feed that tells a client what exists is [](/design/sync/). Wire shapes are the OpenAPI contract ([](/reference/api/)); these pages fix the semantics a schema cannot express.
 
-## Invariants
+## Threat
 
-Every implementation, on either side, MUST uphold:
+The server never holds a key, so it cannot look at a photo and see that it is damaged. Every integrity claim must rest on hashes and signatures, checked by whichever side can check them. Three failures matter most: the server acknowledges bytes that never reached the disk, an index row names bytes that are gone, and a client deletes the only good copy because it trusted either.
 
-- **I0.** The server never holds a key. Every byte it moves is opaque ciphertext except the signed provenance manifest, which is server-visible by design.
-- **I1. Blobs are immutable and content-addressed.** A blob is named by the hash of its stored bytes, the ciphertext content hash ([](/design/cryptography/primitives/)); bytes at an address never change. Identical bytes are one object.
-- **I2. The wire is strict.** A request that violates the contract is rejected with a machine-readable `error.*` code, never silently corrected or partially honoured.
-- **I3. A chunk is acknowledged only after it is durably committed.** The server fsyncs the staged range and records it in the committed set before answering `204`. An acknowledged byte is a byte on disk, and no write ever touches a committed byte.
-- **I4. Finalize re-hashes before commit.** The server recomputes the content hash over the staged bytes and re-runs the envelope checks before the blob is committed to its address. A mismatch is corruption, never retried server-side.
-- **I5. An index row never points at a missing blob.** The blob is committed (atomic rename plus directory fsync) before any index row references it. The failure direction is an unreferenced blob, which GC collects, never a dangling reference.
-- **I6. Custody and receipt are one fact.** A receipt is written in the same transaction that indexes the committed blob; neither exists without the other.
-- **I7. A client releases a local original only on server custody**, when every condition of [](/design/transfer/durability/#verify-before-destroy) holds.
-- **I8. Resume is driven by server truth, not client state.** The committed set comes from `HEAD`, in-flight sessions from `GET /v1/upload/sessions`, held tiers from the sync feed. Client-side queues are rebuildable caches.
-- **I9. Every transfer step is idempotent.** Re-creating a session, re-sending a chunk, re-finalizing, re-fetching a range and re-verifying all converge on the same state.
-- **I10. Every session terminates.** A session is driven to `Completed` or `FailedProcessing`, or discarded, and no staged file or reserved row outlives it.
-- **I11. The server never produces manifest bytes.** Manifests travel as `provenance` blobs and are served verbatim.
-- **I12. Semantics never depend on the transport.** Every operation means the same over HTTP/1.1, HTTP/2 and HTTP/3, and correctness survives the loss of any connection at any moment ([](/design/networking/#http-transport)).
-- **I13. No request waits on unbounded server work.** A request answers with the state as it stands; finalization and other long work run detached and are observed through `HEAD`.
+Two limits hold whatever the code does. No software can detect storage that acknowledges a flush and then loses it ([](#a1)). And a malicious server can always delete what it holds: the protocol makes that provable ([](/design/transfer/durability/#proof-of-loss)), not impossible.
 
 ## Flow
 
 ```mermaid title="Upload, sync and release flow"
 flowchart TB
     bundle["Uploader encrypts<br/>and signs bundle"]:::client
-    finalize["Finalize: claim, re-hash, envelope,<br/>commit, index, receipt"]:::server
+    finalize["Finalize: claim, re-hash, envelope,<br/>commit, ledger, index + receipt"]:::server
     store[("Blob store +<br/>asset index")]:::store
     feed["Sync feed advances"]:::server
     other["Other devices"]:::client
@@ -51,79 +47,169 @@ flowchart TB
     bundle -->|"POST /v1/storage/verify<br/>+ receipt"| release
 ```
 
+The order is the safety argument. Bytes become durable before they are acknowledged, reach their address before a row names them, and are named by a row before a receipt exists. A crash between any two steps therefore leaves something extra, never something missing: an unnamed file is collectable, while a row naming nothing is data loss.
+
+## Invariants
+
+Code and tests cite these by number.
+
+:::rules[Transfer invariants]{complete}
+
+I0. The server never holds a key. Every byte it moves is opaque ciphertext except the signed manifests, which are server-visible by design.
+
+I1. Blobs are immutable and content-addressed. A blob is named by the hash of its stored bytes ([](/design/cryptography/primitives/)); bytes at an address never change, and identical bytes are one object.
+
+I2. The wire is strict. A request that violates the contract is rejected with a machine-readable `error.*` code, never silently corrected or partially honoured.
+
+I3 (planned #1368). A chunk is acknowledged only after it is durably committed: the server fsyncs the staged range and records it before answering `204`, and no write touches a committed byte. The order is built; what is not is the failed flush, after which a retry of the same range can still be acknowledged.
+
+I4. Finalize re-hashes before commit. The server recomputes the content hash over the staged bytes and re-runs the envelope checks before the blob takes its address. A mismatch is corruption, never retried by the server.
+
+I5 (planned #1367, #1368). An index row never points at a missing blob: the blob is committed by atomic rename and directory fsync before any row references it. The order is built; a concurrent collector, and a commit onto an address whose directory sync failed, still break it.
+
+I6. Custody and receipt are one fact. A receipt is written in the transaction that indexes the committed blob; neither exists without the other.
+
+I7 (planned #1358, #1369). A client releases a local original only on server custody, when every condition of [](/design/transfer/durability/#verify-before-destroy) holds. Two of the conditions are not checked yet.
+
+I8. Resume is driven by server truth, not client state. The committed set comes from `HEAD`, in-flight sessions from `GET /v1/upload/sessions`, held tiers from the sync feed. Client queues are rebuildable caches.
+
+I9. Every transfer step is idempotent. Re-creating a session, re-sending a chunk, re-finalizing, re-fetching a range and re-verifying all converge on the same state.
+
+I10. Every session terminates. A session is driven to `Completed` or `FailedProcessing`, or discarded, and no staged file or reserved row outlives it.
+
+I11. The server never produces manifest bytes. Manifests travel as blobs and are served verbatim.
+
+I12. Semantics never depend on the transport. Every operation means the same over HTTP/1.1, HTTP/2 and HTTP/3, and correctness survives the loss of any connection at any moment ([](/design/networking/#http-transport)).
+
+I13. No request waits on unbounded server work. A request answers with the state as it stands; finalization and other long work run detached and are observed through `HEAD`.
+
+:::
+
 ## Failure Model
 
-- **M1.** The invariants hold only under [](#assumptions).
-- **M2.** A fault may refuse a write or cost a re-transfer, and never silently loses or corrupts data ([](/design/versioning/#system-invariants)).
-- **M3.** Where a fault has already destroyed a copy, the design **detects it, says so, and repairs from any copy that survives**.
+A fault may refuse a write or cost a re-transfer. It never silently loses or corrupts data ([](/design/versioning/#system-invariants)). Where a fault has already destroyed a copy, the design detects it, says so, and repairs from any copy that survives. All of this rests on four assumptions about the storage underneath.
 
 ### Assumptions
 
-- **A1. A completed `fsync` is durable.** Once `fsync` (or `fdatasync`) returns success on a file or directory, its data survives power loss and a kernel crash. Storage that acknowledges a flush from a volatile cache breaks every durability claim here, and no software check can prove otherwise.
-- **A2.** The server's blob root and PostgreSQL's data directory MUST sit on storage that honours flushes: no volatile write cache, or one with power-loss protection, and no mount option that disables barriers. Full contract and boot checks: [](/design/filesystem/server/#blob-root-filesystem-contract). The operator's proof is a power-cut drill on the deployed hardware ([](/guides/self-hosting/#blob-directory)).
-- **A3. The server is the durable copy, and it is still checked.** Server durability is checked before a client relies on it ([](/design/principles/#principles)), so a client may release its original only on server custody. Every original is re-read from storage before a client may release its copy ([](/design/transfer/durability/#verify-before-destroy)), and every blob is re-read on the scrub's rolling cadence afterwards ([](/design/filesystem/maintenance/#server-side-integrity-scrub)).
-- **A4. Client storage is losable** at any time: disk loss, full or wiped. Nothing a client holds is assumed to survive except what it has not yet handed to the server, which it keeps until custody.
+:::rules[Storage assumptions]{complete}
+
+A1. A completed `fsync` is durable: once it returns success, that file or directory survives power loss and a kernel crash. Storage that acknowledges a flush from a volatile cache breaks every durability claim here.
+
+A2. The server's blob root and PostgreSQL's data directory sit on storage that honours flushes: no volatile write cache without power-loss protection, and no mount option that disables barriers. The full contract is [](/design/filesystem/server/#blob-root-filesystem-contract); the operator's proof is a power-cut drill ([](/guides/self-hosting/#blob-directory)).
+
+A3. The server is the durable copy, and it is still checked. A client re-checks custody before it releases anything ([](/design/transfer/durability/#verify-before-destroy)), and the scrub re-reads stored blobs afterwards ([](/design/filesystem/maintenance/#server-side-integrity-scrub)).
+
+A4. Client storage is losable at any time. Nothing a client holds is assumed to survive except what it has not yet handed to the server, which it keeps until custody.
+
+:::
 
 ### Faults and Responses
 
-| #   | Fault                                                                                          | Where                                         | Response                                                                                                                                                                                                                                                                                                                                                                       |
-| --- | ---------------------------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| X1  | **`fsync` returns `EIO`**                                                                      | Server, staged chunk                          | The range is not recorded and the whole session fails (`FailedProcessing`, `error.upload.storage_failed`). `fsync` is **never retried**: a second one can report success for pages the kernel dropped. The stage is deleted, and the client re-creates the session onto a fresh file.                                                                                          |
-| X2  |                                                                                                | Server, finalization commit or directory sync | Finalization fails with `error.upload.storage_failed` and writes no index row. A file the rename already placed is an unreferenced orphan; a later commit of the same address replaces it with a freshly verified stage ([](/design/filesystem/server/#blob-store-layout)).                                                                                                    |
-| X3  |                                                                                                | Server, owner-ledger append                   | The segment is sealed: the process appends nothing more to it, the finalization fails, and the owner's writes are refused until a restart re-verifies the tail against the anchor ([](/design/filesystem/server/#anchor)).                                                                                                                                                     |
-| X4  |                                                                                                | Server, any of X1–X3                          | The blob root is marked **degraded**: new sessions answer `503 error.upload.unavailable`, sessions in flight fail at their next write, reads continue, logged at `ERROR`. Only a restart, which re-runs the boot checks, clears it.                                                                                                                                            |
-| X5  |                                                                                                | Client, download or bundle file               | The temporary file is deleted, never landed, and the transfer is retried from the start once; a second failure ends it as a local storage fault shown to the user.                                                                                                                                                                                                             |
-| X6  | **Torn write** (crash mid-write)                                                               | Server, staged chunk                          | Bytes outside the committed set are garbage ([](/design/transfer/upload/#chunk-rules-and-strictness)); the range is sent again.                                                                                                                                                                                                                                                |
-| X7  |                                                                                                | Server, blob                                  | Impossible by construction: a blob reaches its address only by renaming a file already fsynced whole.                                                                                                                                                                                                                                                                          |
-| X8  |                                                                                                | Server, ledger tail                           | A short or zeroed frame after the last whole entry is cut; damage followed by an entry refuses appends ([](/design/filesystem/server/#the-owner-ledger)).                                                                                                                                                                                                                      |
-| X9  |                                                                                                | Client, partial download                      | On resume the client re-checks the held prefix before extending it: with the key, chunk by chunk against the STREAM tags, truncating at the first that fails; without a key (a courier), by the final content-address check, which discards the partial and fetches again on a mismatch ([](/design/transfer/download/#resumption-and-verification)).                          |
-| X10 |                                                                                                | Client, library files                         | Temp file and rename throughout ([](/design/filesystem/maintenance/#atomic-writes-and-crash-recovery)).                                                                                                                                                                                                                                                                        |
-| X11 | **Disk full (`ENOSPC`)**                                                                       | Server                                        | The blob root keeps a free-space **reserve**. Below it, session creation and chunk writes answer `507 error.upload.storage_full` with `Retry-After`, while finalization, ledger appends, deletes, purges and garbage collection still run in the reserve, so other traffic never fails an upload whose bytes are all on the server ([](/design/quota/#enforcement-points)).    |
-| X12 |                                                                                                | Client, download                              | Keep the partial for resume and pause its class; run a cache sweep ([](/design/filesystem/client/#automatic-cache-management)); resume once space is back. Never evict a device-owned original, a canonical library file or a pinned representation to make room. Below the client's free-space floor only `visible` runs ([](/design/transfer/download/#transfer-scheduler)). |
-| X13 |                                                                                                | Client, staging and bundles                   | A write that cannot complete leaves the previous file in place (temp and rename), the asset stays queued, and the user is told the device is full. No original is released to make room for an upload's own staging.                                                                                                                                                           |
-| X14 | **Bit rot** (bytes at an address no longer hash to it)                                         | Server                                        | Found by a `deep` verify, the rolling scrub, or a read error while serving; repaired by [](#repairing-a-lost-or-corrupt-blob).                                                                                                                                                                                                                                                 |
-| X15 |                                                                                                | Client original                               | Found by scheduled content validation; re-fetched from the server if it holds the asset, surfaced loudly if not ([](/design/filesystem/maintenance/#repair)).                                                                                                                                                                                                                  |
-| X16 | **The server loses committed blobs** (disk loss, a restore from an old backup, operator error) | Server                                        | Found by the scrub's row → blob check, a `stored = false` verdict or a failed fetch. A committed row naming a missing blob is never deleted to hide it; repaired by [](#repairing-a-lost-or-corrupt-blob).                                                                                                                                                                     |
-| X17 | **The server loses its database**                                                              | Server                                        | The index is rebuilt from the ledger and blobs, and clients re-announce what a rebuild could not prove ([](/design/filesystem/server/#recovering-the-index-from-blobs-alone)).                                                                                                                                                                                                 |
+A failed flush is the dangerous fault. After `fsync` reports an error the kernel may mark the lost pages clean, so a second `fsync` can succeed over data that is gone. The response is therefore never to retry the flush but to abandon the file.
+
+:::rules[Failed flush]{complete}
+
+F1 (planned #1368). An `fsync` error on a staged range fails the whole session with `error.upload.storage_failed` and deletes the stage. The flush is never retried; the client re-creates the session onto a fresh file.
+
+F2 (planned #1368). An error while committing a blob or syncing its directory fails finalization and writes no index row. A later commit of the same address replaces whatever the rename left with freshly verified bytes.
+
+F3 (planned #0). An `fsync` error on an owner-ledger append seals the segment: the process appends nothing more to it and refuses the owner's writes until a restart re-verifies the tail against its anchor. Today the append is cut back and the next one proceeds.
+
+F4 (planned #0). Any of F1 to F3 marks the blob root degraded: new sessions answer `503 error.upload.unavailable`, sessions in flight fail at their next write, reads continue, and only a restart clears the mark.
+
+F5 (planned #0). A client deletes a download or bundle file whose flush failed, retries the transfer from the start once, and shows a second failure as a local storage fault. Today a flush error keeps the partial for the next attempt.
+
+:::
+
+:::rules[Torn writes]{complete}
+
+F6. Staged bytes outside the committed set are garbage, whatever the file holds, and are sent again ([](/design/transfer/upload/#chunk-rules-and-strictness)).
+
+F7. A blob cannot be torn: it reaches its address only by renaming a file already fsynced whole.
+
+F8. A short or zeroed frame after the last whole ledger entry is cut; damage followed by a whole entry refuses appends ([](/design/filesystem/ledger/)).
+
+F9. A resumed download re-reads the prefix it holds and lands by rename only after the address verifies over every byte, so a torn prefix is discarded and never read as the blob ([](/design/transfer/download/#resumption-and-verification)). Library files are written by temporary file and rename throughout ([](/design/filesystem/maintenance/#atomic-writes-and-crash-recovery)).
+
+:::
+
+:::rules[Full disk]{complete}
+
+F10 (planned #1467). The blob root keeps a free-space reserve. Below it, session creation and chunk writes answer `507 error.upload.storage_full` with `Retry-After`, while finalization, ledger appends, deletes and collection still run ([](/design/quota/#enforcement-points)).
+
+F11. A full blob root answers `507 error.upload.storage_full` wherever it is met, never an outage code, and commits nothing.
+
+F12 (planned #1387). A client short of space keeps its partial download, pauses that class of work and sweeps only reclaimable cache. It never evicts a device-owned original, a canonical library file or a pinned representation to make room.
+
+F13. A client staging write that cannot complete leaves the previous file in place and the asset queued. No original is released to make room for an upload's own staging.
+
+:::
+
+Rotted or lost bytes are found by a deep verify, the scrub, a failed read, or the client's own scheduled validation ([](/design/filesystem/maintenance/#repair)). A lost database is rebuilt from the owner ledger and the blobs, and clients re-announce what the rebuild could not prove ([](/design/filesystem/ledger/#rebuild)).
+
+:::rules[Loss is never hidden]{complete}
+
+F14. A committed row that names a missing blob is reported and never deleted to hide it.
+
+F15 (planned #0). A client original that fails validation is re-fetched from the server if the server holds it, and shown to the user if not.
+
+:::
 
 ### Repairing a Lost or Corrupt Blob
 
-Any device that can produce bytes hashing to the address can restore it, and the server checks the repair without a key.
+A content address is its own acceptance test. Any device that can produce bytes hashing to the address can restore it, and the server can check the repair without a key. None of this is built: today the deep scrub and deep verify report a bad blob and leave it in place.
 
-- **R1. Detect.** A `deep` re-hash, a scrub pass, or a read of a committed blob that fails with an I/O error or comes up short. A read error first queues a re-hash of that blob.
-- **R2. Quarantine.** A blob that fails its re-hash, or cannot be read at all, is moved to `quarantine/` with a reason and recorded as **lost**. Its index rows stay. From that moment:
-  - `stored`, `retrievable` and therefore `durable` are `false` for every asset naming it;
-  - a fetch answers as for an address the store does not hold;
-  - the asset's sync-feed entry is re-emitted with that role no longer held;
-  - the loss is logged at `ERROR` with the address, owner and roles.
-- **R3. Re-upload.** A client that sees a role it had seen held become unheld, or a `durable = false` verdict for an asset it holds a receipt for, re-uploads the blob **if it can produce the exact bytes**: a held copy of the ciphertext, or a deterministic re-seal of the plaintext original under the manifest's file key and nonce prefix ([](/design/cryptography/encryption/#blob-header)), checked against the address before a byte is sent. Re-sealing identical plaintext reproduces identical bytes and puts no second plaintext under a nonce.
-- **R4.** A derivative is not repaired; it is regenerated as a fresh derivative chain ([](/design/thumbnails/)).
-- **R5.** The re-upload of R3 is an ordinary session, because a lost address is not a duplicate ([](/design/transfer/upload/#deduplication-and-merge)).
-- **R6. Restore.** Finalization re-hashes the bytes, commits them to the address, clears the loss record, issues a fresh custody receipt and re-emits the feed entry. The quarantined copy stays for the operator until its retention ends ([](/design/filesystem/server/#quarantine-retention)).
-- **R7. Unrepairable.** When no device can produce the bytes, the loss stays recorded and visible, and the client's receipt is its proof of loss ([](/design/transfer/durability/#proof-of-loss)). The server never fabricates, substitutes or silently drops the row.
+:::rules[Blob repair]{complete planned="#1370"}
+
+R1. A failed deep re-hash, a scrub mismatch, or a read of a committed blob that errors or comes up short detects damage. A read error first queues a re-hash of that blob.
+
+R2. A blob that fails its re-hash or cannot be read is moved to `quarantine/` with a reason and recorded as lost. Its rows stay. From then on it is neither stored, retrievable nor durable, a fetch answers as for an address whose bytes are gone, the asset's feed entry is re-emitted with that role unheld, and the loss is logged at `ERROR`.
+
+R3. A client that sees a held role become unheld, or a non-durable verdict for an asset it has a receipt for, re-uploads if it can produce the exact bytes: a kept ciphertext, or a deterministic re-seal of the original under the manifest's file key and nonce prefix, checked against the address before a byte is sent. Re-sealing identical plaintext puts no second plaintext under a nonce.
+
+R4. A lost derivative is not repaired but regenerated as a fresh derivative chain ([](/design/thumbnails/)).
+
+R5. Finalizing a repair re-hashes the bytes, commits them, clears the loss record, issues a fresh receipt and re-emits the feed entry. The re-upload is an ordinary session, because a lost address is not a duplicate. The quarantined copy stays until its retention ends ([](/design/filesystem/server/#quarantine-retention)).
+
+R6. When no device can produce the bytes, the loss stays recorded and visible and the client's receipt is its proof ([](/design/transfer/durability/#proof-of-loss)). The server never fabricates, substitutes or drops the row.
+
+:::
 
 ### Client–Server Divergence
 
-- **V1.** Client state is a cache of server truth plus the work the client has not yet handed over (I8).
-- **V2.** Every divergence below is detected by a read the client already makes. It resolves toward the server for what the server holds, and toward the client for what only the client holds.
-- **V3.** No row is resolved by a client discarding something only it holds, or by the server inventing state.
-- **V4.** Wall-clock disagreement is never a divergence: every deadline the server states travels as a duration and is judged on the server's clock ([](/design/transfer/upload/#session-lifetime-and-discard)).
+Client state is a cache of server truth plus the work the client has not yet handed over. Each disagreement below is found by a read the client already makes.
 
-| Client believes                                         | Server holds                                                         | Detected by                                                                       | Resolution                                                                                                                       |
-| ------------------------------------------------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| A chunk is committed                                    | No record of it (an asynchronously committed record lost in a crash) | `HEAD` reports less than was acknowledged                                         | Re-send the range; each loss charges the transfer's recovery budget ([](/design/transfer/upload/#idempotency-and-resumption))    |
-| A session is live                                       | Nothing (expired, discarded), or a session failed on a storage fault | `404 error.upload.session_not_found`, or `FailedProcessing` on `HEAD`             | Re-create the session and restart the blob                                                                                       |
-| Nothing (it crashed after create)                       | A live session                                                       | `GET /v1/upload/sessions` on resume                                               | Resume it from `HEAD`, or cancel it if the asset was deleted                                                                     |
-| Finalization is pending (its answer was lost)           | `Completed` or `FailedProcessing`                                    | `HEAD` or the session list                                                        | Take the terminal outcome                                                                                                        |
-| The asset is safely stored (it holds a receipt)         | The blob is lost or quarantined                                      | The feed entry re-emitted with the role unheld; `durable = false`; a failed fetch | Re-upload if it can produce the bytes ([](#repairing-a-lost-or-corrupt-blob)); otherwise keep the receipt as proof of loss       |
-| Its sync cursor is valid                                | A rebuilt index in a new sync epoch                                  | `error.sync.cursor_stale`                                                         | Resync from zero, discard nothing, re-announce held manifests ([](/design/filesystem/server/#sync-epoch-and-client-re-announce)) |
-| A blob is cached on disk                                | —                                                                    | The file is missing, or fails its hash when read                                  | Evict the entry and fetch again                                                                                                  |
-| Its upload queue                                        | —                                                                    | The queue was lost with the app's data                                            | Rebuild it from the local index, held roles on the feed and the session list; no work is lost                                    |
-| A trashed asset is restorable                           | Its retention window has closed on the server's clock                | `410` on fetch; the restore is refused                                            | Degrade to the held representation ([](/design/transfer/download/#fallback-ladder)); the server's clock decides                  |
-| Its quota admits an upload                              | The account is hard-exceeded                                         | `error.quota.exceeded` at create                                                  | Pause and surface; `GET /v1/quota` is the truth                                                                                  |
-| A courier is uploading its hand-off (origin)            | The hand-off forfeited, or never started                             | The hand-off's state, read with the origin's own session                          | Re-queue the upload ([](/design/peering/#delegation))                                                                            |
-| Its hand-off copy is still owed to the server (courier) | Custody of every member                                              | A receipt the courier fetched itself                                              | Drop the copy                                                                                                                    |
+:::rules[Resolving a disagreement]{complete}
 
-## Known Gaps
+D1. A divergence resolves toward the server for what the server holds and toward the client for what only the client holds. Nothing is resolved by a client discarding something only it holds, or by the server inventing state.
 
-- **A failed staged `fsync` does not fail the session.** `write_durably` (`capsule-server/src/blob/fs.rs:69`) returns the error, and `write_staged` logs it and answers a storage error (`capsule-server/src/blob/fs.rs:388-392`) with the session still live, so a retry of the same range can be acknowledged after a second `fsync` that reports success for pages the kernel dropped. `error.upload.storage_failed` does not exist.
+D2. Wall-clock disagreement is never a divergence. Every deadline the server states travels as a duration and is judged on the server's clock.
+
+:::
+
+| Client believes                           | Server holds                                         | Found by                                                  | Resolution                                                                                           |
+| ----------------------------------------- | ---------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| A chunk is committed                      | No record of it (lost in a crash)                    | `HEAD` reports less                                       | Re-send; each loss charges the recovery budget                                                       |
+| A session is live                         | Nothing, or a failed session                         | `404 session_not_found`, or `HEAD`                        | Re-create it and restart the blob                                                                    |
+| Nothing (it crashed after create)         | A live session                                       | `GET /v1/upload/sessions`                                 | Resume it, or cancel it if the asset was deleted                                                     |
+| Finalization is pending                   | A terminal outcome                                   | `HEAD`                                                    | Take the outcome                                                                                     |
+| The asset is stored (it has a receipt)    | The blob is missing                                  | A non-durable verdict or a failed fetch                   | Repair above; otherwise the receipt is proof of loss                                                 |
+| Its sync cursor is valid                  | A rebuilt index in a new epoch                       | `error.sync.cursor_stale`                                 | Resync from zero, discard nothing, re-announce ([](/design/filesystem/ledger/#sync-epoch-and-client-re-announce)) |
+| A blob is cached on disk                  | —                                                    | The file is missing or fails its hash                     | Evict the entry and fetch again                                                                      |
+| Its upload queue                          | —                                                    | The queue was lost                                        | Rebuild from the local index, the feed and the session list                                          |
+| A trashed asset is restorable             | Its window closed on the server's clock              | `410` on fetch                                            | Degrade to the held representation                                                                   |
+| Its quota admits an upload                | The account is over its limit                        | `error.quota.exceeded`                                    | Pause and show it                                                                                    |
+| A courier is uploading its hand-off       | It never started                                     | Today only the origin's own deadline                      | Re-queue the upload ([](/design/peering/#delegation))                                                |
+
+## Validation
+
+- Write order: `capsule-server/tests/upload.rs::finalization_crash_between_rename_and_commit_leaves_no_dangling_reference` and `capsule-server/tests/upload.rs::a_crash_after_the_ledger_append_leaves_an_entry_and_never_a_row`.
+- Custody and receipt together: `capsule-server/tests/receipts.rs::a_fault_before_the_custody_commit_leaves_neither_row_nor_receipt` and its sibling after the commit.
+- Full disk: `capsule-server/tests/upload.rs::a_full_disk_mid_chunk_is_a_507_and_the_retry_at_the_same_offset_lands`.
+- No request waits: `capsule-server/tests/upload.rs::neither_the_completing_chunk_nor_head_waits_for_the_re_hash`.
+- Killed processes, at seeded points, both binaries: `capsule-e2e/tests/kill_anywhere.rs`.
+- Not tested: a failing `fsync`, a power cut, and a client flush failure (F5). No hook injects them.
+
+## Gaps
+
+Failed flush [#1368](https://github.com/Capsulsaurus/Capsule/issues/1368), collector race [#1367](https://github.com/Capsulsaurus/Capsule/issues/1367), loss record and repair [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), free-space reserve [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467), release conditions [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358) and [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), hand-off state [#1481](https://github.com/Capsulsaurus/Capsule/issues/1481).

@@ -1,115 +1,135 @@
 ---
 title: Quota
-description: Storage quota accounting, thresholds, and enforcement points
+description: What storage costs whom, what a full account may still do, and how the count stays honest
 audit: none
+governs:
+    - capsule-server/src/quota
+    - capsule-server/src/upload/reservation.rs
+    - capsule-server/src/routes/quota.rs
+    - capsule-server/src/federation/pull/pulled
 ---
 
-- **G1.** Quota is charged to `upload_user_id` (the authenticated uploader), not `owner_id`, so an on-behalf upload costs the account that spent the storage.
+A server has one disk and many accounts, and cannot tell a photo from noise. Quota decides who pays for which bytes, and must do it without three things going wrong: an account that cannot delete its way back under its limit, a count that drifts from what is stored, and a charge that tells one account what another holds.
 
-This page owns the accounting model, the thresholds and the enforcement points; the code is [`capsule-server/src/quota/mod.rs`](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-server/src/quota/mod.rs) and the wire contract is [](/reference/api/quota/).
+## Threat
+
+An uploader who fills the disk for everyone, a leaked upload link, a peer server pushing without end, and an accounting error that refuses a legitimate backup.
+
+Today the first is undefended by quota: **every deployment runs without limits**, because none can be configured ([](#t4)), and nothing keeps space in reserve to let the last uploads finish ([](#e6)). A full disk is answered wherever it is met, finalization included.
 
 ## Accounting Model
 
-- **A1.** `quota_used(user)` is the sum of the ciphertext sizes of every blob attributed to that user: originals, derivatives, metadata blobs and provenance blobs.
-- **A2. Attribution is global by content address.** A blob counts against only the first uploader; a later identical upload is a merge ([](/design/transfer/upload/#deduplication-and-merge)) and charges nothing.
-- **A3.** The address is over ciphertext ([](/design/cryptography/encryption/#content-address)) and every file key is fresh, so two users' copies of the same photo never share an address: a merge is the same sealed bytes arriving again (a retry, a re-announce, a federated pull), never evidence that two people hold the same plaintext.
-- **A4. Derivatives count.** Thumbnails, previews and model-tagged derivatives such as synced embeddings ([](/design/ai/#synced-embeddings)) are charged like any blob.
-- **A5. Trash counts at full size** until the retention window ([](/design/organization/#retention-window)) expires and the asset is hard-purged.
-- **A6. Credit belongs to the GC sweep, not the purge.** A purge drops one asset's references. The bytes are credited back, to whoever the ledger says was charged, only when the collector ([](/design/filesystem/server/#deletion-and-garbage-collection)) releases a zero-reference blob.
-- **A7. Federated-received blobs count against the receiver**, deduped by content hash, as described in [](#federated-blobs).
+:::rules[Accounting]{complete}
+
+A1. Usage is the sum of the ciphertext sizes of every blob attributed to the account that uploaded it, not to the owner it was filed under. Originals, derivatives, metadata and manifests all count.
+
+A2. Attribution is global by content address: the first uploader is charged and the same bytes again cost nothing. Addresses are over ciphertext sealed under per-asset keys, so the same bytes mean a retry or a pull, not two people holding one photo.
+
+A3. Trash counts in full. Bytes are credited when the collector releases a blob, to whoever the ledger charged, and not when a purge drops one reference.
+
+A4. A departed album member stays charged for what they uploaded until a writer deletes it and the collector releases it.
+
+:::
 
 ### Federated blobs
 
-- **F1.** Pulled blobs are bounded by a per-`(receiving_user, source_peer)` caching budget, `FEDERATION_PEER_BUDGET_PERCENT` (0 to 100, default 25% of the receiver's hard limit): the storage side of per-peer compartmentalization ([](/design/federation/#per-peer-compartmentalization)).
-- **F2.** The number of albums an account may subscribe to is bounded separately, at 1,000 ([](/design/federation/#token-lifecycle-and-chain-of-trust)).
-- **F3. Budget usage.** Usage on a peer is the distinct metadata blobs held by every album the account subscribes to there, live or lapsed, each blob once however many of those albums hold it.
-- **F4.** A pulled album is shared by all its local subscribers, so a blob it holds is charged in full to each of them, never split.
+A server pulls a shared album's metadata on behalf of its subscribers, so a remote peer's growth becomes local bytes.
 
-**The budget refuses growth, never holdings.**
+:::rules[Pulled bytes]{complete}
 
-- **F5.** A pulled page that holds a blob new to some subscriber and leaves that subscriber's usage past its budget is not written at all. The pull worker ([](/design/federation/#egress-pull-worker)) defers the album to its next interval without counting a failure or spending the peer's error budget.
-- **F6.** A page that adds nothing new to anyone is always written, so lowering the budget stalls growth and never removes or blocks what is held.
-- **F7.** A subscriber's usage on a peer can pass the budget by at most what its other albums there commit concurrently, one page each.
-- **F8. In `quota_used`**, a pulled blob counts once per receiver across every album it subscribes to on every peer, live or lapsed, in full to each subscriber.
-- **F9.** A pulled blob is not counted again if the receiver's own ledger attribution (an upload or a reservation) already holds the address. It is still counted if another account holds that attribution, because leaving it out would tell the receiver that someone else on this server stored those bytes.
-- **F10.** The pulled charge is defined by what is held, never written by a caller.
-- **F11.** The Postgres ledger stores it as a per-account total beside a per-account-and-address reference count, and the schema maintains both in the same transaction as every write that changes a subscription, a held blob or an attribution. It therefore lands in the same transaction as the pulled page that holds the blob, and ends when the holding does: on unsubscribe, or when the job's rows are forgotten.
-- **F12.** The pulled charge can never be credited twice or below zero, and the collector's release of an attribution never credits pulled bytes.
-- **F13.** The caching budget caps these same bytes rather than adding to them.
-- **F14.** Pulled growth is never refused at the hard limit, so it is one way an account becomes hard-exceeded; unsubscribing is always the way back.
-- **F15.** A usage read is one row whatever the account holds.
-- **F16. Drift.** The stored total is a copy of a derivable fact, so the ledger keeps the derivation beside it.
-- **F17.** An audit compares every account's stored holdings and total with what its rows derive in one snapshot, and rebuilds an account that differs under that account's lock.
-- **F18.** The audit is part of the quota port, so every ledger answers it; one that derives the total on every read holds no copy and reports no drift.
-- **F19.** `capsule-server scrub` reports each drifted account as a finding ([](/design/filesystem/maintenance/#server-side-integrity-scrub)) and repairs nothing; `capsule-server rebuild` names them and, with `--apply`, rebuilds them.
+F1. Pulled blobs count against each subscriber in full, once across every album they follow, on top of nothing they already pay for. A blob another account uploaded is still counted, because leaving it out would reveal that someone here stored it.
+
+F2. Each account has a budget per peer, a share of its hard limit that the deployment sets ([](/design/federation/#per-peer-compartmentalization)).
+
+F3. The budget refuses growth, never holdings. A page that is new to some subscriber and passes their budget is not written at all, and the album is deferred without counting a failure. A page that adds nothing new is always written.
+
+F4. The pulled charge is defined by what is held and is maintained in the transaction that changes a subscription, a held blob or an attribution. No caller writes it, so it cannot be credited twice or fall below zero, and it ends when the holding does.
+
+F5. The stored total is a copy of a derivable fact, so an audit compares it with the derivation under one snapshot. The scrub reports a difference and `rebuild --apply` repairs it ([](/design/filesystem/operations/#integrity-scrub)).
+
+F6. Pulled growth is not refused at the hard limit, so it can carry an account over. Unsubscribing is the way back.
+
+:::
 
 ## Thresholds and States
 
-| State             | Condition                                    | Refuses                                                                                                         |
-| ----------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| **OK**            | `used < soft_limit`                          | nothing                                                                                                         |
-| **Soft warning**  | `soft_limit ≤ used < hard_limit`             | nothing; the client raises the `quota_soft` alert ([](/design/notifications/#alert-classes))                    |
-| **Hard exceeded** | `used ≥ hard_limit`                          | new upload sessions and new share-link metadata records ([](/design/share-links/#quota)); all other writes work |
-| **Grace expired** | hard-exceeded for longer than `grace_window` | additionally every metadata-growth write (caption/tag edits, new share or upload links)                         |
-| **Suspended**     | set by an operator, whatever `used`          | every growth write: new upload sessions, drop sessions charged to the account, every metadata-growth write      |
+::source{file="capsule-server/src/quota/mod.rs" symbol="QuotaState"}
 
-- **T1.** The writes a `delete`, `trash-restore` or trash-empty produces MUST always be admitted: a user must be able to delete their way back under quota.
-- **T2.** Entering the grace window raises `quota_grace_expiring`.
-- **T3.** Reads are never refused by quota.
-- **T4.** Limits and grace window are deployment-configurable: a default soft and hard limit for every account, and a per-account override an operator sets with the server CLI.
-- **T5.** "No quota" is `hard_limit = u64::MAX`, which runs the same code path.
-- **T6. Open registration needs a finite default, or an explicit choice not to have one.** `serve` refuses to start with password registration enabled ([](/design/authentication/)) and no default limit configured.
-- **T7.** An operator who wants no quota says so explicitly (a default of `unlimited`), and the server logs that choice at `WARN` on every start.
-- **T8.** A server that accepts no open registration (password authentication disabled) may leave the default unset, which means unlimited.
+```mermaid title="Quota states"
+stateDiagram-v2
+    [*] --> OK
+    OK --> SoftWarning: usage reaches the soft limit
+    SoftWarning --> HardExceeded: usage reaches the hard limit
+    HardExceeded --> GraceExpired: still over after the grace window
+    HardExceeded --> OK: delete, then collect
+    GraceExpired --> OK: delete, then collect
+    OK --> Suspended: operator
+    Suspended --> OK: operator
+```
+
+:::rules[States]{complete}
+
+T1. A hard-exceeded account is refused new upload sessions and new share-link metadata; every other write works. Past the grace window it is also refused metadata growth.
+
+T2. The writes of a delete, a restore or emptying the trash are always admitted, in every state. Reads are never refused.
+
+T3. "No quota" is an unreachable limit on the same code path.
+
+T4 (planned #1466). A deployment sets default limits and grace, and an operator overrides them per account.
+
+T5 (planned #1466). A server that accepts open registration refuses to start with no default limit, unless the operator says `unlimited`, which is logged at `WARN` on every start.
+
+:::
 
 ### Suspension
 
-- **S1. Suspended** is an administrative or billing act, not a threshold.
-- **S2.** Suspended outranks every other state, so a suspended account reports `suspended` whatever it uses, on an unlimited deployment too.
-- **S3.** A growth write a suspension refuses answers `error.quota.suspended`.
-- **S4.** Only an operator sets or lifts a suspension, with `capsule-server quota suspend <USER_ID>` and `capsule-server quota unsuspend <USER_ID>`. Freeing space does not lift it, and no charge or release touches it.
-- **S5.** A suspension is durable (the quota ledger keeps the instant it began), and suspending a suspended account keeps the first instant.
-- **S6.** A suspension is a quota state, not the moderation suspension ([](/design/moderation/#account-suspension)), which refuses uploads, shares and links only and answers `error.moderation.account_suspended`.
-- **S7.** A quota suspension leaves reads, deletes and restores admitted.
+:::rules[Suspension]{complete}
+
+S1. Suspension is an administrative act and outranks every other state, whatever the usage. It refuses every growth write with `error.quota.suspended` and admits reads, deletes and restores.
+
+S2. Only an operator sets or lifts it. Freeing space does not, and suspending twice keeps the first instant. It is durable.
+
+S3. It is not the moderation suspension ([](/design/moderation/#account-suspension)), which is a different state with its own code.
+
+:::
 
 ## Enforcement Points
 
-- **Upload session creation is the hard enforcement point**, with the dedup-release check below as its one follow-up. Session creation ([](/design/transfer/upload/#endpoints)) refuses with `error.quota.exceeded` if `used + declared_size` crosses the hard limit, and with `error.quota.suspended` for a suspended account, before any pending row is written. Once open and charged, the declared size is the cap and the session may complete; finalization does no quota check.
-- **Cancellation, expiry, pressure discard and `FailedProcessing`** release the reservation. A live session of another account, admitted against the released attribution because it was deduped, is then charged for the bytes **past the hard-limit check**, and keeps running. It is never discarded for it. Charging past the limit can carry that account over its hard limit, which then refuses its next session as usual. The overshoot is bounded by reservations another account was already admitted for, so it never stores bytes no account's quota covered. A suspended account's session is the one exception: it is cancelled, and its next request answers `error.quota.suspended` rather than `404`.
-- **The blob root's free-space reserve** is the server-wide backstop under every account's quota. Below the reserve, session creation and chunk writes answer `507 error.upload.storage_full`, whatever the account's quota says. Finalization, ledger appends, deletes, purges and garbage collection still run, so bytes already on the server always finish, and the way back (deleting) always works ([](/design/transfer/#failure-model)). The reserve covers ledger entries, directory growth and anything else sharing the volume while writes drain. It defaults to the larger of 2% of the volume and 4 GiB and is deployment-configurable.
-- **Metadata-update writes** are checked as metadata growth.
-- **Staged uploads and streaming import** ([](/design/transfer/upload/#upload-tiering-staged-uploads), [](/design/import/pipeline/#import-upload-streaming-mode)) need no special case: each session is charged at its own creation. Exhaustion mid-stream refuses the next session, and no local original is released for an asset that did not upload.
+Session creation is the one place a limit is checked. After that the declared size is a promise already paid for, so finalization never fails a photo for quota.
+
+:::rules[Enforcement]{complete}
+
+E1. Creating a session that would cross the hard limit, or for a suspended account, is refused before any row is written. Finalization checks nothing.
+
+E2. Every way a session ends without its bytes releases its reservation, unless the bytes are stored or another live session of the same uploader declares them.
+
+E3. A reservation whose session expired is released by a sweep that asks for a committed blob and a live session first, and again after.
+
+E4. When the released attribution had let another account's session in free, that account is charged instead. A session already finalizing is charged past its limit.
+
+E5 (planned #1468). A still-uploading session is likewise charged past the limit and keeps running, and a suspended account's session answers its quota code. Today either is discarded, and its next request sees only `404`.
+
+E6 (planned #1467). Below a free-space reserve on the blob root, by default the larger of 2% of the volume and 4 GiB, session creation and chunks answer `507` whatever the account's quota says. Finalization, ledger appends, deletes, purges and collection still run, so bytes already received always finish and deleting always works.
+
+E7. A staged or streaming upload needs no special case: each session is charged at its own creation. Exhaustion refuses the next one, and no local original is released for an asset that did not upload.
+
+E8. A guest's drop is charged to the link's owner when its session is created, so a leaked link cannot exceed the owner's limit. Adopting it charges only the new metadata and manifest.
+
+:::
 
 ## Scope Decisions
 
-- **C1. Sponsored accounts** roll up to the sponsor's quota ([](/design/cryptography/keys/#delegatedsponsored-accounts)).
-- **C2. Web-upload drops** are charged to the link owner at drop-session creation ([](/design/web-upload/#drop-and-adoption-lifecycle)), so a leaked link cannot exceed the owner's hard limit.
-- **C3.** Adoption in place ([](/design/web-upload/#why-adopt-in-place)) charges only its new metadata and provenance blobs.
-- **C4.** A drop in the inbox is a reference the collector honours ([](/design/filesystem/server/#deletion-and-garbage-collection)); a discarded or expired drop frees its bytes at the next GC.
-- **C5. Departed album members keep their charge.** A member's upload to a shared album stays attributed to the member after removal, until a current writer deletes the asset and the collector releases it.
-- **C6. Per-album quotas and billing** are out of scope; billing, where present, only sets the limits.
-
-## Known Gaps
-
-- Limits are not yet configurable: every deployment runs the unlimited default, so neither the open-registration refusal nor a per-account override exists ([#1466](https://github.com/Capsulsaurus/Capsule/issues/1466)).
-- The blob root has no free-space reserve; `ENOSPC` is answered `507` wherever it strikes, finalization included ([#1467](https://github.com/Capsulsaurus/Capsule/issues/1467)).
-- A deduped session whose charge is refused after a reservation transfer is still discarded as the uniform `404` ([#1468](https://github.com/Capsulsaurus/Capsule/issues/1468)).
+Per-album quotas and billing are out of scope; billing would only set the limits. Sponsored accounts are a draft ([](/design/protocol/identity/sponsored-accounts/)).
 
 ## Validation
 
-- **V1.** Session creation crossing the hard limit is refused with `error.quota.exceeded` and writes no pending row.
-- **V2.** Two users upload the same content; only the first is debited.
-- **V3.** When the first cancels, the second's live session is charged past the hard limit and finishes; a suspended second account's session is cancelled and answers `error.quota.suspended` (`upload::reservation`).
-- **V4.** Below the free-space reserve, session creation and chunks answer `507 error.upload.storage_full` while a claimed finalization, a delete and a GC sweep still complete.
-- **V5.** `serve` refuses to start with password registration enabled and no default limit; an explicit `unlimited` starts and logs `WARN`.
-- **V6.** Trash counts until hard-purge; purge plus GC sweep credits the bytes back with no orphaned derivative still counting.
-- **V7.** A departed member stays charged until the collector releases the address (`quota::conformance`).
-- **V8.** Grace expiry refuses metadata growth but admits delete and restore.
-- **V9.** Suspension refuses a growth write at every enforcement point and admits it again after unsuspend; reads and deletes are never refused, and the state survives a restart.
-- **V10.** `GET /v1/quota` reports accurate `used` and `state`.
-- **V11.** A pulled page past a subscriber's caching budget on its peer writes nothing, a blob counts once across a subscriber's albums on a peer, and a page adding nothing new is admitted past the budget (`federation::pull::pulled::conformance`).
-- **V12.** A pulled blob counts in full against each subscriber's `quota_used`, once across its albums and once beside its own attribution, and an unsubscribe releases it for that subscriber only (`quota::conformance`).
-- **V13.** The stored pulled total equals the derived one after every write path, racing writers, the backfill and a rebuild of injected drift (`quota::postgres`).
-- **V14.** A ledger written only through its port reports no pulled drift and its reconcile moves nothing (`quota::conformance`).
-- **V15.** Drift injected behind the Postgres triggers is a scrub finding, named and left alone by a dry-run rebuild, and rebuilt by `rebuild --apply` (`quota::postgres`).
-- **V16.** Each drifted account is its own scrub finding, and the scrub never reconciles (`scrub`).
+- Charging: `capsule-server/tests/quota.rs::an_upload_past_the_hard_limit_is_refused_at_creation`, `capsule-server/tests/quota.rs::a_blob_another_account_already_holds_costs_nothing`, `capsule-server/src/upload/reservation/tests.rs::a_session_opening_as_the_sweep_releases_gets_the_reservation_back`.
+- Transfer of a charge: `capsule-server/src/upload/reservation/tests.rs::a_finalizing_session_is_charged_past_its_limit_and_left_to_its_finalizer`, `capsule-server/src/upload/reservation/tests.rs::another_accounts_session_over_its_hard_limit_is_discarded_not_charged`.
+- States: `capsule-server/src/quota/tests.rs::a_lifecycle_write_is_admitted_in_every_state`, `capsule-server/tests/quota.rs::the_grace_window_stops_metadata_growth_but_never_a_delete`, `capsule-server/tests/quota.rs::a_drop_to_a_suspended_owners_link_is_refused_until_the_owner_is_unsuspended`.
+- Credit: `capsule-server/src/gc/tests.rs::a_swept_blob_credits_its_bytes_back_to_the_account_they_were_charged_to`.
+- Pulled bytes: the conformance suites of the quota ledger and the pulled-album store, on both adapters.
+- Not tested: a disk that fills while several uploads finalize.
+
+## Gaps
+
+Limits [#1466](https://github.com/Capsulsaurus/Capsule/issues/1466), reserve [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467), refusal code [#1468](https://github.com/Capsulsaurus/Capsule/issues/1468).

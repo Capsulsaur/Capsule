@@ -1,14 +1,49 @@
 ---
 title: Metadata
-description: The CBOR sidecar schema v1, the CRDT semantics for collaborative metadata, identifiers, and geolocation
+description: The CBOR sidecar schema v1, its encoding and binding rules, and identifiers
 audit: none
+governs:
+  - capsule-core/src/sidecar/**
+  - capsule-core/src/cbor/**
+  - capsule-core/src/exif/**
+  - capsule-core/src/domain/**
+  - capsule-core/metadata-schema.json
+  - capsule-library/src/lifecycle/metadata.rs
+  - capsule-library/src/sidecar_io.rs
 ---
 
-The CBOR sidecar is the canonical metadata record for every asset, plaintext and local only ([](/design/filesystem/client/)). This page owns its **rules**. Its **shapes** are the Rust types in `capsule-core/src/sidecar/`: every table between `schema` markers is generated from them and from their doc comments, so a shape is edited there and regenerated with `mise run metadata-schema`.
+A photo without its metadata is half lost: when it was taken, where, by which camera, what its owner called it, which
+album it is in. Capsule keeps all of that in one signed CBOR document beside the original, the sidecar, rather than in a
+database. A library can then be rebuilt from its files, and a device that holds the files holds everything.
 
-- **G1.** Every implementation MUST encode the sidecar byte-for-byte as specified, or cross-peer signatures break.
-- **G2.** Other docs name fields and never re-declare them, and nor does the prose here.
-- **G3.** Rawshift extracts media metadata and Capsule maps it into these fields. Chromahash is called directly, never through Rawshift.
+The sidecar is the canonical record for every asset. On the device it is plaintext, like the original it describes
+([](/design/filesystem/client/)). The server holds it only sealed.
+
+## Failure it answers
+
+Four things go wrong with metadata. An older client drops a field it does not know and signs the rest. Two devices
+encode the same values differently, and signatures break on one of them. Two people edit at once, and one edit vanishes.
+And a share carries more than its sender meant, such as the coordinates of a home. The rules below answer the first two
+here; [](/design/metadata/merge/) answers the third and [](/design/metadata/privacy/) the fourth.
+
+Three limits are open today. Unknown keys nested inside a known value do not survive a re-sign
+([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)). Registers order writes by device clocks
+([](/design/threat-model/risks/#r12)). And no reader compares a sidecar's chain link with the manifest that seals it
+([](#p3)).
+
+This page owns the rules. The shapes are the Rust types: every table between `schema` markers is generated from them and
+from their doc comments, so a shape is edited there and regenerated with `mise run metadata-schema`. A label in
+parentheses inside those tables names a rule of this page. Other pages name fields and never declare them again.
+
+```mermaid title="From a file to a sealed, signed sidecar"
+flowchart LR
+  orig["Original"]:::client -- "extracted facts" --> side["Sidecar:<br/>canonical CBOR"]:::client
+  edit["User edits"]:::client -- "registers and sets" --> side
+  side -- "signed" --> blob["Sealed metadata blob"]:::client
+  blob -- "hash" --> man["Signed manifest"]:::client
+  man --> srv["Server:<br/>manifest and ciphertext"]:::server
+  blob --> srv
+```
 
 ## Sidecar Schema v1
 
@@ -98,9 +133,20 @@ The CBOR sidecar is the canonical metadata record for every asset, plaintext and
 
 <!-- schema:end -->
 
-- **S1.** `tags_user` holds the asset's user **labels** and `regions` its labelled image regions. [](/design/organization/#labels) specifies both, with the stack and album label records.
-- **S2.** `regions`, `media_subtype`, `original_filename`, `capture_settings`, `video`, `edits` and `sensitivity_ai` are additive top-level keys, added without a `sidecar_schema` bump: older readers keep each verbatim as an unknown key. **Unknown keys are preserved verbatim at every depth**, inside a known value as at the top level, re-signed with it, and never executed.
-- **S3.** `sensitivity_ai` holds the sensitive-content flag ([](/design/ai/#sensitive-content)). The AI writes it. A user can only dismiss it, writing `flagged: false` under the same `model_id` and `model_version`. It merges as an LWW register under L2.
+:::rules[Schema]{complete}
+
+S1. `tags_user` holds the asset's user labels and `regions` its labelled image regions. [](/design/organization/#labels)
+specifies both, with the stack and album label records.
+
+S2 (planned #1503). `regions`, `media_subtype`, `original_filename`, `capture_settings`, `video`, `edits` and
+`sensitivity_ai` are additive keys, added without a schema bump: an older reader keeps each verbatim. Unknown keys are
+preserved verbatim at every depth, inside a known value as at the top level, re-signed with it, and never acted on.
+
+S3 (planned #0). `sensitivity_ai` holds the sensitive-content flag ([](/design/ai/#sensitive-content)). The AI writes
+it. A user can only dismiss it, writing `flagged: false` under the same model id and version. It merges as a register
+([](#l2)).
+
+:::
 
 ### Value Types
 
@@ -238,7 +284,7 @@ A hybrid signature over the canonical map without its `signature` key.
 
 ### CRDT Types
 
-The shape of each merged value on the wire, over its value type `T`. [](#collaborative-metadata) specifies how each merges.
+The shape of each merged value on the wire, over its value type `T`. [](#collaborative-metadata) says how each merges.
 
 <!-- schema:start Lww, Stamped, OrSet, AddId, AiTag -->
 
@@ -293,9 +339,12 @@ An AI-suggested tag (kept in a structurally separate OR-set from user tags).
 
 ### Original File Name
 
-`original_filename` is the name the original had when it entered the library. Consumers: export's `original` naming scheme ([](/design/export/#file-and-folder-names)), info page ([](/design/clients/)).
+`original_filename` is the name the original had when it entered the library. Export's `original` naming scheme and the
+info page use it. Nothing writes it yet.
 
-- **N1. Source.**
+:::rules[Original file name]{complete planned="#1447"}
+
+N1. Where it comes from:
 
 | Origin              | Name                                                          |
 | ------------------- | ------------------------------------------------------------- |
@@ -304,14 +353,21 @@ An AI-suggested tag (kept in a structurally separate OR-set from user tags).
 | Android             | The MediaStore display name                                   |
 | An exporter archive | The name the exporter's record gives                          |
 
-- **N2.** A base name, never a path.
-- **N3.** NFC-normalized, with control characters and both `/` and `\` removed, then truncated on a character boundary to 255 bytes, keeping the extension. An empty result is absent.
-- **N4.** As imported, never edited. The user names an asset with its caption; a rename changes nothing here.
-- **N5.** Stripped by default when sharing, through a share link or to a federated peer ([](#privacy-on-export)). A plaintext export for oneself keeps it, because its file names come from it; the **share** export preset strips it.
+N2. It is a base name, never a path.
+
+N3. It is NFC-normalized, has control characters and both `/` and `\` removed, and is truncated on a character boundary
+to 255 bytes, keeping the extension. An empty result is absent.
+
+N4. It is as imported and never edited. A user names an asset with its caption.
+
+N5. It is stripped by default when sharing, through a link or to a federated peer ([](/design/metadata/privacy/)). A
+plaintext export for oneself keeps it, because its file names come from it.
+
+:::
 
 ### Capture Settings
 
-`capture_settings` records the lens and the exposure; `camera_id` records the camera body. Import fills both from the original's EXIF; the gap is under [](#known-gaps).
+`capture_settings` records the lens and the exposure; `camera_id` records the body. Import does not fill either yet.
 
 <!-- schema:start CaptureSettings -->
 
@@ -334,16 +390,30 @@ An AI-suggested tag (kept in a structurally separate OR-set from user tags).
 
 <!-- schema:end -->
 
-- **K1.** These values MUST be in the sidecar: it is the only record that reaches every device without the original ([](#local-and-server-metadata-equivalence)), and derivatives carry no EXIF.
-- **K2.** As imported, never edited, with no user register. Re-deriving them from the original (the same repair as for capture time, [](#as-imported-and-user-values)) is a `metadata-update` that rewrites only `capture_settings` and `camera_id`.
-- **K3.** EXIF rationals are kept verbatim as the `[numerator, denominator]` pair the file holds. A zero denominator makes the field absent. Display form is a client concern.
-- **K4.** Each string is NFC-normalized, has its NUL padding and control characters removed, is trimmed, and is truncated on a character boundary to 128 bytes. An empty result is absent.
-- **K5.** EXIF `LensSerialNumber` is not stored.
-- **K6.** Camera and lens are search axes ([](/design/search/#indexed-axes)), and `camera`, `lens`, `capture_settings.iso` and `capture_settings.focal_length_35mm` are smart-album terms ([](/design/organization/#smart-album-definition-schema)).
+:::rules[Capture settings]{complete planned="#1447"}
+
+K1. These values are in the sidecar, because it is the only record that reaches every device without the original, and
+derivatives carry no EXIF.
+
+K2. They are as imported, with no user register. Re-deriving them from the original is a `metadata-update` that rewrites
+only `capture_settings` and `camera_id`.
+
+K3. An EXIF rational is kept verbatim as the `[numerator, denominator]` pair the file holds. A zero denominator makes the
+field absent.
+
+K4. Each string is NFC-normalized, loses its NUL padding and control characters, is trimmed, and is truncated on a
+character boundary to 128 bytes. An empty result is absent.
+
+K5. The lens serial number is not stored.
+
+K6. Camera and lens are search axes ([](/design/search/#indexed-axes)), and `camera`, `lens`, `capture_settings.iso` and
+`capture_settings.focal_length_35mm` are smart-album terms.
+
+:::
 
 ### Video Info
 
-`video` records what a video's container says about its main video track. Consumer: the info page ([](/design/clients/#asset-info-page)).
+`video` records what a container says about its main video track, for the info page.
 
 <!-- schema:start VideoInfo -->
 
@@ -359,32 +429,70 @@ An AI-suggested tag (kept in a structurally separate OR-set from user tags).
 
 <!-- schema:end -->
 
-- **I1.** Import fills it for every `video/*` `content_type` and never for a still.
-- **I2.** As imported, never edited. Re-deriving it from the original is a `metadata-update` that rewrites only `video`.
-- **I3.** The frame rate is kept as the `[numerator, denominator]` pair the container records. A zero in either term makes the field absent. A variable-rate track records its nominal rate, else none.
-- **I4.** `codec` is the identifier verbatim, with control characters removed and truncated to 32 bytes. An empty result is absent. The display name is a client concern.
+:::rules[Video info]{complete planned="#1447"}
+
+I1. Import fills it for every `video/*` `content_type` and never for a still.
+
+I2. It is as imported. Re-deriving it from the original is a `metadata-update` that rewrites only `video`.
+
+I3. The frame rate is kept as the pair the container records. A zero in either term makes the field absent. A
+variable-rate track records its nominal rate, else none.
+
+I4. `codec` is the identifier verbatim, with control characters removed and truncated to 32 bytes. An empty result is
+absent.
+
+:::
 
 ### As-Imported and User Values
 
-Capture time and location each have two fields: the value the import recorded and the user's correction.
+Capture time and location are the two facts a camera gets wrong most often, and the two a user most wants to fix. Each
+has two fields, so a correction never costs the evidence it corrects.
 
-- **A1.** `capture_timestamp` and `gps` hold what the original said when it entered the library: its own EXIF, else the exporter record folded with it. A user edit never overwrites them.
-- **A2.** `capture_timestamp_user` and `gps_user` are LWW registers holding the user's correction. Both are wire-absent until first written: an uncorrected sidecar encodes byte-identically to one written before they existed, and older readers keep them verbatim as unknown keys.
-- **A3.** A `gps_user` value always has `source = manual`. A stamped `None` means "no location": it hides the imported fix without erasing it.
-- **A4.** The **effective** value is the user's register if ever written, else the as-imported field. The timeline, search and every client view use it.
-- **A5.** The `media/{YYYY}/{YYYY-MM}` shard is fixed at import from `capture_timestamp`; a correction does not move the bundle.
-- **A6.** Re-deriving the as-imported capture time from the original rewrites `capture_timestamp` only and never touches the user's register.
-- **A7.** `gps_capture` is what the original recorded about the fix in `gps` beyond its position: altitude, horizontal accuracy, the GPS receiver's time, capture direction, and the datum-ambiguity signal (J6). It is written once at import, only beside a fix taken from the original's own GPS tags, and a user's location edit never touches it. It is a top-level key rather than fields inside `gps` because a reader that predates it keeps an unknown top-level key verbatim and re-signs it, while a field inside `gps` would be lost. Its own structs refuse a key they do not know, so a later field inside it is refused, never dropped.
+:::rules[Two fields per fact]{complete}
+
+A1. `capture_timestamp` and `gps` hold what the original said when it entered the library: its own EXIF, else the
+exporter record folded with it. A user edit never overwrites them.
+
+A2. `capture_timestamp_user` and `gps_user` are registers holding the user's correction. Both are absent from the wire
+until first written, so an uncorrected sidecar encodes as it would without them.
+
+A3. A `gps_user` value always has `source = manual`. A stamped `None` means "no location": it hides the imported fix
+without erasing it.
+
+A4. The effective value is the user's register if ever written, else the as-imported field. The timeline, search and
+every client view use it.
+
+A5. The `media/{YYYY}/{YYYY-MM}` shard is fixed at import from `capture_timestamp`. A correction does not move the
+bundle.
+
+A6. Re-deriving the as-imported capture time from the original rewrites `capture_timestamp` only, and never touches the
+user's register.
+
+A7 (planned #1503). `gps_capture` is what the original recorded about the fix in `gps` beyond its position: altitude,
+horizontal accuracy, the receiver's time, direction, and the datum-ambiguity signal (J6). It is written once at import,
+only beside a fix from the original's own tags, and a user's location edit never touches it. It is a top-level key
+because an older reader keeps an unknown top-level key. A key it does not know inside `gps_capture` is kept too, as
+[](#s2) says. Today one is refused: nothing is lost, but the asset is skipped by a rebuild and quarantined by sync until
+the reader is upgraded.
+
+:::
 
 ### Batch Time Corrections
 
-A batch corrects the capture time of a whole selection in one operation.
+A camera set to the wrong zone gets every photo of a trip wrong, so a batch corrects a selection at once.
 
-- **B1. Shift** adds a signed duration to each asset's effective capture time.
-- **B2. Set zone** keeps each asset's local wall-clock time and gives it a new UTC offset or IANA zone.
-- **B3.** Both write `capture_timestamp_user` per asset and never touch `capture_timestamp`.
-- **B4.** The batch is staged and committed atomically ([](/design/threat-model/validation/#atomicity-invariants)) and previewed before and after per asset.
-- **B5.** Undo is one more batch, writing the prior effective values back.
+:::rules[Batch corrections]{complete planned="#1293"}
+
+B1. _Shift_ adds a signed duration to each asset's effective capture time. _Set zone_ keeps each local wall-clock time
+and gives it a new offset or IANA zone.
+
+B2. Both write `capture_timestamp_user` per asset and never touch `capture_timestamp`.
+
+B3. The batch is previewed before and after per asset, and staged and committed atomically
+([](/design/threat-model/validation/#atomicity-invariants)). Undo is one more batch that writes the prior effective
+values back.
+
+:::
 
 ### Edit Recipe
 
@@ -416,22 +524,40 @@ A batch corrects the capture time of a whole selection in one operation.
 
 <!-- schema:end -->
 
-- **R1.** An edit never rewrites the original: `hash`, the original blob and its manifest never change, so an edit needs no `replace` ([](/design/authorization/#the-closed-action-set)) and a restore is still byte-exact.
-- **R2.** A recipe change re-renders the thumbnail and preview tiers on the client as a `derivative-replace`, and their provenance names the recipe's hash ([](/design/cryptography/provenance/#derivative-provenance)).
-- **R3.** Reset is a stamped `None`.
-- **R4.** A reader that does not know `recipe_version` keeps the register verbatim, renders the unedited original and says so. It never applies part of a recipe.
-- **R5.** Export offers the edited rendering or the original ([](/design/export/)).
+:::rules[Edit recipe]{complete planned="#1291"}
+
+R1. An edit never rewrites the original: its hash, blob and manifest do not change, so an edit needs no `replace` and a
+restore is still byte-exact.
+
+R2. A recipe change re-renders the thumbnail and preview tiers on the client as a `derivative-replace`, and their
+provenance names the recipe's hash ([](/design/cryptography/provenance/#derivative-provenance)).
+
+R3. Reset is a stamped `None`.
+
+R4. A reader that does not know `recipe_version` keeps the register verbatim, renders the unedited original and says so.
+It never applies part of a recipe.
+
+R5. Export offers the edited rendering or the original ([](/design/export/)).
+
+:::
 
 ### Schema Versioning Rules
 
-- **V1.** `sidecar_schema` is CBOR field 0 under deterministic key order, so a reader knows the schema before parsing the rest.
-- **V2.** A client whose `max_known_sidecar_schema < sidecar_schema` keeps the sidecar's bytes verbatim and **never applies or writes** it (refuse-by-default, [](/design/threat-model/)).
-- **V3.** The signature covers `_unknown`, so stripping unknown fields is detectable.
-- **V4.** An album's pinned protocol version constrains which sidecar schemas may be written into it ([](/design/versioning/#album-protocol-version-pinning)).
+:::rules[Versioning]{complete}
+
+V1. `sidecar_schema` is CBOR key 0 under deterministic key order, so a reader knows the schema before it parses the rest.
+
+V2. A client whose known maximum is below `sidecar_schema` keeps the sidecar's bytes verbatim and never applies or writes
+it.
+
+V3. The signature covers unknown keys, so stripping them is detectable.
+
+V4. An album's pinned protocol version constrains which sidecar schemas may be written into it
+([](/design/versioning/#album-protocol-version-pinning)).
+
+:::
 
 ### Closed Enum Value Sets
-
-- **E1.** These value sets and `content_type` are closed ([](/design/threat-model/schema-rules/)); adding a value requires a new, later-dated `protocol_version`.
 
 <!-- schema:start content_type, CullFlag, StackType, StackRole, GpsSource, GpsDatum, HeightReference, AccuracyKind, NorthReference, DatumAmbiguity, MediaSubtype -->
 
@@ -548,128 +674,178 @@ Why a fix's stored datum may not be the one it was taken in.
 
 <!-- schema:end -->
 
-- **E2.** `content_type` has exactly one canonical MIME value per format, never an alias such as `image/jpg`. The still values are exactly those `StillFormat::mime` returns (`capsule-core/src/media/detect.rs`). The RAW row is the set search and smart albums call `raw`.
-- **E3.** Import sets `media_subtype` from the platform's own flag where there is one (Photos' screenshot and screen-recording subtypes), else from a source scope whose `SourceKind` is `screenshots` ([](/design/organization/#scope-grammar-local-source--album-mapping)), else from the file's own screenshot marker. It is never inferred from the pixels. Absent means an ordinary capture. It drives the Screenshots collection and the latest-screenshots shortcut ([](/design/platform-integrations/)).
-- **E4.** A `derived` fix is computed from other evidence, such as a GPS track or a neighbouring asset's fix. It is written only by an explicit user action, never automatically (the same rule as promoting `tags_ai` to `tags_user`), and never over an `exif` or `manual` fix.
-- **E5.** A position is stored **verbatim** in the datum supplied and never converted at rest, since GCJ-02 → WGS-84 has no exact inverse. BD-09 is never stored: it is folded to GCJ-02 at the input edge with an error-bounded (sub-meter) iterative inverse, and an entry whose fold cannot be certified inside 1 m is refused. A classic datum an original names (`GPSMapDatum` `TOKYO`) has no stored value either, so it is shifted to WGS-84 at the input edge within its published Helmert accuracy, never stored under a datum it is not in. The conversions are the `geocoordinates` library's (J5).
-- **E6.** `datum` is an additive key within schema v1, wire-absent when `wgs84`, so pre-`datum` sidecars stay byte-identical. `gps` merges as one atomic value.
+:::rules[Values]{complete}
+
+E1. These value sets and `content_type` are closed ([](/design/threat-model/schema-rules/)). Adding a value requires a
+new, later-dated protocol version.
+
+E2. `content_type` has exactly one canonical MIME value per format, never an alias such as `image/jpg`. The RAW row is
+the set that search and smart albums call `raw`.
+
+E3 (planned #1447). Import sets `media_subtype` from the platform's own flag where there is one, else from a source scope
+of kind `screenshots`, else from the file's own screenshot marker. It is never inferred from the pixels. Absent means an
+ordinary capture.
+
+E4 (planned #990). A `derived` fix is computed from other evidence, such as a GPS track or a neighbouring asset. It is
+written only by an explicit user action, and never over an `exif` or `manual` fix.
+
+E5. A position is stored verbatim in the datum supplied and never converted at rest, since GCJ-02 to WGS-84 has no exact
+inverse. BD-09 is never stored: it is folded to GCJ-02 at the input edge by an error-bounded inverse, and refused where
+the fold cannot be certified inside 1 m. A classic datum an original names (`GPSMapDatum` `TOKYO`) is shifted to WGS-84
+at the input edge, never stored under a datum it is not in.
+
+E6. `datum` is absent from the wire when `wgs84`, so sidecars written before it exist stay byte-identical. `gps` merges as
+one atomic value.
+
+:::
 
 ### Canonical CBOR Encoding
 
-- **D1.** The sidecar and the encrypted metadata blob ([](/design/cryptography/encryption/#metadata-encryption)), whose plaintext is this document, MUST serialize byte-identically in every implementation: the signed manifest ([](/design/cryptography/provenance/#asset-manifest)) commits to the bytes. Encoding is RFC 8949 §4.2 deterministic (D2–D6).
-- **D2.** Definite-length encoding only.
-- **D3.** Shortest-form integers.
-- **D4.** Bignums (tags 2 and 3) in preferred form (RFC 8949 §3.4.3): a magnitude that fits in 64 bits is the plain integer, and the byte string carries no leading zeros. Canonicalization refuses a negative bignum below -2^127.
-- **D5.** Map keys sorted by bytewise order of their encoded form, no duplicates. This includes `_unknown`, re-sorted on write so round-trips are byte-stable.
-- **D6.** Floats in the shortest IEEE-754 form that round-trips exactly; canonical quiet NaN. Prefer integers or strings in signed structures.
-- **D7.** Conformance is a **blocking cross-language gate** against shared known-answer vectors, the same fixtures the metadata blob wire format uses ([](/design/cryptography/encryption/#metadata-blob-wire-format)).
+The signed manifest commits to these bytes, so two implementations that encode one document differently have a broken
+signature and nothing to show for it.
+
+:::rules[Encoding]{complete}
+
+D1. The sidecar, and the metadata blob whose plaintext it is, serialize byte-identically in every implementation, by the
+deterministic encoding of RFC 8949 §4.2: definite lengths only, and shortest-form integers.
+
+D2. Bignums (tags 2 and 3) are in preferred form: a magnitude that fits in 64 bits is the plain integer, and the byte
+string has no leading zeros. A negative bignum below -2^127 is refused.
+
+D3. Map keys are sorted by the bytewise order of their encoded form, without duplicates. Unknown keys are re-sorted among
+the known ones, so a round trip is byte-stable.
+
+D4. Floats take the shortest form that round-trips exactly, with the canonical quiet NaN. Signed structures prefer
+integers or strings.
+
+D5 (planned #1484). Conformance is a blocking gate against known-answer vectors shared by every language that encodes
+one, made by an independent encoder.
+
+:::
 
 ### Local and Server Metadata Equivalence
 
-- **Q1.** The plaintext of the server's encrypted metadata blob _is_ this signed `SidecarV1`, the same bytes the client stores at `media/{uuid}.cbor`.
-- **Q2.** The signed manifest ([](/design/cryptography/provenance/#asset-manifest)) commits to `metadata_blob_hash` on every `create`, `replace` and `metadata-update`.
-- **Q3.** A client that decrypts the blob MUST find it byte-identical to its locally stored signed sidecar, and the blob's content hash MUST equal `metadata_blob_hash`.
-- **Q4.** A client never persists a sidecar that does not round-trip to the committed hash ([](/design/threat-model/validation/#client-side-validation-invariants)). The server enforces the blob-hash match as invariant 25 of [](/design/threat-model/validation/#server-side-validation-invariants).
+A device that has the plaintext and a device that only has the server must not hold two versions of the truth.
+
+:::rules[One document]{complete}
+
+Q1. The plaintext of the server's metadata blob is this signed sidecar, the same bytes the client stores beside the
+original.
+
+Q2. The signed manifest commits to `metadata_blob_hash` on every `create`, `replace` and `metadata-update`.
+
+Q3. A client that decrypts the blob finds it byte-identical to its stored sidecar, with the committed hash, and never
+persists one that does not round-trip to it ([](/design/threat-model/validation/#c6)). The server enforces the hash
+(invariant 25).
+
+:::
 
 ### Provenance Binding and Sealing Order
 
-- **P1.** `provenance_chain_hash` references the **prior** chain head, never the write that seals this sidecar.
-- **P2.** **`sidecar.provenance_chain_hash` MUST equal the sealing manifest's `prior_provenance_hash`**, both absent on `create`.
-- **P3.** Every reader compares the two before it applies a sidecar, and a divergence is quarantined, never applied; a writer setting the field is not enough on its own ([](/design/threat-model/risks/)).
+A sidecar and its manifest each name a hash, so one of them must be written first. The sidecar is, and it names the
+chain as it was before this write.
 
-Sealing order:
+:::rules[Chain link]{complete}
 
-1. Fix the prior head `H` (`None` on `create`).
+P1. `provenance_chain_hash` references the prior chain head, never the write that seals this sidecar.
+
+P2. A sidecar's `provenance_chain_hash` equals the sealing manifest's `prior_provenance_hash`, and both are absent on
+`create`.
+
+P3 (planned #0). Every reader compares the two before it applies a sidecar, and quarantines a divergence. A writer that
+sets the field is not enough. No reader does this yet ([](/design/threat-model/risks/#r13)).
+
+:::
+
+The sealing order:
+
+1. Fix the prior head `H` (none on `create`).
 2. Author and sign the sidecar with `provenance_chain_hash = H`.
 3. Seal it into the metadata blob ([](/design/cryptography/encryption/#metadata-blob-wire-format)) and compute its content hash.
-4. Build and sign the manifest with `prior_provenance_hash = H` and that `metadata_blob_hash`; append it as the new head.
+4. Build and sign the manifest with `prior_provenance_hash = H` and that `metadata_blob_hash`, and append it as the new head.
 
 ### Add-id Binding
 
-- **O1.** `add_id = (device_id: UUIDv4, monotonic_counter: u64)`, the counter incremented per device per (asset, OR-set).
-- **O2.** Every OR-set remove targets a specific `add_id`. A remove naming an `add_id` the receiver never observed is **rejected**, not a no-op ([](/design/threat-model/scenarios/)).
-- **O3.** A counter MUST never repeat for a `(device_id, asset, OR-set)` once it reached a written sidecar, or two adds alias.
-- **O4.** The counter is persisted in the local index ([](/design/filesystem/client/#desktop-library-layout)) and on restart reseeded to one past the maximum counter in the device's own signed sidecars, fetched from the server if not held locally.
-- **O5.** It resets to zero only when no sidecar bears the `device_id`; in practice a reinstall enrolls a new `device_id`.
+How an OR-set's add ids are issued and never repeated is [](/design/metadata/merge/#add-ids).
 
 ## Identifiers
 
-- **U1.** The sidecar `uuid`, manifest `file_id`, provenance/server `asset_id` and metadata-key-salt `blob_id` are **the same UUIDv7**, minted once at import and never re-minted; validators assert equality.
+:::rules[Identifiers]{complete}
+
+U1. The sidecar `uuid`, the manifest `file_id`, the provenance and server `asset_id` and the `blob_id` in a metadata
+key's salt are one UUIDv7, minted once at import and never re-minted. Validators assert that they are equal.
+
+:::
 
 | Identifier              | Form                                                         | Meaning                                                               |
 | ----------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------- |
 | `camera_id`             | Device model plus a per-device identifier such as the serial | Camera body                                                           |
 | `device_id`             | UUIDv4, so it leaks no creation order                        | Generated on the importing device                                     |
-| `session_id`            | UUIDv7                                                       | Authenticated import session ([](/design/authentication/#session-id)) |
+| `session_id`            | UUIDv7                                                       | Authenticated import session ([](/design/authentication/)) |
 | `stack_id`, `import_id` | UUIDv7                                                       |                                                                       |
 
 ## Privacy on Export
 
-- **X1.** When an asset crosses a trust boundary (a share link for a non-member, a plaintext export or an external backup handed off, or a federated peer outside the owner's home server; see [](/design/share-links/), [](/design/export/) and [](/design/federation/)), these fields are stripped unless the user opts in **per export**:
+What leaves with an asset, field by field, is [](/design/metadata/privacy/). Four rules bind every path that lets one
+leave:
 
-| Field                                                                                                                                              | Default on export                                                                                     | Opt-in retains                                     |
-| -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| Camera serial number (the `serial` of `camera_id`; the model stays)                                                                                | Emptied                                                                                               | Full value                                         |
-| Device identifier (`device_id`, every register stamp's device, every OR-set `add_id` device)                                                       | Nil UUID; OR-set elements re-issued under it, tombstones dropped                                      | Full value                                         |
-| Session ID                                                                                                                                         | Nil UUID                                                                                              | Full value                                         |
-| Edit history (the `superseded` log of every LWW register: prior captions, capture times, flags, locations, region versions)                        | Emptied; only each register's current value leaves                                                    | Retained                                           |
-| GPS coordinates (`gps` and every `gps_user` value, superseded ones included when the history is retained)                                          | Snapped to a 1,000 m grid (X10)                                                                       | Full precision                                     |
-| GPS capture metadata (`gps_capture` whole: altitude, accuracy, GPS time, direction, datum ambiguity), which locates a capture more finely than X10 | Stripped                                                                                              | Retained, with full-precision coordinates          |
-| Personal contact tags (faces matched to a known person)                                                                                            | Stripped with `regions`, the only field that names a face                                             | Retained                                           |
-| Image regions and their labels (`regions`)                                                                                                         | Stripped                                                                                              | Retained                                           |
-| Original file name (`original_filename`)                                                                                                           | Stripped when sharing, the share preset included; else kept (N5)                                      | Retained                                           |
-| Edit recipe (`edits`)                                                                                                                              | Dropped; where an edited rendering leaves, it leaves in its place                                     | Retained, with the unedited original it applies to |
-| Placeholder (`lqip`)                                                                                                                               | Kept while no crop is set; under one, recomputed over the edited frame, or dropped where it cannot be | Retained as stored                                 |
-| Sensitive-content flag (`sensitivity_ai`)                                                                                                          | Stripped; the recipient's client may flag it again                                                    | Retained                                           |
+:::rules[Crossing a boundary]{complete}
 
-- **X2.** `capture_settings`, `video`, `media_subtype` and the camera model identify no one and leave unchanged.
-- **X2.1. Under a crop, what was cropped out stays home.** When an asset's `edits` sets a crop, a share carries the edited renditions and does not name the original unless the user opts in for that share, because the original, a derivative of the unedited frame and an `lqip` of it each show what the crop removed.
-- **X3.** Keys the exporting reader does not know (`_unknown`, at every depth) are always dropped, under every opt-in.
-- **X4.** A copy with anything stripped is unsigned.
-- **X5.** Stripping applies to the exported copy only; the library sidecar is untouched.
-- **X6.** The opt-in is chosen for one export and never stored.
-- **X7.** Syncing the same user's own devices is not a boundary crossing.
-- **X8.** Stripping is the **issuing client's** obligation, since the server holds no key. The server's half is containment: a share serves only the content addresses its record enumerates.
-- **X9.** A share link carries each covered asset's stripped sidecar inside its sealed record ([](/design/share-links/#the-share-metadata-record)). Plaintext export applies the same strip, through its presets ([](/design/export/#trust-boundary)).
-- **X10. Coarse location** snaps a fix to a grid of `P` = 1,000 metres, uniform at every latitude, in the fix's own datum. A degree of latitude is `M` = 111,195 metres, rounding is to the nearest, halves away from zero, and the cosine is the pure-Rust `libm`'s:
+X1 (planned #0, #1382). When an asset crosses a trust boundary (a share link, a plaintext export or an external backup handed off, or a
+federated peer outside the owner's home server), the fields the privacy table lists are stripped unless the user opts in
+for that one export. A share link does this today. A federated pull does not, and plaintext export is not built.
 
-```text
-lat_step = P / M
-lat'     = clamp(round(lat / lat_step) * lat_step, -90, 90)
-lon_step = P / (M * cos(lat'))
-lon'     = 0                                  if lat' = ±90 or lon_step >= 360
-           k * lon_step                       otherwise, k = round(lon / lon_step),
-                                              one nearer 0 if |k * lon_step| > 180
-```
+X2. Stripping applies to the copy that leaves. The library's sidecar is untouched, and syncing the same user's devices
+is not a crossing.
 
-- **X11.** The longitude step uses the **snapped** latitude. The precision `P` is stored and sent in metres; only its display follows the user's region ([](/design/i18n/#language-and-region)).
+X3. Keys the exporting reader does not know are dropped, whatever the user opts in to.
+
+X4. A copy with anything stripped is unsigned.
+
+:::
 
 ## Collaborative Metadata
 
-User-editable fields may be edited concurrently and offline, so they are CRDTs.
+User-editable fields can be edited on two devices at once and offline, so they are CRDTs. [](/design/metadata/merge/)
+makes the argument and says where it does not hold yet.
 
-- **L1.** Tags are OR-sets with `add_id` binding ([](#add-id-binding)).
-- **L2.** Every single-value field typed `Lww` ([](#lww)) is an LWW register in which the **later write on the asset's provenance chain wins**. The chain is the only order ([](/design/authorization/#authorizing-a-lifecycle-operation)).
-- **L3.** A writer extends the chain only at its head. A write made offline against an old head is re-signed on the new head before it is accepted.
-- **L4.** A register's `ts` and `by` record who wrote it and when they said they did, and are audit-only: no merge compares them ([](/design/threat-model/schema-rules/)).
-- **L5.** `stack_membership` admits a stamped `None`, so join, move and leave are each one LWW write.
+:::rules[How each field merges]{complete}
+
+L1. Tags are OR-sets, and each add has an id of its own ([](/design/metadata/merge/#add-ids)).
+
+L2 (planned #0). Every field typed `Lww` ([](#lww)) is a last-writer-wins register. Which of two writes is the last is
+not decided ([](/design/metadata/merge/#register-order)). Today it is the one with the later `ts`, and the larger device
+id on a tie.
+
+L3 (planned #0). A writer extends an asset's chain only at its head, and a write made against an old head is re-signed on
+the new one before it is accepted. The server refuses the stale write; no client re-signs it yet.
+
+L4 (planned #0). A register's `ts` and `by` record who wrote it and when they said they did, and are audit-only: no merge
+compares them. Today the merge does.
+
+L5. `stack_membership` admits a stamped `None`, so joining, moving and leaving are each one register write.
+
+:::
 
 ### Surfacing Concurrent Edits
 
-- **L6.** The losing value of a concurrent caption edit (one written against a head that another caption write had already superseded) is appended to the `superseded` log of the `caption` register (≤ 16, oldest evicted) with author and time, so the UI can offer restore.
-- **L7.** Ratings keep no log: the `rating` register has no `superseded` entries, in the schema or on the wire.
-- **L8.** Clients must never strip the caption's `superseded` log ([](/design/threat-model/schema-rules/#forbidden-client-behaviors)).
+:::rules[Displaced captions]{complete}
+
+L6. The losing value of a concurrent caption edit is kept in the `superseded` log of the `caption` register with its
+author and time (16 at most, oldest evicted), so a client can offer it back. A client never strips that log
+([](/design/threat-model/schema-rules/#f5)).
+
+:::
 
 ### How Operations Travel
 
-- **T1.** Capsule encrypts **operations**, not state. Merges are commutative and associative, so arrival order and stale replays do not matter.
-- **T2.** Operations reconcile into the sidecar, which stays the source of truth. They name **known fields only** (unknown-field ops are version-gated), and reconciliation re-emits `_unknown` verbatim.
-- **T3.** Each operation carries the `prior_provenance_hash` chain link, like any lifecycle action ([](/design/authorization/#the-closed-action-set)).
-- **T4.** The same path carries each album's album-group assertion ([](/design/federation/#the-album-group-assertion)) and the per-owner library-settings document ([](#the-library-settings-document)). The default-album designation ([](/design/organization/#the-default-album)) is separate: a non-secret server-side pointer.
+A metadata write travels as a whole re-sealed sidecar under a signed `metadata-update`. Sending the operation instead is
+designed and not built: [](/design/metadata/merge/#operations).
 
 ### The Library-Settings Document
 
-**Deferred post-v1.** The schema is normative as written.
+Settings that belong to the owner and not to an asset (smart albums, import scopes, people) live in one synced document,
+which is not built. Its envelope, key and merge are [](/design/metadata/settings/). Its shape:
 
 <!-- schema:start LibrarySettingsV1 -->
 
@@ -689,94 +865,81 @@ User-editable fields may be edited concurrently and offline, so they are CRDTs.
 
 <!-- schema:end -->
 
-This page owns the envelope, keying, versioning and merge; the section value schemas are owned by [](/design/organization/#smart-album-definition-schema), [](/design/organization/#scope-grammar-local-source--album-mapping), [](/design/federation/#membership-and-rendering), [](/design/people/#corrections) and [](/design/memories/#synced-state).
-
-- **Y1. Shape.** Every section is a keyed map of LWW registers over `Option<value>`; a stamped `None` is a tombstone. The document has no `signature` field: each mutation is a signed operation. An absent or `None` cover falls back to the newest constituent asset.
-- **Y2. Readers.** Readable by the owner's devices and by **no** album co-member, so it is keyed under a dedicated subkey of the account master key, not an AMK.
-- **Y3. Id.** `settings_doc_id` is an identifier, not a key: a random UUIDv7 held in the sealed identity ([](/design/cryptography/keys/#registered-accounts)). It is not derived from the master key, so it survives rotation.
-- **Y4. Key.** Operations use the metadata-blob wire format ([](/design/cryptography/encryption/#metadata-blob-wire-format)) with its ordinary 56-byte header, `key_epoch = 0` and the content key below, where `settings_key` is the dedicated master-key subkey. Both derivations are **proposed**.
-
-```text
-settings_key = HKDF-SHA512(ikm = master key, salt = settings_doc_id, info = "library-settings-key/v1", length = 32)
-content key  = HKDF-SHA512(ikm = settings_key, salt = settings_doc_id || nonce, info = "library-settings/v1", length = 32)
-```
-
-- **Y5.** A fresh nonce per write re-rolls key and nonce; a reused nonce is refused.
-- **Y6. Versioning.** Encoding is [](#canonical-cbor-encoding), with refuse-to-write when `max_known_settings_schema < settings_schema`, as for sidecars. A `SmartAlbumDefinition` with a newer `predicate_schema` is preserved verbatim and never evaluated or stripped.
-- **Y7. Merge.** Each mutation is a device-signed, sealed `(section, key, stamped value)` operation with the `prior_provenance_hash` link. Merge is field-wise LWW by position on the document's own operation chain, as in L2, with no cross-field invariants. The `ts` inside an operation is audit-only. The server sees only the header and ciphertext.
-
-- **Y8. Rotation.** A master-key rotation re-seals every live operation under the new `settings_key`, with a fresh nonce, **before** the old master key is dropped ([](/design/cryptography/keys/#key-rotation-and-revocation)). An operation another device sealed under the old key and delivered after the rotation is opened with the old key, which the rotating device keeps until every device has acknowledged the new one, and is re-sealed on receipt.
-- **Y9. Sponsored accounts** hold no library-settings document until they are redesigned ([](/design/cryptography/keys/#delegatedsponsored-accounts)).
-
 ### Grouping Convergence (Requirement)
 
-- **F1.** **Every grouping operation, manual or AI, is idempotent and order-independent**:
+:::rules[Grouping]{complete}
 
-| Structure                                                                                    | Mechanism                                              | Why it converges                                                                                                                                               |
-| -------------------------------------------------------------------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tags (`tags_user` / `tags_ai`)                                                               | OR-set                                                 | Add/remove keyed by `add_id`; commutative, associative, idempotent                                                                                             |
-| Regions (`regions`)                                                                          | Map of LWW registers, each holding an OR-set of labels | Merged as a semilattice: a delete is final, live writes keep the later shape and the union of labels                                                           |
-| Every field typed `Lww` ([](#lww))                                                           | LWW register                                           | Total order by provenance-chain position; replay is a no-op                                                                                                    |
-| Smart albums, unnamed people clusters, aggregated federated albums ([](/design/federation/)) | Computed views                                         | Nothing stored; membership is a deterministic function of inputs ([](/design/organization/#system--smart-albums-views), [](/design/ai/#ai-output-containment)) |
-| People corrections (names, merges, assignments)                                              | LWW maps in the library-settings document              | People are a pure function of faces plus corrections, so devices that hold the same corrections show the same people ([](/design/people/))                     |
-| Container-album membership                                                                   | Single home + ordered lifecycle ops                    | One container per asset; a replayed move no-ops ([](/design/organization/#container-albums)); concurrency ordered by MLS commits                               |
+F1 (planned #0). Every grouping operation, manual or AI, is idempotent and independent of order. A region map merges as
+a semilattice: a delete is final, and live writes keep the later shape and the union of labels. The other structures,
+and which of them hold today, are in [](/design/metadata/merge/#grouping).
 
-- **F2.** Album membership is not a CRDT: MLS commits ([](/design/cryptography/mls/)) already give a total order.
+:::
 
 ## Tag Provenance and Namespacing
 
-- **W1.** User and AI tags are **structurally separate** OR-sets (`tags_user`, `tags_ai`), so an AI tag can never overwrite user intent.
-- **W2.** Every `tags_ai` entry carries `model_id` and `model_version` ([](/design/ai/#embedding-provenance)). Old tags are stale once a new release completes its generation cutover ([](/design/ai/#generation-cutover)); cross-model comparison is forbidden ([](/design/threat-model/validation/#client-side-validation-invariants)).
-- **W3. Promote**: an explicit, signed user action, never automatic, copies the entry to `tags_user` with a fresh `add_id`.
-- **W4. Dismiss**: an OR-set remove on `tags_ai` by the original `add_id`.
-- **W5.** Any future ML field overlaying a user-editable one (face labels, location guesses) uses the same dual namespace.
+:::rules[Two namespaces]{complete}
+
+W1. User and AI tags are structurally separate OR-sets (`tags_user`, `tags_ai`), so an AI tag can never overwrite what a
+user meant. How one is promoted or dismissed is [](/design/metadata/merge/#ai-tags).
+
+:::
 
 ## Geolocation
 
-- **J1.** E5 fixes the stored datum: WGS-84 by default, or GCJ-02 for coordinates from Chinese maps.
-- **J2.** Datum conversion for search, clustering and display is deterministic and client-side, with GCJ-02 → WGS-84 marked approximate ([](/design/places/#datum-and-basemaps)).
-- **J3.** Place names are derived from the location and never stored in the sidecar ([](/design/places/#place-names)).
-- **J4.** A user's location edit lands in `gps_user` (A2). It may be entered in WGS-84 or GCJ-02, stored verbatim, or in BD-09, which E5 folds to GCJ-02.
-- **J5.** The original's GPS tags are read by the EXIF reader (`kamadak-exif`, until Rawshift covers GPS) and handed as raw tag values to the `geocoordinates` library's EXIF adapter, which owns the conversion: degrees/minutes/seconds, the hemisphere from the Ref tag (an absent or invalid Ref is no position, never a guessed sign), range and finiteness checks, `GPSMapDatum`, `GPSAltitudeRef` (sea level or ellipsoid), `GPSHPositioningError` as a bound, and the date and time stamps (a partial stamp gives no time). An invalid auxiliary tag (altitude, accuracy, time, direction) is dropped alone and never costs the original a position that is itself valid. Capsule does no coordinate arithmetic of its own.
-- **J6.** An original that names no datum is stored as WGS-84 (E5). When its fix lies inside China, where a Chinese-market device may have written GCJ-02, `gps_capture.datum_ambiguity` is `possibly-gcj02`, so a client marks the pin approximate rather than trusting it to the metre. Like the rest of `gps_capture`, it qualifies the as-imported fix only, so it applies while that fix is the effective one (A4), never to a pin the user set.
+A position is meaningless without its datum, and the usual mistake is to convert it, lose precision, and forget that it
+was done. So positions are stored as given (E5) and converted only to be shown.
+
+:::rules[Locations]{complete}
+
+J1. The stored datum is WGS-84 by default, or GCJ-02 for coordinates from Chinese maps.
+
+J2. Converting a datum for search, clustering or display is deterministic and happens on the client, with GCJ-02 to
+WGS-84 marked approximate ([](/design/places/#datum-and-basemaps)).
+
+J3. Place names are derived from the location and never stored in the sidecar ([](/design/places/#place-names)).
+
+J4. A user's location edit lands in `gps_user`. It may be entered in WGS-84 or GCJ-02, stored verbatim, or in BD-09,
+which is folded to GCJ-02.
+
+J5. The original's GPS tags are handed as raw values to `geocoordinates`, which owns the conversion and every range
+check. An absent or invalid hemisphere tag is no position, never a guessed sign, and a partial date and time gives no
+time. An invalid auxiliary tag (altitude, accuracy, time, direction) is dropped alone and never costs a valid position.
+Capsule does no coordinate arithmetic of its own.
+
+J6. An original that names no datum is stored as WGS-84. When its fix lies inside China, where a device may have written
+GCJ-02, `gps_capture.datum_ambiguity` is `possibly-gcj02`, so a client marks the pin approximate. It qualifies the
+as-imported fix only, never a pin the user set.
+
+:::
 
 ## Failure Modes
 
-| Failure                                  | Detected / contained by                                                            | Recovery                 |
-| ---------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------ |
-| CBOR non-determinism                     | [](#canonical-cbor-encoding)                                                       | Byte-identical re-encode |
-| Old client strips unknown sidecar fields | Signature covers all bytes; writes above the client's max `sidecar_schema` refused | Quarantine               |
-
-## Known Gaps
-
-- A capture whose EXIF has a local time and no offset cannot be stored faithfully: `capture_timestamp` is an RFC 3339 instant, so import falls back to the import clock (`capsule-library/src/lifecycle/import.rs`, `folded_capture`). The sidecar needs a floating form before the format freeze.
-- `edits` and the batch time corrections are not implemented ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)), so the `edits` and `lqip` rows and X2.1 have nothing to act on: an `edits` value is an unknown key, which X3 drops, and `lqip` leaves whole.
-- The rating register keeps a `superseded` log (`capsule-core/src/metadata/crdt/lww.rs`), where L7 keeps none.
-- Unknown keys nested inside a known value are dropped on re-sign: `SidecarV1` preserves them only at the top level (`capsule-core/src/sidecar/sidecar_v1.rs`), where S2 preserves them at every depth. `gps_capture` refuses them instead (`capsule-core/src/sidecar/gps_capture.rs`): a sidecar carrying a later field inside it does not decode on this reader, so the asset is skipped by an index rebuild and quarantined by sync until the reader is upgraded, but nothing is dropped and re-signed.
-- The privacy strip rounds in degrees (`round_coordinate` in `capsule-core/src/sidecar/export.rs`), not on the X10 grid.
-- Registers order writes by `(ts, device_id)` (`capsule-core/src/metadata/crdt/lww.rs`), not by chain position (L2, [](/design/threat-model/risks/)).
-- Import fills neither `capture_settings` nor `camera_id` today: `camera_id` is written as `None` (`capsule-library/src/lifecycle/import.rs:1074`), and the extractor reads only Make and Model (`capsule-core/src/exif/extract.rs`) ([#1447](https://github.com/Capsulsaurus/Capsule/issues/1447)).
+| Failure                                  | Detected or contained by                          | Recovery                      |
+| ---------------------------------------- | ------------------------------------------------- | ----------------------------- |
+| Two encoders disagree                    | The signature and the blob hash                   | Byte-identical re-encode      |
+| An old client strips unknown fields      | The signature covers them                         | Quarantine                    |
+| A sidecar newer than the client          | Key 0                                             | Kept verbatim until an update |
+| A sidecar that does not match its hash   | [](/design/threat-model/validation/#c6)           | Quarantine                    |
+| A sidecar that does not decode on disk   | The index rebuild, which warns and skips it       | The file is left in place     |
 
 ## Validation
 
-Each MUST above is a unit test, and D7 is **blocking**. Notable cases:
+- Encoding: `capsule-core/src/cbor/tests.rs::map_keys_sorted_by_encoded_bytes`, `capsule-core/src/cbor/tests.rs::canonicalize_refuses_a_negative_bignum_below_i128`, `capsule-core/tests/codec_properties.rs::canonical_encoding_is_a_fixed_point`, `capsule-core/src/sidecar/sidecar_v1/tests.rs::a_fully_populated_sidecar_matches_its_golden_bytes`.
+- Versioning: `capsule-core/src/sidecar/sidecar_v1/tests.rs::schema_is_field_zero_canonically_first`, `refuses_a_schema_newer_than_known` and `unknown_fields_are_preserved_and_signed` in the same file.
+- Additive keys: `capsule-core/src/sidecar/sidecar_v1/tests.rs::wgs84_datum_is_wire_absent_and_byte_identical`, `absent_gps_capture_is_wire_absent_and_byte_stable`, `an_old_client_preserves_gps_capture_as_an_unknown_key_through_a_re_sign` and `a_planned_key_is_unknown_and_survives_a_re_sign`.
+- Two fields: `capsule-core/src/sidecar/sidecar_v1/tests.rs::user_capture_and_location_round_trip_beside_the_imported_values`, `a_location_edit_leaves_the_capture_metadata_untouched`.
+- Locations: `capsule-core/src/sidecar/sidecar_v1/tests.rs::bd09_input_is_folded_to_gcj02_within_bound_and_deterministically`, `capsule-core/src/exif/gps/tests.rs::an_ambiguous_ref_is_not_guessed`, `xiaomi_inside_china_without_a_datum_is_flagged`, `a_tokyo_fix_with_altitude_is_shifted_and_keeps_its_altitude`.
+- Equivalence: `capsule-core/src/crypto/verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`.
+- Chain link: `capsule-core/src/sidecar/sidecar_v1/tests.rs::create_sidecar_provenance_chain_hash_is_wire_absent`.
+- The tables: `capsule-core/src/sidecar/schema/tests.rs::every_listed_enum_value_is_one_the_type_reads` and the `metadata-schema-check` gate.
 
-- **Z1.** Add-id reseed never reuses a counter (O3–O5).
-- **Z2.** OR-set and library-settings merges converge byte-identically in every permutation.
-- **Z3.** A remove of an unobserved `add_id` is rejected.
-- **Z4.** A near-simultaneous caption loser lands in the `superseded` log of `caption`.
-- **Z5.** A capture-time or location edit keeps the as-imported value through re-import, reopen and index rebuild.
-- **Z6.** Each privacy-table row strips by default and leaves the local sidecar unchanged.
-- **Z7.** A WGS-84 sidecar encodes byte-identically to the pre-`datum` vector.
-- **Z7.1.** A sidecar with no `gps_capture` encodes byte-identically to the pre-field vector; an older reader keeps it verbatim through a re-sign (A7); an unknown key inside it is refused; a location edit leaves it in place; the strict export drops it. Device tag sets (iPhone, Pixel, DJI, Oppo, a Xiaomi inside China), a zero denominator, a bad or absent Ref, an out-of-range position, an invalid auxiliary tag, and BD-09 and Tokyo datums each store what J5 and E5 specify.
-- **Z8.** A far-future `ts` on a register write loses to a later write on the chain.
-- **Z9.** A sidecar with no `media_subtype`, `original_filename`, `capture_settings`, `video` or `sensitivity_ai` encodes byte-identically to the pre-field vector; an older reader keeps each verbatim and re-signs nothing.
-- **Z10.** `video` keeps a fixture's `30000/1001` frame rate exactly, is absent on a still, and drops a zero-term rate and an empty codec.
-- **Z11.** `capture_settings` round-trips each EXIF fixture's rationals exactly; a zero denominator, an over-long or NUL-padded string, and a lens serial are each handled as K3–K5 specify.
-- **Z12.** A one-byte local mutation fails the local–server equivalence check.
-- **Z13.** Sidecars round-trip between schema v1 and v2 readers.
-- **Z14.** A sidecar with no `edits` encodes byte-identically to the pre-field vector; a recipe with an unknown `recipe_version` renders the unedited original and is preserved verbatim.
-- **Z15.** A batch time shift or zone change writes only `capture_timestamp_user`, commits atomically, and its undo restores every prior effective value.
-- **Z16.** An unknown key nested inside every known value survives decode, edit and re-sign at every depth.
-- **Z17.** After a master-key rotation every live library-settings operation opens under the new key, at the same `settings_doc_id`, and a rotation interrupted before the last re-seal keeps the old master key.
-- **Z18.** The X10 snap matches fixed vectors at the equator, 60°, 89.9°, both poles and the antimeridian, moves no axis more than 500 m, measured at the snapped latitude, away from the poles and the antimeridian, and snapping twice changes nothing.
+`an_unknown_key_at_any_depth_is_refused` in `capsule-core/src/sidecar/gps_capture/tests.rs` pins today's refusal and
+changes with A7. Nothing tests a round trip between readers of two schemas, because there is one.
+
+## Known Gaps
+
+- A capture with a local time and no offset cannot be stored faithfully, and import falls back to its own clock. The sidecar needs a floating form before the freeze ([#1285](https://github.com/Capsulsaurus/Capsule/issues/1285)).
+- Nested unknown keys, `gps_capture` included, and the rating register's log ([#1503](https://github.com/Capsulsaurus/Capsule/issues/1503)).
+- Edits ([#1291](https://github.com/Capsulsaurus/Capsule/issues/1291)) and batch corrections ([#1293](https://github.com/Capsulsaurus/Capsule/issues/1293)) are not implemented.
+- Import fills neither `capture_settings` nor `camera_id`, nor the name, subtype and video facts ([#1447](https://github.com/Capsulsaurus/Capsule/issues/1447)).
+- The caption's 4096-byte bound is documented and not enforced ([](/design/threat-model/schema-rules/#e5)).

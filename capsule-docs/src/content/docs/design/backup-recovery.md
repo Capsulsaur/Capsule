@@ -1,297 +1,321 @@
 ---
 title: Backup and Recovery
-description: The portable backup artifact, the master-key escrow, and the recovery flows
+description: The single root of recovery, the escrows that hang from it, the portable backup artifact, and the paths back from each loss
 audit: none
+governs:
+    - capsule-core/src/backup
+    - capsule-core/src/crypto/pwkdf.rs
+    - capsule-core/src/crypto/keys/albumstore.rs
+    - capsule-server/src/escrow
+    - capsule-server/src/routes/escrow.rs
+    - capsule-sdk/src/recovery
+    - capsule-library/src/lifecycle/backup.rs
+    - capsule-library/src/album_store.rs
 ---
 
-- **G1. Rule:** holding the recovery secret restores every asset the server holds and every asset in a backup artifact, even after every device is lost.
-- **G2. Custody.** The rule holds because the server never takes custody of an asset whose album key it does not also hold in escrow ([](#album-key-escrow)).
-- **G3.** An asset held back for that reason exists only on its device, and only that device or an artifact it exported can return it.
-- **G4.** Two separate things are called "backup":
-  - **G4.1.** The **backup artifact** ([](#backup-artifact)): a portable, encrypted, signed copy of a library's assets that only Capsule restores.
-  - **G4.2.** The **master-key escrow** ([](#master-key-escrow)): a small server-side blob a passphrase unwraps into the key hierarchy.
-- **G5.** Neither is the plaintext copy a user takes out of Capsule, which is [](/design/export/), nor the sealed hand-off one device gives another to upload, which is a delegation bundle ([](/design/peering/#delegation)).
-- **G6.** A client drops its only local copy only as [](/design/transfer/durability/#verify-before-destroy) allows: the durability endpoint's answer is one of that rule's conditions and not the whole of it.
-
-## Backup Artifact
-
-- **A1.** A self-describing, versioned, streamable archive, encrypted and independent of device keys and MLS ratchet state.
-- **A2.** The artifact's format is a cross-platform contract: an artifact exported anywhere MUST restore everywhere.
-
-### Container Format
-
-- **C1.** Uncompressed POSIX tar:
-
-```text
-backup.tar
-├── VERSION                    # plaintext: format version, crypto_suite_id, min_protocol_version, wrap salt + Argon2id cost
-├── MANIFEST.cbor              # entry list, hashes, sizes, exporter identity; HMAC + hybrid signature
-├── keys/amk-ledger.cbor       # nonce(12) || every needed AMK version, sealed under the ledger key (C2)
-├── library/attestation-keys.cbor # pinned server attestation-key history, verbatim (optional)
-└── <sorted by (album_id, asset_id, blob_role)>
-    ├── blobs/{hash}           # ciphertext blobs
-    ├── meta/{blob_id}         # encrypted metadata blobs
-    ├── create-meta/{asset_id} # encrypted metadata blob the create binds, once an edit replaced it (optional)
-    ├── provenance/{asset_id}  # full per-asset provenance chains
-    ├── receipts/{asset_id}    # custody-receipt log, verbatim (optional)
-    ├── attestations/{asset_id} # signed storage-attestation log, verbatim (optional)
-    ├── authority/{album_id}   # admin verifying key + admin-signed epoch ledger
-    └── docs/{album|stack}/{id} # album/stack label record, sealed under its album's AMK (optional)
-```
-
-- **C2. Self-sufficient.** The AMK ledger ([](/design/cryptography/keys/#album-master-keys-amks)) is sealed under a key of the passphrase-derived backup wrap key, not a device key, so the passphrase alone decrypts every included blob with no server or MLS state. The wrap key is only expanded, never used directly: `HKDF-SHA512(wrap_key, salt = wrap_salt)` yields the ledger key under `backup-ledger-seal/v1` and the MANIFEST key under `backup-manifest-mac/v1`. The ledger seal draws a fresh random nonce, stored in front of it, and every export draws a fresh `wrap_salt`.
-- **C3.** **Uncompressed** (ciphertext is incompressible) and **streamable**: no central directory, so terabyte exports need no seeking.
-- **C4.** Restore MUST stream too: it verifies the artifact in one forward pass and commits in a second, holding the manifest, the AMK ledger and one STREAM chunk at a time, never a whole entry or the whole artifact.
-- **C5. Deterministic.** Sorted entries and normalized ustar headers (`mtime`/`uid`/`gid` = 0, empty names, fixed modes, no PAX), so re-exports of the same content hold the same entries in the same order. They differ only in `VERSION` (a fresh salt), the sealed ledger (a fresh nonce) and the MANIFEST that covers it, and are equal once opened.
-- **C6. Manifest first.** `MANIFEST.cbor` follows `VERSION` and precedes every blob, so a streaming reader has the integrity list up front. Both checks MUST pass before restore:
-  - **C6.1.** **HMAC** under the MANIFEST key of C2 ([](/design/cryptography/primitives/#password-based-kdf)) catches truncation, reordering and corruption before decrypt.
-  - **C6.2.** **Hybrid signature** ([](/design/cryptography/primitives/#signature-scheme)) by the exporter's DSK ([](/design/cryptography/keys/#device-keys)) defeats a wrap-key thief who re-HMACs.
-  - **C6.3.** Restore resolves the exporter's key from the account's pinned device directory ([](/design/cryptography/keys/#device-directory)) by the manifest's `exporter_device`, never from a key the caller supplies.
-  - **C6.4.** An exporter absent from the directory is refused.
-  - **C6.5. A revoked exporter is accepted; its artifact grants nothing on its own.** The directory retains a revoked device so that its signatures stay verifiable.
-  - **C6.6.** Restore accepts an artifact whose exporter key is in the account's directory history, revoked or not, and then verifies every asset inside by its own provenance ([](#backup-verification)), never by the artifact's signature.
-  - **C6.7.** No time is compared: the manifest's `export_timestamp` is self-asserted and audit-only ([](/design/threat-model/schema-rules/#timestamp-grammar)); the restore report names the exporter as revoked.
-  - **C6.8.** Backdating gains nothing, because nothing reads the time: producing an artifact that opens needs the wrap key, which comes from the recovery secret no device stores, and an asset a revoked device signed is accepted or refused on its manifest and chain exactly as it would be outside the artifact.
-- **C7.** **Versioned** per [](/design/cryptography/primitives/#versioning-identifiers): old artifacts stay restorable, and an unknown `crypto_suite_id` is rejected.
-- **C8.** **`authority/` is public, not a capability.** It makes restored assets _verifiable_ and carries no write-tier or admin seed, so an album new to the library restores read-only.
-- **C9.** Restore re-verifies the ledger's admin signature chain, adopts it only for an album with no authority of its own, and never replaces existing authority.
-- **C10.** Format-1 artifacts restore readable but unverifiable.
-- **C11.** The `receipts/`, `attestations/`, `docs/`, `create-meta/` and `library/attestation-keys.cbor` entries are additive within format 3, the only one read: an older reader verifies and skips them.
-- **C12.** **`receipts/` and `attestations/` carry evidence verbatim**: each asset's custody-receipt log and signed storage-attestation log ([](/design/transfer/durability/#custody-receipts), [](/design/transfer/durability/#signed-storage-attestation)), so a restored library keeps its proof-of-loss evidence. Restore returns them byte for byte and never rewrites them.
-- **C13.** **`docs/` carries label records sealed.** Each exported album's `AlbumDocV1` (its name and labels; [](/design/organization/#labels)) and each labelled stack's `StackDocV1` stay sealed under the album's AMK, whose epoch the ledger escrows.
-- **C14.** Restore merges these label records, so a recovered album keeps its name.
-- **C15.** **`create-meta/` carries the create's metadata blob sealed.** An upload carries an asset's `create`, which only the exact blob its `metadata_blob_hash` names answers, and the first edit replaces that blob in `meta/`. An asset whose create binds a blob other than its head's therefore carries that blob here.
-- **C16.** Restore keeps the carried blob beside the chain before writing the chain, so an asset edited and never uploaded can still upload its create on the restoring device.
-- **C17.** A carried blob that does not answer the create's signed hash is dropped with a warning, never a reason to refuse the asset.
-- **C18.** An artifact without the `create-meta/` entry restores as before.
-- **C19.** **`library/attestation-keys.cbor` carries key pins verbatim**: the library's pinned attestation-key history for each server ([](/design/transfer/durability/#custody-receipts)).
-- **C20.** A restored library keeps checking receipts under the pinned keys instead of trusting the server's next publication on first use.
-- **C21.** Restore keeps the union per server only where one history extends the other under the succession rule of [](/design/federation/#server-identity-and-key-rotation); histories that each hold a key the other lacks refuse the restore before anything is written.
-- **C22.** A pin whose schema is newer than the restoring build reads is skipped with a warning, never a reason to refuse the assets.
-
-### Command Line
-
-- **L1.** The artifact is reached through `capsule backup`, which is separate from `capsule restore` (which downloads originals from the server) and from `capsule export` ([](/design/export/#command-line)):
-  - **L1.1.** `capsule backup export --out FILE` writes an artifact of the whole library at the production wrap cost.
-  - **L1.2.** `backup export` writes to a temporary name and renames only once the last entry is flushed, so a file at `FILE` is always complete.
-  - **L1.3.** `capsule backup restore FILE` runs the verification stages ([](#backup-verification)) and prints the dry-run report; `--commit` applies it.
-  - **L1.4.** `backup export` and `backup restore` read the recovery secret from a terminal prompt or standard input, never from an argument, and each takes `--json`.
-
-## Master-Key Escrow
-
-- **E1.** The account master key ([](/design/cryptography/keys/)) is escrowed server-side, wrapped by a key derived from the recovery secret via the password-based KDF ([](/design/cryptography/primitives/#password-based-kdf)).
-- **E2.** The secret MUST carry **≥128 bits** (random code or BIP39-style phrase): the blob is offline-attackable and Argon2id adds only linear cost.
-- **E3. No short PIN.** A PIN is safe only behind an attested enclave that rate-limits unwraps (the Signal SVR pattern), and Capsule has none.
-- **E4.** A server-side rate limit on the escrow operation is not a substitute, because any session can download the blob and attack it offline.
-- **E5.** An enclave-backed PIN needs its own design before any client offers one.
-- **E6.** One active escrow per account; replacing it deletes the old blob.
-- **E7. Any session can read the escrow.** Fetching the master-key escrow, the sealed identity and the album-key slot listing needs only an access token, because recovery runs on a new device that holds nothing else. A password alone therefore yields everything recovery needs except the secret.
-- **E8.** The ≥128-bit secret is the whole defence, and it is enough.
-- **E9. A session cannot write it.** Every store carries a signature over a domain-separated message binding the account, the slot, the SHA-256 of the new blob and a per-slot generation one higher than the stored one.
-- **E10.** The server verifies the signature against keys it already holds, never against a key in the request, and refuses a stale or repeated generation.
-- **E11.** A leaked session token therefore cannot destroy recoverability, and a captured store cannot be replayed to roll a slot back. Who may sign depends on the slot:
-  - **E11.1. Master-key escrow.** Replacing it changes the recovery secret, so it follows the recovery-key change rule of [](/design/cryptography/keys/#identity-rotation): immediate when signed by the current recovery key, and otherwise subject to that rule's announced, cancellable time lock.
-  - **E11.2.** The first store is signed by the recovery key that the account's first directory publish pinned, so setup publishes before it stores the escrow.
-  - **E11.3.** Until setup is confirmed, a resumed setup replaces the recovery key and the escrow at once ([](/design/device-enrollment/#unconfirmed-setup)).
-  - **E11.4.** **Sealed identity and album-key slots** are signed by a non-revoked device key in the account's published directory ([](/design/cryptography/keys/#device-directory)).
-  - **E11.5.** Album slots are written on every push, so they cannot wait on the recovery secret.
-  - **E11.6.** Setup on an account with no directory publishes the directory first (below).
-- **E12. Replacement is surfaced.** Each device records the generation and blob hash it last stored or saw.
-- **E13.** At every verification check ([](#recovery-verification-cadence)) it compares them with the server's, and a replacement it did not make raises an alert naming the key that signed it.
-- **E14.** The server also records each replacement in the [](/design/activity-log/).
-- **E15.** The CLI is `capsule auth escrow` and `capsule auth recover`. Setup:
-  - binds the library to the signed-in account, and refuses a library that already holds assets (its manifests name its own id);
-  - refuses to replace an existing escrow without `--replace`;
-  - once the library is bound, makes its device a member of the account's published device directory (publishing the library's own when the account has none, which pins the recovery key), as recovery does for a recovered device, so the server accepts what the device uploads, and does so before it stores the escrow;
-  - shows a fresh 256-bit secret once, behind a type-back gate, and records the confirmation.
-- **E16.** Every refusal writes nothing.
-
-### Album Key Escrow
-
-- **K1.** The master key and the sealed identity ([](/design/cryptography/keys/#registered-accounts)) open a recovered library as the account, but AMKs ([](/design/cryptography/keys/#album-master-keys-amks)) are exported from each album's MLS group for its epoch and then only stored: MLS deletes the epoch secret, so nothing can re-derive them (an album under the offline reference authority mints them at random).
-- **K2.** Each album's key state is therefore escrowed beside the master-key escrow, so a device recovered from the recovery secret alone can open every album.
-- **K3. What is escrowed.** One blob per album: every epoch's AMK, the album's write-tier and admin seeds, and its authority, sealed under the master key for that album ([](/design/cryptography/primitives/#key-derivation), K3) and carried after the 16 bytes of the album id it was sealed for.
-- **K4.** The album blob adds no root ([](#single-root-invariant)).
-- **K5.** A recovered device holds the album as the device that escrowed it did, so it can still write to it.
-- **K6. Where.** One opaque slot per album per account, stored or replaced individually in one operation and listed together ([](/reference/api/auth/)), under the device-signed write rule of [](#master-key-escrow).
-- **K7.** Slots are never deleted, and a slot keeps only its current generation.
-- **K8.** Each slot is capped at 512 KiB, and an account at 4096 slots and 32 MiB in total.
-- **K9.** A store past either bound is refused with `error.escrow.album_keys_full` and writes nothing, which also bounds the listing a push reads.
-- **K10. Kept current before any asset leaves.** Setup escrows every album.
-- **K11.** Every push first lists the escrows, then stores each album the server lacks or that this device strictly extends (a new album or a new epoch).
-- **K12.** The push does so before any asset is sent, and also when there is nothing to push.
-- **K13.** A refused escrow fails the push.
-- **K14.** The server must never hold an asset whose album key it does not also hold.
-- **K15. Never shrunk.** An escrow is replaced only by one holding every epoch it holds, under the same keys.
-- **K16.** If another device rotated further, the escrow holds epochs this device lacks, and this device's push leaves it alone; its own epochs are already covered.
-- **K17. Adopted before any album is resolved.** `capsule auth recover` fetches the escrows before deriving anything and, once the library is created, adopts every escrowed album before anything calls `ensure_album`.
-- **K18.** Adopting before `ensure_album` stops a recovered library minting a fresh AMK under the stored default-album id, which the account's other devices already wrote under.
-- **K19. Failure handling.** An escrow that opens but is inconsistent (sealed for an album other than the id it is served under, or with an authority that does not re-verify) refuses the recovery, and the new library is removed.
-- **K20.** An escrow that does not open under the recovered master key is skipped: another library sealed it before the escrow was replaced, its albums belong to that library's key, and refusing them would lock the account out for good.
-- **K21. Known limit.** Two devices can each hold an album and rotate it independently, so each holds an epoch the other lacks, or the same epoch under another key.
-- **K22.** Neither device may replace the other's escrow: the escrow stays as the first writer left it, and the album is uncovered on the other device.
-- **K23.** The uncovered device's push holds its assets in the album back (`album_keys_not_escrowed`) rather than sending them unrecoverable.
-- **K24.** The same hold-back applies to an escrow that does not open under this device's master key and to an account whose escrows are full.
-- **K25.** Because the check runs before every asset is sent, nothing the server holds is ever uncovered.
-- **K26.** Held-back assets are uncovered: they exist only on that device until the divergence is reconciled, and the client MUST show them as not yet recoverable from the secret.
-- **K27.** Reconciling diverging epochs waits on the MLS membership work.
+End-to-end encryption moves the risk of loss onto the user: no one can reset a key nobody else holds. Recovery therefore has one shape. **A single secret, held by the user, opens everything, and nothing else does.** Holding it restores every asset the server holds and every asset in a backup artifact, even after every device is lost.
 
 ## Single-Root Invariant
 
-- **I1. Every recovery path terminates at the one account master key, and the recovery secret (or a quorum of its Shamir shares) is the only user-held secret class. No feature may add a second escrowed secret class or a path that bypasses the master key.**
-- **I2.** The escrow, the artifact wrap key and Shamir shares all derive from the same secret.
-- **I3.** OGK and Drop-Key escrows, the album key escrows ([](#album-key-escrow)) and the sealed user identity ([](/design/cryptography/keys/#registered-accounts)) are wraps _reachable from_ the master key, not roots.
-- **I4.** Sponsored accounts ([](/design/authentication/#account-types)) hold no root; they route through the sponsor's, so they are never prompted to verify.
-- **I5.** An exported artifact stays bound to the secret in force at export, so rotating the secret ends with "re-export or destroy old artifacts" guidance.
+```mermaid title="Everything hangs from one secret"
+flowchart TB
+    secret["Recovery secret<br/>(held by the user)"]:::accent
+    secret --> escrow["Master-key escrow<br/>(on the server)"]:::server
+    secret --> artifact["Backup artifact<br/>wrap key"]:::store
+    secret -. "shares" .-> shamir["Shamir shares (opt-in)"]:::client
+    escrow --> master["Account master key"]:::accent
+    master --> identity["Sealed identity"]:::server
+    master --> albums["Album key escrows"]:::server
+    albums --> photos["Every album's<br/>past and present keys"]:::client
+```
+
+Two secrets would be two things to lose and two things to steal. A second path that skipped the master key would be a backdoor however well it was meant.
+
+:::rules[One root]{complete}
+
+I1. Every recovery path ends at the one account master key, and the recovery secret, or a quorum of its shares, is the only user-held secret class. No feature adds a second escrowed secret class or a path around the master key.
+
+I2. The escrow, the artifact's wrap key and the shares derive from that secret. Album key escrows, drop-key escrows and the sealed identity are wraps reachable from the master key, not roots.
+
+I3. The server never holds an asset whose album key it does not also hold in escrow. An asset held back for that reason exists only on its device and is shown as not yet recoverable.
+
+I4. An artifact stays bound to the secret in force when it was exported, so rotating the secret ends with guidance to re-export or destroy old artifacts.
+
+:::
+
+## Threat
+
+A server that keeps the escrow and attacks it offline. A stolen session that overwrites it. A thief with a backup file. A revoked device that forges an old backup. A contact, or a server, that tries to recover an account whose owner is alive.
+
+What is not defended today, first:
+
+- **Any session can overwrite the escrow.** Writes are gated by an access token alone ([](#e4)), so a stolen token can destroy recoverability. It cannot read the keys.
+- **A password yields everything but the secret.** Fetching the escrow needs only a session, because recovery runs on a device that holds nothing else. The secret's entropy is the whole defence.
+- **Whoever has the secret has the library**, and the same secret opens every artifact exported under it.
+- **Restore trusts a key its caller passes**, rather than finding the exporter in the account's directory ([](#b3)).
+
+## Master-Key Escrow
+
+The account master key is stored on the server wrapped under a key derived from the recovery secret by Argon2id. The wrapped blob can be attacked offline for ever, so the derivation's cost is only a constant factor and the secret must carry the strength itself. A short PIN is safe only behind hardware that limits guesses, which Capsule does not have; a server's rate limit is no substitute, since the blob can simply be downloaded.
+
+:::rules[Master-key escrow]{complete}
+
+E1. The recovery secret carries at least 128 bits. Capsule mints 256, shows them once, and stores nothing until the user has typed them back. There is no PIN.
+
+E2. An account has one escrow. Replacing it deletes the old blob, and setup refuses to replace one unless told to.
+
+E3. Setup binds the library to the signed-in account before it stores anything, refuses a library that already holds assets, and makes its device a member of the account's published directory first. A refusal writes nothing.
+
+E4 (planned #1444). Every store carries a signature over the account, the slot, the blob's hash and a generation one above the stored one. The server checks it against keys it already holds and refuses a stale generation, so neither a stolen session nor a captured request can change a slot.
+
+E5 (planned #1444, #1361). Replacing the master-key escrow follows the recovery key's change rule: at once when the current recovery key signs, and otherwise after an announced, cancellable delay ([](/design/cryptography/keys/#identity-rotation)). Until setup is confirmed, a resumed setup replaces both at once.
+
+E6 (planned #1444). Sealed-identity and album slots are signed by an unrevoked device of the published directory. They cannot wait on the recovery secret, because every push writes them.
+
+E7 (planned #1444). Each device remembers the generation and hash it last saw, and an unexpected change raises an alert naming the key that signed it. The server records every replacement in the [](/design/activity-log/).
+
+E8 (planned #1373). Escrow writes also need fresh authentication.
+
+E9 (planned #1437). Every fetch of the escrow is recorded in the activity log.
+
+:::
+
+### Album Key Escrow
+
+The master key opens the account, but not its photos: an album's keys are exported from its group state and then only stored, so nothing can derive them again. Each album's keys are therefore escrowed beside the master key, sealed under it.
+
+::source{file="capsule-server/src/escrow/mod.rs" symbol="MAX_ALBUM_KEY_ESCROW_BYTES"}
+
+:::rules[Album key escrow]{complete}
+
+K1. One blob per album holds every epoch's key, the write and admin seeds, and the album's authority, sealed under the master key and bound to the album's id. A recovered device can read and write as the one that escrowed it.
+
+K2. Every push first lists the escrows and stores each album the server lacks or that this device strictly extends, before it sends any asset.
+
+K3. An asset whose album is not covered is held back (`album_keys_not_escrowed`), never sent unrecoverable.
+
+K4. An escrow is replaced only by one holding every epoch it holds, under the same keys. A slot is never deleted.
+
+K5. An account's slots are bounded in size, number and total. A store past a bound is refused and writes nothing.
+
+K6. Recovery fetches the escrows first and adopts every album before anything creates one, so a recovered library cannot mint fresh keys under an album its other devices already use.
+
+K7. An escrow that opens but is inconsistent refuses the recovery and the new library is removed. One that does not open under this master key is skipped: it belongs to an earlier library, and refusing it would lock the account out for good.
+
+:::
+
+Two devices that rotate the same album independently each hold an epoch the other lacks. Neither may replace the other's escrow, so the second device's new assets are held back until they are reconciled, which waits for group membership ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
 
 ## Recovery Paths
 
-- **P1.** Independent paths; every failure mode recovers through at least one, and each row of a page's Failure Modes table is tested for its detection and its recovery:
+| # | Path                                                                                          | Survives                                | Status                                                                                           |
+| - | --------------------------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| 1 | Recovery secret → master key → album escrows ([](#master-key-escrow))                         | Loss of every device                    | Built                                                                                            |
+| 2 | Another device ([](/design/device-enrollment/))                                               | Loss of some devices                    | Partly built                                                                                     |
+| 3 | Another owner of the album                                                                    | Lost membership                         | Not in v1                                                                                        |
+| 4 | Backup artifact ([](#backup-artifact))                                                        | Loss of the server or the account       | Format built; no command ([#1445](https://github.com/Capsulsaurus/Capsule/issues/1445))          |
+| 5 | Rebuild from sidecars ([](/design/filesystem/maintenance/#repair))                            | A lost or damaged index                 | Built                                                                                            |
+| 6 | Copies on other devices or peers (ciphertext, not keys)                                       | Loss at one server                      | Manual; repair is [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370)                   |
+| 7 | Trash ([](/design/organization/#recycling))                                                   | A mistaken delete                       | Built                                                                                            |
+| 8 | Trusted contacts ([](#opt-in-trusted-contact-recovery))                                       | The owner can no longer act             | Not built ([#1296](https://github.com/Capsulsaurus/Capsule/issues/1296))                         |
 
-| #   | Path                                                                                                                                             | Survives                                                                     |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
-| 1   | [](#master-key-escrow): passphrase/seed → master key → AMK escrow                                                                                | Total device loss                                                            |
-| 2   | Cross-device recovery ([](/design/device-enrollment/))                                                                                           | Partial device loss; lost master-key backup if one device survives           |
-| 3   | [](/design/cryptography/keys/#owner-group-keys-ogks): any owner recovers every album's AMKs                                                      | Lost membership, AMK distribution gaps                                       |
-| 4   | Offline backup artifact ([](#backup-artifact))                                                                                                   | Server loss, account compromise, escrow corruption                           |
-| 5   | Filesystem rebuild: CBOR sidecars are canonical, the DB is a cache (idempotent `rebuild_index()`)                                                | DB corruption, index bugs                                                    |
-| 6   | Content-addressed copies on devices or federated peers ([](/design/federation/); ciphertext, not keys)                                           | Single-server data loss                                                      |
-| 7   | Trash ([](/design/organization/#recycling)): signed soft `delete` with a retention window before purge                                           | Erroneous deletes                                                            |
-| 8   | Trusted-contact recovery ([](#opt-in-trusted-contact-recovery)): contacts plus a server-held half released after an owner-vetoable notice period | The owner can no longer act: lost secret and every device, incapacity, death |
+Every failure must recover through at least one. A share-link guest has no library to recover.
 
-- **P2. Account types.** Registered accounts have paths 1 to 7, and path 8 once enrolled. Delegated/sponsored accounts ([](/design/authentication/#account-types)) recover only through the sponsor's master key ([](/design/cryptography/keys/#delegatedsponsored-accounts)). Non-registered share-link accounts ([](/design/share-links/)) have no collection to recover.
-- **P3.** Per-topic failure modes, each naming the path it recovers by: [](/design/cryptography/keys/#failure-modes), [](/design/cryptography/encryption/#failure-modes), [](/design/cryptography/provenance/#failure-modes), [](/design/mls-resilience/#failure-modes), [](/design/metadata/#failure-modes) and [](#failure-modes) below.
+## Backup Artifact
 
-## Recovery Mechanisms
+The artifact is a portable, encrypted, signed copy of a library that only Capsule restores. It is not the plaintext copy a user takes out ([](/design/export/)), nor the bundle one device hands another to upload ([](/design/peering/#delegation)).
 
-The user-invoked mechanisms among the recovery paths ([](#recovery-paths)).
+### Container Format
 
-### Default Mechanisms
+```text
+backup.tar                                  # uncompressed, sorted, normalized headers
+├── VERSION                                 # plaintext: format, suite, wrap salt and cost
+├── MANIFEST.cbor                           # entries, hashes, exporter; HMAC and hybrid signature
+├── keys/amk-ledger.cbor                    # every needed album key, sealed
+├── library/attestation-keys.cbor           # pinned server keys, verbatim (optional)
+├── blobs/{hash}                            # ciphertext
+├── meta/{blob_id}                          # sealed metadata
+├── create-meta/{asset_id}                  # the create's own metadata blob, if edited since (optional)
+├── provenance/{asset_id}                   # full chains
+├── receipts/{asset_id}                     # custody receipts, verbatim (optional)
+├── attestations/{asset_id}                 # signed verdicts, verbatim (optional)
+├── authority/{album_id}                    # admin key and signed epoch ledger
+└── docs/{album|stack}/{id}                 # sealed label records (optional)
+```
 
-- **D1.** **Recovery secret**, shown at setup, unwraps the escrow.
-- **D2.** **Cross-device recovery**: a surviving signed-in device re-bootstraps a new one over a verified channel, a ceremony shared with cross-device add ([](/design/device-enrollment/#cross-device-add)).
+:::rules[Container]{complete}
 
-### Opt-in: Shamir Secret Sharing
+C1. The artifact depends on no device key, server or group ratchet state: the secret alone decrypts every blob in it. It restores everywhere, whatever exported it.
 
-- **S1.** The recovery seed is split **2-of-3** by default (custom `m`-of-`n` allowed); fewer than `m` shares reveal nothing.
-- **S2.** Each share is additionally wrapped under its own passphrase via the password-based KDF.
-- **S3.** Reconstruction is client-side only; the server never sees more than one share or the seed.
+C2. The secret's derived wrap key is only expanded, never used directly. The album-key ledger and the MANIFEST use separate subkeys, and every export draws a fresh salt and nonce.
 
-#### Share Wire Format
+C3. It streams on export, with no central directory, and the MANIFEST precedes every blob.
 
-- **W1.** A share is `x ‖ y`: one nonzero byte `x`, then one GF(256) byte per seed byte (33 bytes for a 32-byte seed), byte-wise Shamir over polynomial `0x11d` with uniformly random coefficients from a CSPRNG.
-- **W2.** Malformed, zero-`x` or duplicate-`x` shares are a typed error, never a panic.
-- **W3.** Shares issued by the retired `sharks` crate (RUSTSEC-2024-0398, ~0.18 bits leaked per share) use the same encoding and stay recoverable; guided re-wrap ([](#on-repeated-failure-guided-re-wrap)) re-issues them.
+C4 (planned #1378). Restore streams too, verifying in one pass and committing in a second, and never holds a whole entry. Today it reads the artifact into memory.
 
-### Opt-in: Trusted-Contact Recovery
+C5. Export is deterministic once opened: sorted entries and normalized headers, differing only in the salt, the sealed ledger and the MANIFEST over it.
 
-- **T1.** The user names one or more registered users who can recover the account when the user cannot, after a notice period the user can stop.
-- **T2. What is escrowed.** A client draws a random key `K_tc` and seals the recovery seed under it. `K_tc` is split 2-of-2: the **server half** is stored with the sealed seed, and the **contact half** is split `m`-of-`n` by Shamir across the contacts ([](#share-wire-format)), each share sealed to that contact's identity key ([](/design/cryptography/keys/#device-keys)).
-- **T3.** The server alone, or any set of contacts alone, learns nothing.
-- **T3.1. Limit.** The notice period is the server's to enforce: nothing in the shares or the sealed seed holds time. A server that colludes with `m` contacts, or with the holder of `m` cards, can skip the notice and the veto, and holds everything a claim needs. The path protects against either side alone, not against both together; a user who cannot accept that names no contacts and prints no cards.
-- **T4.** The sealed seed is a wrap of the same seed, so the single-root invariant ([](#single-root-invariant)) holds.
-- **T5. Claim.** A contact starts a claim with a signed request. The server records it and starts the **notice period** the owner chose at enrollment: 7, 14 or 30 days.
-- **T6. Veto.** Every owner device raises a local alert on its next sync ([](/design/notifications/#alert-classes)), and any owner device, or the recovery secret, may block the claim with a signed refusal.
-- **T7.** A blocked claim ends; the contact may claim again later.
-- **T8. Release.** After an unblocked notice period, the server releases the server half and the sealed seed to the claiming contact, who combines them with `m` contact shares and recovers the master key on a new device, as path 1 does with a passphrase.
-- **T9. Printed cards.** A user without contacts may print the contact shares as cards. Each card also carries a **claim key** of its own, derived from that card's share with a domain separator and enrolled at setup by its public half, so a holder of `m` cards signs the claim of T5 as a contact does, under the same notice period. A card's claim key signs claims and nothing else, and T10 re-issues it with the share.
-- **T10. Revocation.** Removing a contact, or a rotation of the recovery secret ([](#on-repeated-failure-guided-re-wrap)), re-issues `K_tc` and every share; the old server half is deleted, so old shares are inert.
+C6. Only format 3 is read. Any other is refused by name, and an unknown suite is refused. Optional entries are additive: a reader that does not know one verifies and skips it.
 
-## Recovery Verification Cadence
+C7. The authority entry is public and grants nothing: an album new to the library restores read-only. Its ledger's signature chain is re-verified, and it never replaces an authority the library already has. An MLS album exports none.
 
-- **N1.** Periodically the user proves they still hold the secret. The check MUST NOT become a lock-out or a guessing oracle.
+C8. Receipts, attestations and key pins are restored byte for byte, so a restored library keeps its evidence and does not trust whatever key the server next publishes. Pinned histories that each hold a key the other lacks refuse the restore before anything is written.
 
-### Local Verification
+C9. The metadata blob a `create` was signed over travels when an edit has replaced it, so an asset never uploaded can still upload its create. A carried blob that does not answer the create's hash is dropped with a warning.
 
-- **O1. Local-only.** The client unwraps a cached copy of the escrow blob and compares an HKDF-derived tag against one derived from the device-held master key, never raw key bytes.
-- **O2.** No server round-trip; a failure locks nothing.
-- **O3. Stale cache.** Before recording a failure, refresh the blob and retry once.
-- **O4.** If the client has seen a `stored_at` (returned when the escrow is stored) newer than its copy, refresh _before_ comparing.
-- **O5.** `replaced` distinguishes first setup from rotation; only rotation shows the old-artifact guidance.
-- **O6. Server copy.** The secret check never needs the server, but the same check also reads the server's escrow generation and blob hash when online and compares them with the device's record ([](#master-key-escrow)).
-- **O7.** A mismatch is an alert, never a failed check, and an offline device skips it.
+C10. Label records travel sealed under their album's key, and restore merges them.
 
-### Schedule and Triggers
+C11. An export is written under a temporary name and renamed once its last entry is flushed. A failed export leaves the previous one untouched.
 
-- **Q1.** **7 days** after setup, then **90 days**, backing off to **180 days** after two consecutive successes.
-- **Q2.** **Re-arm** to 7 days on: new device enrolled (prompt on the new device), secret rotated, restore from escrow.
-- **Q3.** Snooze 24 h or 7 d, at most 3 in a row.
-- **Q4.** Delivered as the pre-armed `recovery_check_due` alert class ([](/design/notifications/#alert-classes)); [](/design/notifications/) owns the badge; its snooze lengths are this section's.
-- **Q5.** The alert's `recovery` parameter is `check` or `rewrap`; an explicit "I lost it" is due immediately.
+:::
 
-### On Repeated Failure: Guided Re-Wrap
+### Command Line
 
-- **R1.** After 3 failures across ≥2 sessions, or an explicit "I lost it":
-  1. Mint a fresh ≥128-bit secret and **re-wrap the same master key**.
-  2. Replace the server escrow (old blob deleted) under the recovery-key change rule ([](#master-key-escrow)). A user who has lost the secret signs with the IK alone, so the replacement waits out the time lock; until it takes effect the old escrow stays in force.
-  3. Repeat the type-back gate.
-  4. Re-issue Shamir shares if enrolled (old ones marked invalid).
-  5. Show the old-artifact guidance.
-- **R2.** Guided re-wrap is **wrap rotation, not key rotation**: no re-encryption and no blob-hash changes.
-- **R3.** Master-key rotation is the compromise procedure in [](/design/cryptography/keys/).
+:::rules[Commands]{complete planned="#1445"}
+
+L1. `capsule backup export` and `capsule backup restore` read the secret from a prompt or standard input, never from an argument. Restore is a dry run unless given `--commit`.
+
+:::
 
 ## Backup Verification
 
-- **B1.** Restore is **dry-run by default**; writing requires explicit `--commit` (UI: typed-phrase confirm after the report).
+Restore must not let a backup overwrite something newer, or admit a photo its owner never made. Trust is per asset: the artifact's own signature proves nothing about any photo inside it.
 
-The stages run in this order, and a stage reads nothing an earlier one has not passed:
+:::rules[Restoring]{complete}
 
-| #   | Stage                | Checks                                                                                                                                                                                                                                                                                                                                                                                           | A failure refuses | Writes |
-| --- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------- | ------ |
-| 1   | Artifact             | `MANIFEST.cbor` HMAC, then the exporter's signature (C6), then every entry's hash against the manifest                                                                                                                                                                                                                                                                                           | The artifact      | No     |
-| 2   | Keys                 | The AMK ledger and the album ledgers open and verify; every `amk_version` an asset references is in the artifact's own ledger                                                                                                                                                                                                                                                                    | The artifact      | No     |
-| 3   | Preview              | Counts, sizes, readable titles                                                                                                                                                                                                                                                                                                                                                                   | —                 | No     |
-| 4   | Each asset (dry run) | The ciphertext's hash, decryption, and decoding in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)); then its provenance: every record of its chain in order through `verify_asset`, against the account's device directory, every device cert to a user IK ([](/design/cryptography/provenance/#asset-manifest)), and the album's held or carried authority; diff vs live library | That asset        | No     |
-| 5   | Commit               | Stage 4 again for the asset about to be written, then the chain reconciliation below                                                                                                                                                                                                                                                                                                             | That asset        | Yes    |
+B1. The MANIFEST's HMAC, then the exporter's hybrid signature, then every entry's hash are checked before any key is used. The HMAC finds damage; the signature stops a holder of the secret who rewrites the MANIFEST.
 
-- **B1.1. Per asset.** An asset that stage 4 refuses is not written, is named in the report with the reason, and never stops the assets after it. The artifact's HMAC and signature are no evidence about any one asset (C6.6).
-- **B1.2.** A superseded record's bytes may be gone by design, so it is verified for its signatures and its place in the chain; the head is verified over the bytes the restore writes. A record of an epoch before the head's, whose key is not held, stands once its signatures and place verify. A record pending for any other reason, one of a later manifest schema included, refuses the asset.
-- **B1.3.** Restore needs the account's device directory first: a joining device adopts it before it restores, and against a directory that does not list the signing devices every asset is refused.
-- **B1.4.** A peer's artifact ([](/design/peering/)) is held to B1.1 and B1.2 before anything of it is written.
+B2. Every key an asset needs is in the artifact's own ledger, or the artifact is refused.
 
-- **B2.** Commit reconciles each manifest against the live `latest_provenance_hash` and **never silently overwrites newer local state**:
-  - **B2.1.** **Identical head**: no-op (idempotent).
-  - **B2.2.** **Live head chains forward from restored head**: not applied; offered read-only as an older version.
-  - **B2.3.** **Divergent, behind, or tombstoned later locally**: not applied; sent to the "restore conflicts" quarantine ([](/design/threat-model/scenarios/#quarantine-surfaces); Damage Scenario #23 in [](/design/threat-model/scenarios/#damage-scenario--invariant-map)).
-  - **B2.4.** **Absent locally**: applied; the restored chain becomes the local chain.
+B3 (planned #1443). The exporter's key comes from the account's pinned directory, never from the caller, and an exporter absent from its history is refused.
 
-## Backup Provenance
+B4 (planned #1443). A revoked exporter is accepted and reported. No time is compared, so backdating gains nothing: opening an artifact needs the secret, and every asset in it is judged on its own.
 
-- **X1.** `MANIFEST.cbor` records exporter device, export time (`export_timestamp`, audit-only), source library version, `crypto_suite_id` and every per-asset chain head; it is itself a library-level provenance record ([](/design/cryptography/provenance/#provenance-of-library-modifications)).
-- **X2.** Restore re-injects per-asset chains, so a restored library knows it was restored, when and by whom.
+B5. Each asset's ciphertext is hashed and decrypted, and every record of its chain verifies in order against the account's device directory and the album's authority. An asset that fails is named, not written, and never stops the others. A peer's artifact is held to the same.
+
+B6. An earlier record of an epoch whose key is not held stands once its signatures and place verify. A record pending for any other reason refuses the asset. Without the account's directory every asset is refused.
+
+B7 (planned #0). The dry run decodes each asset in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)) and reports what it would do. Today each asset is verified as it is committed, with no separate report.
+
+B8. A restore never overwrites newer local state. An identical head is a no-op, any other held head is left alone, and only an absent asset is applied, with its chain.
+
+B9 (planned #0). A divergent head is set aside as a conflict and an older one offered read-only, both shown to the user ([](/design/threat-model/scenarios/#quarantine-surfaces)). Today they are left out without a report.
+
+B10. The MANIFEST records the exporter, the source version and every chain head. Its export time is audit-only.
+
+:::
+
+## Recovery Mechanisms
+
+### Default Mechanisms
+
+The recovery secret shown at setup, and a surviving signed-in device ([](/design/device-enrollment/#cross-device-add)).
+
+### Opt-in: Shamir Secret Sharing
+
+The secret can be split into shares, any two of three by default, so that losing one loses nothing and finding one reveals nothing. The arithmetic is built and tested; no command or app offers it yet.
+
+:::rules[Shares]{complete}
+
+S1. Fewer than the threshold of shares reveal nothing. Reconstruction happens on a client only.
+
+S2 (planned #0). Each share is wrapped under its own passphrase, and the server never sees more than one share or the seed.
+
+:::
+
+#### Share Wire Format
+
+:::rules[Share format]{complete}
+
+W1. A share is one nonzero byte `x`, then one GF(256) byte per seed byte over the polynomial `0x11d`, with uniformly random coefficients.
+
+W2. A malformed, zero-`x` or repeated-`x` share is a typed error, never a panic.
+
+W3. Shares from the retired `sharks` crate (RUSTSEC-2024-0398, which leaks about 0.18 bits each) use this encoding and stay recoverable.
+
+:::
+
+### Opt-in: Trusted-Contact Recovery
+
+People named by the owner can recover the account when the owner cannot, after a notice period the owner can stop. One limit is fundamental: the notice period is the server's to enforce, because nothing in a share holds time. **A server that colludes with enough contacts, or with whoever holds the printed cards, can skip it.** Someone who cannot accept that names no contacts.
+
+:::rules[Trusted contacts]{complete planned="#1296"}
+
+T1. The seed is sealed under a random key split in two. The server stores one half beside the sealed seed; the other is split among the contacts, each share sealed to that contact's identity. Either side alone learns nothing, and the sealed seed is a wrap of the same seed ([](#i1)).
+
+T2. A signed claim starts the notice period the owner chose: 7, 14 or 30 days. Every owner device raises a local alert on its next sync.
+
+T3. Any owner device, or the recovery secret, blocks the claim with a signed refusal.
+
+T4. After an unblocked notice period the server releases its half, and enough contact shares recover the master key on a new device.
+
+T5. Printed cards may stand in for contacts. Each carries a claim key that signs claims and nothing else, under the same notice period.
+
+T6. Removing a contact, or rotating the recovery secret, re-issues every share and deletes the old server half, which makes old shares inert.
+
+:::
+
+## Recovery Verification Cadence
+
+A secret written down once and never checked is often wrong when it is needed. The check must never become a lock-out or a way to test guesses. The engine is built in the SDK; no client runs it yet ([](#q2)).
+
+### Local Verification
+
+:::rules[Checking the secret]{complete}
+
+O1. The check is local: it unwraps a cached copy of the escrow and compares a derived tag with the device's, never raw key bytes. It needs no server, and no failure locks anything.
+
+O2. A stale cache is refreshed before a failure is recorded, once, and before comparing when a newer one is known to exist.
+
+O3 (planned #1444). Online, the same check also compares the server's generation and hash with the device's record. A mismatch is an alert, never a failed check.
+
+:::
+
+### Schedule and Triggers
+
+:::rules[Schedule]{complete}
+
+Q1. A check is due 7 days after setup, then at 90 days, backing off to 180 after two successes in a row. It can be snoozed, at most three times running.
+
+Q2 (planned #0). A client runs this schedule, re-arms it on a new device, a rotated secret or a restore, and delivers it as the pre-armed recovery alert ([](/design/notifications/#alert-classes)).
+
+:::
+
+### On Repeated Failure: Guided Re-Wrap
+
+:::rules[Re-wrap]{complete}
+
+R1. After three failures across at least two sessions, or an explicit "I lost it", a fresh secret wraps the same master key. No photo is re-encrypted and no address changes.
+
+R2 (planned #1444). Without the old secret the replacement waits out the time lock, and the old escrow stays in force until it takes effect.
+
+R3. The user types the new secret back, shares are re-issued if enrolled, and the guidance on old artifacts is shown. Rotating the master key itself is the compromise procedure ([](/design/cryptography/keys/)).
+
+:::
 
 ## Failure Modes
 
-| Failure                                            | Detected / contained by                                                                 | Recovery                                                          |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Master key loss                                    | —                                                                                       | Path 1 or 2 ([](#recovery-paths))                                 |
-| Backup missing an `amk_version`                    | AMK-completeness check ([](#backup-verification))                                       | Re-export before relying on the backup                            |
-| Escrow overwritten through a leaked session        | Signed writes ([](#master-key-escrow)) refuse it                                        | None needed                                                       |
-| Master-key escrow replaced by a compromised device | The time lock, announced on every device                                                | Cancel with the current recovery key                              |
-| Album slot replaced by a compromised device        | Generation compare at the next verification check                                       | Re-escrow from a device holding the album ([](#album-key-escrow)) |
-| A contact claims while the owner is fine           | The notice period and its local alert on every device                                   | Block the claim                                                   |
-| A contact's identity key is compromised            | Fewer than `m` shares, or the notice period                                             | Block, then revoke and re-issue                                   |
-| Only backup exported by a since-revoked device     | Directory-history lookup; each asset verified by its provenance ([](#container-format)) | Restores; the report names the exporter as revoked                |
-
-## Known Gaps
-
-- Restore resolves no exporter from the directory: the caller passes the verifying key ([#1443](https://github.com/Capsulsaurus/Capsule/issues/1443)).
-- The dry-run stage decodes nothing: no decoder sandbox is in the restore path, and `import_backup` verifies each asset as it commits it, with no separate dry-run report.
-- Restore reads the whole artifact into memory before verifying it, so it does not yet stream.
-- Escrow writes are gated by an access token alone, with no signature, generation or time lock ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)).
-- There is no `capsule backup` command; only `capsule demo` exports an artifact ([#1445](https://github.com/Capsulsaurus/Capsule/issues/1445)).
-- Trusted-contact recovery is not implemented: no enrollment, claim, veto or release route exists.
+| Failure                                             | Detected or contained by                        | Recovery                                                   |
+| --------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------- |
+| Every device lost                                   | The user                                        | Path 1                                                     |
+| Recovery secret lost                                | The verification check                          | [](#on-repeated-failure-guided-re-wrap), while a device remains |
+| Artifact missing an album key                       | [](#b2), and refused at export                  | Export again                                               |
+| Escrow overwritten through a stolen session         | Nothing today; [](#e4) refuses it               | Set up again from a device that holds the keys             |
+| Escrow replaced by a compromised device             | Nothing today; [](#e5) delays and announces it  | Cancel with the recovery key                               |
+| Album slot replaced by a compromised device         | Nothing today; [](#e7) raises the alert         | Escrow again from a device holding the album               |
+| Only backup made by a since-revoked device          | [](#b5), per asset                              | Restores                                                   |
+| A contact claims while the owner is fine            | Unbuilt; [](#t2)                                | Block the claim                                            |
 
 ## Validation
 
-- **V1.** Local verify is offline and side-effect free; stale-cache refresh after rotation; cadence and re-arm under a mocked clock.
-- **V2.** Guided re-wrap keeps the master key (hashes unchanged) and rejects the old escrow.
-- **V3.** Single-root tripwire: no second secret class in the schema.
-- **V4.** Artifact round-trip; a re-export is equal once opened; deterministic dry-run report.
-- **V5.** Tampering is caught by HMAC, then signature, then directory membership; a missing AMK version is caught at dry-run.
-- **V6.** A revoked exporter's artifact restores whatever its `export_timestamp`, backdated or not, and an asset inside it that its provenance refuses is refused; an exporter absent from the directory history is refused.
-- **V7.** Restore of an artifact larger than the test's memory cap completes within the cap.
-- **V8.** An escrow store with no signature, a signature by a revoked or foreign key, or a stale or repeated generation is refused and writes nothing; an IK-signed master-key escrow replacement is not in force before its time lock; a slot replacement by another device raises the alert at the next check.
-- **V9.** Each recovery path has one scenario: reach the lost state, recover, assert every asset returns. Each reconciliation case is tested; an old backup never overwrites later deletes or edits.
-- **V10.** An exported artifact contains no MLS ratchet state.
-- **V11.** The [E2E case index](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-e2e/src/lib.rs) covers full backup → fresh-client restore, and push → `auth recover` onto a fresh library → `restore`, where every album's originals come back byte for byte, every epoch included.
+- Escrow: `capsule-core/src/backup/tests.rs::master_key_escrow_round_trip`, `capsule-server/tests/escrow.rs::a_refused_store_leaves_the_held_escrow_alone`, `capsule-server/tests/escrow.rs::album_key_escrows_are_scoped_to_their_account_and_refused_with_codes`.
+- Artifact: `capsule-core/src/backup/artifact/tests.rs::exports_of_the_same_input_are_equal_once_opened`, `capsule-core/src/backup/artifact/tests.rs::tampering_an_entry_is_detected`, `capsule-core/src/backup/artifact/tests.rs::wrong_exporter_key_is_rejected`, `capsule-core/src/backup/artifact/tests.rs::another_artifact_format_is_refused_by_name`, `capsule-core/src/backup/artifact/tests.rs::the_ledger_and_the_manifest_are_keyed_apart`.
+- Restore: `capsule-core/src/backup/artifact/tests.rs::restore_reconciliation_matrix`, `capsule-library/src/lifecycle/backup/tests.rs::an_asset_its_own_provenance_refuses_is_not_restored`, `capsule-library/src/lifecycle/backup/tests.rs::an_earlier_record_with_a_bad_device_signature_refuses_the_asset`.
+- Shares: `capsule-core/src/backup/tests.rs::shamir_recovers_shares_issued_by_sharks`, `capsule-core/src/backup/tests.rs::shamir_single_share_does_not_reconstruct`.
+- Check and re-wrap: `capsule-sdk/src/recovery/tests.rs::verify_refreshes_stale_cache_then_passes`, `capsule-sdk/src/recovery/tests.rs::guided_rewrap_keeps_master_key_and_blob_hashes`, `capsule-sdk/src/recovery/cadence/tests.rs::no_state_ever_blocks`.
+- End to end, in `capsule-e2e/tests`: a backup restored onto a fresh device, a server restored from its own backup, and every original compared byte for byte.
+- Not tested: an artifact larger than memory, and a real person typing a secret written down months ago.
+
+## Gaps
+
+Signed escrow writes [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), recovery key and time lock [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), fresh authentication [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373), fetch log [#1437](https://github.com/Capsulsaurus/Capsule/issues/1437), exporter from the directory [#1443](https://github.com/Capsulsaurus/Capsule/issues/1443), streaming restore [#1378](https://github.com/Capsulsaurus/Capsule/issues/1378), backup command [#1445](https://github.com/Capsulsaurus/Capsule/issues/1445), trusted contacts [#1296](https://github.com/Capsulsaurus/Capsule/issues/1296).

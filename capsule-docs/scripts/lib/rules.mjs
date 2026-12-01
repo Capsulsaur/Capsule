@@ -130,7 +130,8 @@ const parts = (/** @type {string} */ label) => {
 /** Whether `label` may follow `previous` (same prefix, no gap). */
 function follows(previous, label) {
     const { number } = parts(label);
-    if (!previous) return number.every((n) => n === 1) && number.length === 1;
+    // Transfer's invariants are numbered from 0, and code cites them.
+    if (!previous) return number.length === 1 && number[0] <= 1;
     const before = parts(previous).number;
     if (number.length > before.length)
         return (

@@ -1,0 +1,160 @@
+---
+title: Payloads and Plaintext Release
+description: What each sealed payload is keyed by, and when the plaintext of one may leave the code that opened it
+maturity: tentative
+audit: none
+governs:
+  - capsule-core/src/crypto/encryption/**
+  - capsule-library/src/lifecycle/reseal.rs
+  - capsule-library/src/lifecycle/derivatives.rs
+  - capsule-library/src/lifecycle/groups.rs
+  - capsule-library/src/lifecycle/sync_apply.rs
+---
+
+Opening a file is easy to get wrong in a way that no cipher prevents. A 4 GB video is decrypted chunk by chunk, and each chunk authenticates. The last one does not. By then a decoder has parsed four gigabytes that nobody vouched for, and half of it has been saved to the gallery. [](/design/cryptography/encryption/) owns how payloads are sealed. This page owns what each is keyed by, and where its plaintext may go and when.
+
+## Threat
+
+The server serves a truncated, swapped or old blob. A member seals a hostile file. An image decoder has a bug that such a file reaches. A process is killed between writing plaintext and checking it. The limits:
+
+- **Plaintext reaches the caller before the last check.** The decryptor writes each opened chunk to the writer it was given. Remote opens go through one function that verifies the manifest first and refuses on any failure, and its writer holds unverified bytes until then ([#1508](https://github.com/Capsulsaurus/Capsule/issues/1508)).
+- **Tags do not prove a whole file.** A chunk's tag proves that a key holder sealed that chunk at that place. It says nothing about the others, about who signed, or that it is the version the manifest names.
+- **Adopting a drop holds the whole file in memory** ([#1474](https://github.com/Capsulsaurus/Capsule/issues/1474)).
+
+## Payloads
+
+The list is closed. Formulas and labels are [](/design/cryptography/encryption/#asset-key-derivation) and [](/design/cryptography/encryption/#metadata-blob-wire-format).
+
+| Payload                     | Construction | Input key                                                     | Scope id          | Signed by                                    |
+| --------------------------- | ------------ | ------------------------------------------------------------- | ----------------- | -------------------------------------------- |
+| Original                    | STREAM       | AMK                                                           | Asset id          | Its manifest, through the address            |
+| Derivative                  | STREAM       | AMK, under the original's label                               | Source asset id   | Its manifest, through the address            |
+| Guest drop                  | STREAM       | The guest's random key                                        | None              | Nothing, until adopted                       |
+| Adopted drop                | STREAM       | The same key, wrapped ([](/design/core/crypto/envelopes/#inventory), row 1) | None | The adopter's manifest                     |
+| Sidecar                     | Single-shot  | AMK                                                           | Asset id          | User IK inside, manifest outside             |
+| Album document              | Single-shot  | AMK                                                           | Album id          | User IK                                      |
+| Stack document              | Single-shot  | AMK                                                           | Stack id          | User IK                                      |
+| Group assertion             | Single-shot  | AMK                                                           | Album id          | User IK, for that album                      |
+| Share record                | Single-shot  | Link secret, `share-metadata/v1`                              | Opaque id         | Nothing ([#1364](https://github.com/Capsulsaurus/Capsule/issues/1364)) |
+| Library-settings operation (planned) | Single-shot | A master-key subkey ([](/design/metadata/#the-library-settings-document)) | Document id | Device                          |
+
+:::rules[Keys and draws]{complete}
+
+P1. A document is sealed and opened by kind and id. No call seals one without naming its kind.
+
+P2 (planned #1454). The settings key is a subkey of the master key and never an AMK, so an album member cannot open the document.
+
+P3. A derivative, and a never-published create that is sealed again, draw against every prefix already spent under their id, and give up after eight draws.
+
+P4. A share record is sealed once. Changing it takes a new link.
+
+P5. A retry sends the stored bytes again and never seals again, because a new seal is a new address.
+
+P6 (planned #0). A payload that is held whole has a size bound that is checked before allocation, or it uses STREAM.
+
+:::
+
+## Random Access
+
+A range is useful for repairing an interrupted download, and tempting for showing a photo early. The second is the mistake of the opening paragraph.
+
+:::rules[Ranges]{complete}
+
+A1 (planned #1388). The chunk index, its length and the last flag come from signed facts, never from the length of a response. For an original they are `plaintext_size` and `chunk_size`.
+
+A2 (planned #1388). A chunk is opened only at the index it was asked for. A reader never retries another index or the other last flag.
+
+A3 (planned #1508). A range serves the repair of a download and reads into the spool. It is never rendered and never handed to a consumer.
+
+A4 (planned #1508). A derivative is opened whole. A signed cut, which would let a prefix be shown, is only a proposal ([](/design/protocol/transfer/image-latency/#may-a-prefix-be-rendered)).
+
+:::
+
+## Releasing Plaintext
+
+```mermaid title="Where a file's plaintext may be"
+flowchart LR
+    M["Manifest accepted"] --> D["Decryptor"]
+    D -->|"each chunk whose tag verifies"| SP["Private spool:<br/>no decoder, indexer or other process reads it"]:::server
+    SP -->|"last tag and whole-blob address verify"| OK["Renamed into place"]:::accent
+    SP -->|"any failure"| X["Discarded"]:::server
+    OK --> V["Screen, catalog, export, derivative"]:::client
+```
+
+:::rules[Release]{complete planned="#1508"}
+
+L1. Plaintext leaves the decryptor's own spool only after the last chunk's tag and the whole blob's address have verified.
+
+L2. The spool is a private temporary file or buffer. No decoder, indexer, thumbnailer or other process reads it, and it is renamed into place only after L1.
+
+L3. The spool is discarded on any failure.
+
+L4. A release requires an accepted manifest. A pending or rejected one releases nothing.
+
+L5. The code that gives the decryptor a writer keeps L2 and L3 for it, because the decryptor writes each chunk as it opens.
+
+:::
+
+Every place a plaintext can go, and the earliest point at which it may:
+
+| Sink                                          | Earliest                                                                                                        |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| The decryptor's own spool                     | A chunk's tag                                                                                                   |
+| The screen, in the sandboxed decoder          | L1                                                                                                              |
+| A final file name, catalog row or media store | L1                                                                                                              |
+| Export, share, edit, another app, clipboard   | L1                                                                                                              |
+| Derivative, LQIP or embedding generation      | L1                                                                                                              |
+| Preview or adoption of a drop                 | L1, then [](/design/web-upload/#4-review-and-adopt-in-place-native-client-provisioning-user)                    |
+| Release of a local original                   | Only [](/design/transfer/durability/#verify-before-destroy)                                                     |
+
+If a signed cut is ever adopted, it would move the second row only, and what is shown would be marked provisional.
+
+### Small records
+
+A single-shot AEAD yields all of the plaintext or none. Opening is still only the first of several checks.
+
+| Step | Check                                                                          | Sidecar                                                     | Documents and assertions            | Share record                       |
+| ---- | ------------------------------------------------------------------------------ | ----------------------------------------------------------- | ----------------------------------- | ---------------------------------- |
+| 1    | The blob is in no failing state ([](/design/cryptography/encryption/#reading-a-blob)) | Against the signed hash                              | Against the address it was fetched by | Against the address the link names |
+| 2    | Header and manifest agree (planned)                                            | Yes                                                         | No manifest                         | No manifest                        |
+| 3    | Canonical CBOR, known schema, the id it declares is the one asked for          | Yes                                                         | Yes                                 | Version and per-asset rules        |
+| 4    | The inner signature verifies                                                   | Yes                                                         | Yes                                 | Planned                            |
+| 5    | It agrees with the local copy                                                  | [](/design/metadata/#local-and-server-metadata-equivalence) | Merge                               | Not applicable                     |
+
+:::rules[Small records]{complete}
+
+T1. The steps run in order, and a value is shown, indexed or merged only after every one that applies.
+
+T2. A failure at step 3, 4 or 5 is quarantine and never deletion. A newer schema is kept verbatim and not sealed again ([](/design/versioning/#system-invariants)).
+
+T3. A group assertion declares no id: its album is the one it was read from, and its signature covers that album's id. One that is unsigned, or does not verify under the key of the album's writer, is refused at the open and at the merge.
+
+T4. A share record that does not open is shown as unavailable, like a missing link.
+
+:::
+
+Authorship comes from the inner signature and the manifest. Order comes from the provenance chain for sidecars and from the merge rules for documents. The AEAD gives neither.
+
+## Open Decisions
+
+1. The bound for each payload that is held whole. The share record's is [](/design/share-links/#storing-the-record), and field bounds are [](/design/threat-model/schema-rules/#schema-evolution-and-field-grammar).
+2. Whether derivatives get a label of their own ([#1362](https://github.com/Capsulsaurus/Capsule/issues/1362)).
+
+## Validation
+
+- `capsule-library/src/lifecycle/sync_apply/tests.rs::an_entry_that_does_not_apply_is_refused_without_decrypting`, `a_stream_that_is_not_the_named_ciphertext_is_refused`, `a_head_naming_other_bytes_is_refused_before_reading`, `a_streamed_original_opens_one_chunk_at_a_time`.
+- `capsule-core/src/crypto/encryption/stream/tests.rs::stream_decryptor_stays_failed`.
+- Draws: `capsule-library/src/lifecycle/reseal/tests.rs::the_prefix_draw_skips_spent_prefixes_and_gives_up_on_a_broken_source`, `derivatives/sealer_tests.rs::a_prefix_already_used_for_this_file_id_is_refused`.
+- Documents: `capsule-library/src/lifecycle/groups/tests.rs::a_group_assertion_opens_only_as_a_group_assertion`, `a_merge_refuses_an_assertion_its_writer_did_not_sign`.
+- Share records: `capsule-core/src/sharing/tests.rs::share_metadata_opens_only_under_its_own_url`, `a_record_that_breaks_a_rule_is_malformed`.
+- Drops, against the browser: `capsule-core/tests/drop_adopt_kat.rs::browser_sealed_drop_adopts_and_verifies`.
+
+Not tested: that bytes which fail the address reach no sink but the spool, and that a late failure leaves neither a spool nor a final name.
+
+## Gaps
+
+- [#1508](https://github.com/Capsulsaurus/Capsule/issues/1508): release only after the check.
+- [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): ranged decryption in production fetches.
+- [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357), [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358): header, states, open after seal.
+- [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364), [#1515](https://github.com/Capsulsaurus/Capsule/issues/1515), [#1516](https://github.com/Capsulsaurus/Capsule/issues/1516): unsigned share records, stale documents, unresolved authors.
+- [#1474](https://github.com/Capsulsaurus/Capsule/issues/1474): drops in bounded memory.

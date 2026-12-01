@@ -1,41 +1,126 @@
 ---
 title: Developer Documentation
-description: How Capsule's developer surfaces become published reference pages
+description: How a design page is written, checked and audited, and how Capsule's developer surfaces become published reference pages
 audit: none
+governs:
+  - capsule-docs/scripts/**
+  - capsule-docs/src/lib/**
+  - capsule-docs/functions/**
+  - capsule-docs/astro.config.mjs
+  - capsule-docs/src/content.config.ts
 ---
 
-Capsule publishes one docs site, built from `capsule-docs/` with Starlight.
-This doc owns how each developer surface becomes a page on it. Which surfaces exist is
-[](/design/api-surfaces/#surfaces); the rules server code follows are [](/development/api-practices/).
-A stale reference page is worse than a missing one, because it is confidently wrong, so none is
-maintained by hand.
+Capsule publishes one docs site, built from `capsule-docs/` with Starlight. Two kinds of page live on it. Design pages
+are written by hand and bind the code. Reference pages are generated from the code and describe it. This page owns how
+each is made. Which developer surfaces exist is [](/design/api-surfaces/#surfaces); the rules server code follows are
+[](/development/api-practices/).
+
+## Failure it answers
+
+A stale page is worse than a missing one, because it is confidently wrong and a reader has no way to tell. A design
+page goes stale when it copies the code, when it says a planned thing in the present tense, or when an edit slips past
+the person who last read it. A reference page goes stale when a person maintains it. Every rule below removes one of
+those ways.
+
+## Writing a Page
+
+A design page argues, then binds: the problem, the threat or failure it answers, the design with a diagram where there
+is a protocol or lifecycle, the rules, failure handling, validation, and gaps. The decision behind a rule goes to
+[`adr/`](https://github.com/Capsulsaurus/Capsule/blob/master/adr/README.md) and the story to a blog post, so a page
+gives a reason in a sentence or two and moves on.
+
+:::rules[What a page says]{complete}
+
+D1. A page states the contract, not the code. It holds no module list, no copied constant and no line number; code is
+shown by embedding the item from its source.
+
+D2. A normative, testable statement is a labelled rule in a rule block. Everything else is prose. A block says whether
+it is the whole of its subject.
+
+D3. A rule with no code behind it is marked planned, with the issue that builds it. A page never states a duty for
+unbuilt behaviour without that mark.
+
+D4. A page's `governs` frontmatter lists the files whose behaviour it binds, or says why there are none. Module layout
+is the code's to decide.
+
+D5. The last section of a page lists its gaps, each a link to an issue.
+
+:::
+
+### Implementation Status
+
+Status belongs to a rule, because one page usually holds built and unbuilt rules side by side. A rule with no mark is
+built. A rule marked _planned_ is not, and links its issue. The number of built rules on a page is computed from those
+marks and never written down.
+
+### Page Status
+
+Maturity says whether the text is settled. It is independent of whether the code exists.
+
+| `maturity`  | Meaning                                                              | Audit                 |
+| ----------- | -------------------------------------------------------------------- | --------------------- |
+| `draft`     | Work in progress. Not a contract; nothing may be built on it.        | Must be `audit: none` |
+| `tentative` | A proposed contract waiting for the owner's decision. It may change. | Must be `audit: none` |
+| _(absent)_  | Stable: the contract, open to audit.                                 | Computed as below     |
+
+### Audit Status
+
+An audit is a person reading a page and standing behind it. What is recorded is only which text they read: the commit,
+the date, and a digest of the page. The status a reader sees is then computed by comparing that digest with the page
+as it is now, so an edit after an audit shows at once and nobody has to remember to flip a flag.
+
+| Status              | When                                                                      | Shown                                       |
+| ------------------- | ------------------------------------------------------------------------- | ------------------------------------------- |
+| Audited             | The digest and basis match: the page is exactly what was audited.         | "Audited as of `<commit>` on `<date>`"      |
+| Changed since audit | The page, or the basis where one is stamped, has changed since its stamp. | "Last audited as of `<commit>` on `<date>`" |
+| Unaudited           | `audit: none`                                                             | "Unaudited"                                 |
+
+The basis is a digest of what the page rests on, for a stamp that records one.
+
+:::rules[Audits]{complete}
+
+A1. Every authored page carries `audit`: either `none`, which says it has never been audited, or a stamp. A splash
+page may leave it out, and a generated page carries none because it tracks its artifact.
+
+A2. A page with a `maturity` shows that instead of an audit status and is left out of every audit count.
+
+A3. A stamp is written by the auditor, with `mise run audit-docs -- <page>`, after reading the page as committed. The
+tool refuses a page that differs from HEAD, so the pinned commit always holds the text that was read.
+
+A4. `test-docs` fails on a missing or malformed field, and where the stamped commit is in local history it checks the
+digest against that commit's copy.
+
+A5. Unaudited and changed pages are published and badged in the navigation ([](/development/visual-language/#docs-site)).
+
+:::
 
 ## Rules
 
-1. **Artifacts cross the boundary, not toolchains.** The CI `docs` job installs bun alone. Each
-   surface's own gate emits a small committed, machine-readable artifact, and the docs build reads
-   only those files, never cargo, uniffi or wasm-bindgen. The `docs` path filter lists every
-   artifact the build reads, not just `capsule-docs/**`.
-2. **Reference pages are generated, never written.** Under `/reference/`, hand-written prose is one
-   overview per section; `capsule-docs/scripts/gen-reference.mjs` emits the rest into gitignored
-   output. A wrong page is fixed at its source (a doc comment, a `clap` `about`, a schema
-   description) and regenerated.
-3. **Freshness is a gate.** Every artifact has a `--check` mode that fails on drift, run in the
-   owning toolchain's required CI gate, never the docs gate. `cargo test` repeats it for the REST
-   and CLI artifacts. A local docs run warns, and banners the affected pages, when a source
-   changed on the branch after its artifact was last written (`scripts/lib/staleness.mjs`); it
-   never fails, and is skipped in CI.
-4. **A schema on a design page is generated too.** The tables of [](/design/metadata/) are
-   rendered from `capsule-core/metadata-schema.json`, which `xtask` describes from the Rust types
-   and their doc comments. `mise run metadata-schema` rewrites both, and a pre-commit hook runs it.
-   The artifact carries the SHA-256 of every file it came from, so every docs build and
-   `check-docs-truth` refuse an artifact older than the code, or a table that is not its rendering.
-   Neither needs a Rust toolchain and neither is ever skipped, so a push that bypassed the Rust
-   gate still publishes nothing outdated.
-5. **One chrome.** A generator that emits Starlight pages beats a renderer that mounts its own app:
-   an embedded OpenAPI viewer escapes search, the link validator and the theme. The `Reference`
-   sidebar is curated in `scripts/reference-groups.mjs`; generated pages never decide navigation
-   order.
+These govern the reference pages. The important one is the first: it keeps the docs build free of every other
+toolchain, and so free of their failures.
+
+:::rules[Generated reference]{complete}
+
+R1. Artifacts cross the boundary, not toolchains. The CI `docs` job installs bun alone, and reads small committed,
+machine-readable artifacts that each surface's own gate emits. It never runs cargo, uniffi or wasm-bindgen. The `docs`
+path filter lists every artifact the build reads.
+
+R2. Reference pages are generated, never written. Under `/reference/` the only hand-written prose is one overview per
+section. A wrong page is fixed at its source (a doc comment, a `clap` `about`, a schema description) and regenerated.
+
+R3. Every artifact has a check that fails on drift, run in the required CI gate of the toolchain that owns it, never
+in the docs gate. A local docs run warns about a stale artifact and never fails for one.
+
+R4. The schema tables of [](/design/metadata/) are generated from the Rust types and their doc comments. The artifact
+carries the SHA-256 of every file it came from, and the docs build refuses one older than the code.
+
+R5. A generator that emits Starlight pages is used over a renderer that mounts its own app, which would escape search,
+the link validator and the theme. Generated pages never decide navigation order.
+
+R6. The server holds no key, so there is no try-it panel: one would teach that the API accepts plaintext. Executable
+examples live where sealing happens, in SDK doctests and CLI transcripts.
+
+:::
 
 ## Surfaces
 
@@ -48,22 +133,11 @@ maintained by hand.
 | Sidecar schema   | `capsule-core/metadata-schema.json`          | `metadata-schema-check`            | [](/design/metadata/)                                    |
 | Rust crates      | rustdoc, rendered from master, not committed | `doc-check-rust`                   | [rustdoc](/rustdoc/), mapped by [](/reference/sdk/rust/) |
 
-- **Binding dump.** uniffi offers no stable machine-readable description of a namespace, so the
-  dump is this repository's format: the declarations the native clients consume, as the generated
-  sources spell them. It fails when one is missing. It also carries each language's
-  hand-written platform adapters (`capsule-core-kotlin`, `capsule-core-swift`: the StrongBox,
-  Secure Enclave and software key stores an app constructs), which the pages render after the
-  generated declarations. Those sources are committed, so the same check catches their drift,
-  and the Rust CI filter lists them.
-- **Browser digest.** The caller-facing half of the declaration file wasm-bindgen emits, kept
-  verbatim. Its check runs in the web gate, the only job that installs wasm-bindgen.
-- **Rustdoc is the one exception to one chrome.** The workspace is `publish = false`, so docs.rs
-  never builds it, and rustdoc emits a whole site of its own. The `Rustdoc` workflow publishes
-  the public items of every crate except the generated migration and entity crates to GitHub Pages
-  on each push to master (`mise run doc-publish-rust`). The Rust SDK page stays a Starlight page
-  that links into it.
-- **Not reference surfaces:** the retired `capsule.sync.v1` proto and `capsule_sdk::rest` (generated
-  internals; REST is documented once, as its OpenAPI pages).
+The binding dump is this repository's own format, because uniffi offers no stable description of a namespace. It
+also carries each language's hand-written platform adapters, and fails when one is missing. The browser digest is the
+caller-facing half of the file wasm-bindgen emits. Rustdoc is the one exception to R5: the workspace is
+`publish = false`, so docs.rs never builds it, and it is published to GitHub Pages on each push to `master`. The
+generated REST client (`capsule_sdk::rest`) is not a reference surface: REST is documented once, as its OpenAPI pages.
 
 ## Information Architecture
 
@@ -111,7 +185,7 @@ maintained by hand.
   then the version's URLs show `master`'s docs. The release workflow fails if it never answers.
 - **The switcher and the banner** read `/versions.json` from production at runtime, so an old
   version lists the releases after it and says it is old. Switching keeps the page when it exists
-  in the target version, and the language when it does not.
+  in the target version.
 - **`capsule docs`** and the release notes link the exact version.
 - **Search engines** index the newest release; every older one and `/v/dev/` are `noindex`.
 - **What is published is verified.** Production builds only `master`, which takes only commits
@@ -119,12 +193,6 @@ maintained by hand.
 
 The URL layout is `capsule-docs/src/lib/docs-version.mjs`; `capsule-docs/src/lib/docs-router.mjs`
 carries it out.
-
-## No Playground
-
-The server is key-free: writes are sealed on the client and the sync feed returns opaque
-envelopes, so a try-it panel would teach that the API accepts plaintext. Executable examples live
-where sealing happens: SDK doctests and CLI transcripts.
 
 ## Why Not Dokka
 
@@ -146,15 +214,22 @@ reasons:
 
 The toolchain and chrome reasons hold for DocC and the Swift page too.
 
-## Deferred
+## Failure handling
 
-- Per-endpoint lifecycle metadata (stability, permission, changelog) as spec vendor extensions.
-- Reference internationalization ([](/design/i18n/)).
+A reference artifact older than the code fails its owner's gate, so it cannot merge. A page whose metadata tables are
+older than the types stops the docs build. A release whose docs never answer fails the release workflow. A page that is
+wrong in prose fails nothing: that is what the audit is for.
 
 ## Validation
 
-- `mise run check-docs` formats, lints, tests and builds the site; the link validator fails on a
-  dead cross-reference.
-- Each artifact's `--check` runs in its owning toolchain's gate. The bindings and browser checks
-  need a cdylib and a wasm-bindgen build, so they run only there.
-- Adding a reference surface means reviewing the CI `docs` path filter.
+- Rule syntax: `capsule-docs/scripts/rules.test.mjs`. Audit stamps: `capsule-docs/scripts/page-audit.test.mjs`.
+- `mise run check-docs-truth` proves every linked file, anchor, route, rule, embed and `governs` entry exists.
+- `mise run check-docs` formats, lints, tests and builds the site.
+- Version routing: `capsule-docs/src/lib/docs-router.test.mjs`. Generation: `capsule-docs/scripts/gen-reference.test.mjs`.
+- No check proves the prose is right.
+
+## Gaps
+
+Per-endpoint lifecycle metadata in the OpenAPI document (stability, permission, changelog) is not designed. The docs
+are English only until v1
+([ADR-0040](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0040-the-docs-are-english-only-until-v1.md)).

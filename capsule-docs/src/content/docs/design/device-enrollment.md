@@ -2,77 +2,174 @@
 title: Device Enrollment
 description: First-device bootstrap and cross-device add ceremonies for Capsule accounts
 audit: none
+governs:
+  - capsule-core/src/enrollment.rs
+  - capsule-core/src/crypto/keys/safety_code.rs
+  - capsule-library/src/lifecycle/enrollment.rs
+  - capsule-server/src/enrollment
+  - capsule-server/src/routes/enroll.rs
+  - capsule-sdk/src/directory.rs
 ---
 
-- **G1.** Each device holds a DSK + DEK cross-signed into the user's device directory ([](/design/cryptography/keys/#device-directory)). Two ceremonies put a device there.
-- **G2.** Recovery after losing every device is cross-device recovery ([](/design/backup-recovery/#default-mechanisms)), not enrollment.
-- **G3. Trust split:** account-creation auth ([](/design/authentication/)) establishes _who owns the account_ and confers no data access. Data authority is cryptographic: the master key and device keys verified against the directory.
+Each device has its own signing and encryption keys, listed in the account's signed [device directory](/design/cryptography/keys/#device-directory). Two ceremonies put a device there. The first device creates the account's keys. Every later device is admitted by one that is already listed. Coming back after losing every device is recovery and not enrollment ([](/design/backup-recovery/)).
+
+## Threat
+
+Signing in says who owns the account and gives no access to data. Data authority comes from keys, so the question in both ceremonies is which key the account ends up trusting. A stolen session must not admit a device. The relay that carries messages between two devices is assumed to be hostile: it may read, drop, reorder and replace them. An attacker may guess codes.
+
+What is missing today matters more than what is there:
+
+- **The master key is never transferred.** The channel's key agreement and seal are not specified ([#1514](https://github.com/Capsulsaurus/Capsule/issues/1514)). A device added now is listed in the directory and cannot decrypt the library.
+- There is no recovery key, no confirmation of the recovery secret and no unconfirmed-setup state ([#1361](https://github.com/Capsulsaurus/Capsule/issues/1361)).
+- Registration does not carry the identity key ([#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
+- A relay mailbox has no bound on the number of payloads, and redemption has no budget per source ([](/design/rate-limits/#b5)).
+- No client has a command or a screen for adding a device. The ceremony runs only in tests.
+
+A server cannot check a fingerprint or a passcode. What it checks is that the account holder proved a credential within a few minutes. The local prompt is the client's own and the server takes it on trust.
 
 ## First-Device Enrollment
 
-- **F1.** Keys are made before anything is sent, and each server step needs the one before it: registration pins the IK, the first publish verifies under it and pins the recovery key, and the escrow stores are signed by keys those two steps pinned.
+Keys are made before anything is sent, and each server step needs the one before it. Registration pins the identity key. The first publish verifies under it and pins the recovery key. The escrow stores are signed by keys those two steps pinned.
 
-1. **Master key** from the OS CSPRNG ([](/design/cryptography/primitives/#randomness)), shaped per [](/design/cryptography/keys/#registered-accounts), and the **recovery secret** it will be escrowed under.
-2. **User IK** (composition: [](/design/cryptography/keys/#user-identity-keys-user-iks)): random, never derived from the master key, with its public halves in the directory. Beside it, the **recovery verification key** derived from the recovery secret ([](/design/cryptography/keys/#identity-rotation)), whose public half the directory also carries.
-3. **Device keys** (composition: [](/design/cryptography/keys/#device-keys)), signed by the IK. The classical half MUST be non-exportable in the secure element where one exists. Secure elements offer only P-256, so the hardware path is the planned P-256 hybrid with the PQ half software-sealed under hardware-protected material. Until then both halves are software. The master key, the IK and the device keys are persisted in the device's secure storage **before** anything is sent, so a crash after the next step resumes rather than orphaning the anchor.
-4. **Register** with the address, the password, the IK public key and its proof of possession, which pins the identity anchor ([](/design/authentication/#the-identity-anchor)). On an OIDC deployment the device signs in through the provider instead, and step 5 pins the anchor.
-5. **Publish** the IK-signed directory listing this device. It verifies under the anchor and pins the recovery verification key beside it. The account can now write.
-6. **Escrow:** the master key wrapped under the recovery secret, stored as the master-key escrow under a signature by the recovery key step 5 pinned ([](/design/backup-recovery/#master-key-escrow)), and the IK sealed under the master key with the stored ids, stored as the sealed identity under a signature by this device's DSK ([](/design/cryptography/keys/#registered-accounts)). Both ride the session registration just opened, which is fresh ([](/design/authorization/#freshness-gated-operations)).
-7. **Default album:** a new MLS group at the `album_id` derived once from this first master key and stored in the sealed identity ([](/design/cryptography/keys/#key-chain)), with this device as sole admin and writer. Set `default_album_id` ([](/design/filesystem/server/#ownership-partitioning-and-quota)).
-8. **Show the recovery secret** behind a **type-back gate**, which is not advisory. The typed-back secret re-derives the recovery key, which signs a confirmation the server records; that ends [](#unconfirmed-setup).
+```mermaid title="First device (target)"
+sequenceDiagram
+    participant D as Device
+    participant S as Server
+    participant U as User
+    D->>D: master key, recovery secret, identity key, device keys
+    D->>D: persist everything except the recovery secret
+    D->>S: register(address, password, identity key, proof)
+    D->>S: publish directory (identity key signs, pins recovery key)
+    D->>S: master-key escrow and sealed identity
+    D->>D: default album, this device the sole writer
+    D->>U: show the recovery secret
+    U->>D: type it back
+    D->>S: confirmation signed by the recovery key
+```
+
+:::rules[Bootstrap]{complete}
+
+F1. The master key comes from the operating system's random source. The identity key is random and never derived from the master key.
+
+F2. The directory's first publish is signed by the identity key, and the account can write from then on.
+
+F3. The classical half of a device key is non-exportable in the secure element where one exists. A refusal by the element fails with an actionable error and leaves no partial state. Where the hardware path is not available both halves are software ([](/design/cryptography/keys/#device-keys)).
+
+F4 (planned #1441). The master key, the identity key and the device keys are persisted before anything is sent, and registration carries the identity key with a proof of possession. On a provider deployment the first publish pins the anchor instead.
+
+F5 (planned #1361). The directory carries the recovery verification key, derived from the recovery secret, and the first publish pins it.
+
+F6 (planned #1444). The master-key escrow is stored under a signature by the recovery key, and the sealed identity under one by the device ([](/design/backup-recovery/#master-key-escrow)). Both use the session that registration opened, which is fresh.
+
+F7 (planned #1477). The default album's id is derived once from the first master key and stored in the sealed identity, so rotating the master key keeps the album. A failure to create it leaves the account valid, and the album is created before the first import.
+
+F8 (planned #1361). The recovery secret is shown behind a gate the user passes only by typing it back. The typed secret derives the recovery key, which signs a confirmation the server records.
+
+:::
 
 ### Unconfirmed Setup
 
-- **U1.** From the first publish until the type-back confirmation, the account is in **unconfirmed setup**.
-- **U2.** The recovery secret is never persisted, and until the type-back no one is known to hold it, so the recovery-key time lock ([](/design/cryptography/keys/#identity-rotation)) would protect nothing.
-- **U3. The recovery key and the master-key escrow are replaced freely.** A resumed setup generates a new recovery secret and recovery key, republishes the directory with the new key under the IK, and stores a new escrow signed by the new key. The server accepts that change at once, without the 7-day lock.
-- **U4. Confirmation is one-way.** The server records it once, and from then on every recovery-key and escrow change follows the time-lock rule.
-- **U5. Unconfirmed setup is bounded.** Lock-free replacement is accepted only within 7 days of the first publish. After that the server treats the account as confirmed for the time-lock rule, and the app keeps prompting for the type-back, so an abandoned setup cannot keep the lock-free path open indefinitely.
-- **U6. Nothing is shared before confirmation.** The device does not invite, share or accept an invitation while setup is unconfirmed, so no peer has pinned a recovery key that may still be replaced. The app shows "finishing setup" until confirmation.
-- **U7.** A second device right after signup uses the ordinary [](#cross-device-add).
+The recovery secret is never persisted. Until the user types it back, nobody is known to hold it, so a time lock keyed on it would protect nothing. Between the first publish and the confirmation the account is in **unconfirmed setup**.
+
+:::rules[Unconfirmed setup]{complete planned="#1361"}
+
+U1. While unconfirmed, a resumed setup generates a new recovery secret and key, republishes the directory under the identity key and stores a new escrow. The server accepts that at once, without the 7-day lock.
+
+U2. Confirmation is one-way. From then on every change of recovery key or escrow follows the time lock ([](/design/cryptography/keys/#identity-rotation)).
+
+U3. Lock-free replacement ends 7 days after the first publish. After that the server applies the lock anyway and the client keeps prompting, so an abandoned setup does not stay open.
+
+U4. While unconfirmed, the device neither invites, shares nor accepts an invitation, so no peer has pinned a recovery key that may still change.
+
+:::
 
 ## Cross-Device Add
 
-- **C1.** Precondition: device A is signed in and holds the master key.
+Device A is signed in and holds the master key. Device B has nothing. The server gives them a code to find each other and a mailbox to talk through, and neither is trusted. What makes the ceremony sound is a short code that both devices derive from what they received and the user compares.
 
-1. **Initiate on A.** This requires a **fresh local authorization** (biometric or passcode); a session token alone MUST NOT suffice. Server-side, issuing the code is a freshness-gated operation ([](/design/authorization/#freshness-gated-operations)). A stale session re-proves with its password, or through the identity provider on an OIDC deployment.
-2. **Enrollment code.** Single-use, **10-minute** expiry, deleted on redeem or expiry.
-   - The QR carries **≥64 bits**. An **8-digit** text fallback trades entropy for transcribability.
-   - The fallback is safe for two reasons. Redemption is rate-limited ([](/design/authorization/#rate-limits)): every fallback guess from every source spends one deployment-wide budget, so at most about 330 guesses reach any one code in its life, a chance of about 3 in a million. And channel integrity never rests on the code.
-   - Redemption is charged per source first, so one caller cannot spend the deployment-wide fallback budget alone.
-   - The limiter **fails closed**: an unreachable counter store refuses the redemption, and never admits it unbudgeted.
-3. **Channel.** Ephemeral X25519 between A and B, LAN-direct (mDNS) when available, else via server relay. It is authenticated by the code plus the DH. The relay is a dumb pipe gated by its unguessable channel handle. It is budgeted per channel, and each direction's mailbox holds a bounded number of payloads, so a leaked handle cannot fill the server's disk.
-4. **Verify.** Both devices show a transcript-derived safety code in the same chunked fixed-length format, **with each device's model and key fingerprint**. The user MUST explicitly confirm match and identity on **both** devices, and a mismatch aborts. This defeats a relay MITM or device swap.
-5. **Transfer.** A wraps the master key under the channel key. B unwraps it, generates its own DSK + DEK, and returns their public halves.
-6. **Cross-sign.** A signs B's keys with the IK, unwrapped via the master key, so any fully enrolled device can authorize an add. A then publishes the directory.
-7. **Join MLS** via [](/design/cryptography/mls/#add-new-device-for-existing-member). In each album where the account is a reader, A only proposes B's leaf; an owner or writer commits it, so B can read that album once one of them next syncs.
+A short code alone can be ground: an attacker in the middle chooses the keys it shows each side, so it can search for two sets that give the same code. The order of messages prevents that. B commits to its keys first. A then reveals its keys with a fresh nonce. Only then does B reveal what it committed to. Every input the attacker controls is fixed before it learns an input it needs, so it gets one blind guess at twelve digits.
 
-- **C2.** The server surface and the CLI path have shipped. The native add UI (QR, safety-code screens) is post-v1.
-- **C3.** Cross-device _recovery_ reuses the channel and key-transfer steps but is substitutive (devices lost) rather than additive.
+```mermaid title="Adding device B"
+sequenceDiagram
+    participant A as Device A
+    participant S as Server relay
+    participant B as Device B
+    A->>S: issue code (fresh credential)
+    S-->>A: QR code and 8-digit fallback, 10 minutes
+    B->>S: redeem code
+    S-->>B: channel handle
+    B->>A: commitment to B's keys and nonce
+    A->>B: A's keys, identity key, nonce
+    B->>A: B's keys and nonce
+    A->>A: check against the commitment
+    Note over A,B: both show a 12-digit safety code, the user compares
+    A->>A: cross-sign B into the directory
+    A->>S: publish directory
+    A->>B: signed directory
+    Note over A,B: master key under the channel key, not built
+```
 
-## Failure Modes
+:::rules[Finding each other]{complete}
 
-| #   | Failure                                  | Outcome                                                                                                                                                                |
-| --- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| X1  | Abandoned mid-flow                       | Code expires; nothing persisted                                                                                                                                        |
-| X2  | Safety codes differ                      | Abort                                                                                                                                                                  |
-| X3  | Stolen session token                     | Cannot initiate (step 1)                                                                                                                                               |
-| X4  | Counter store unreachable at redemption  | Refused (`503`); B retries after `Retry-After`. Never admitted unbudgeted                                                                                              |
-| X5  | Fallback budget spent by a flood         | The typed code waits for the next minute; scanning the QR still works                                                                                                  |
-| X6  | Secure element refuses keygen            | Fail with actionable error; no partial state                                                                                                                           |
-| X7  | Crash between registering and publishing | The persisted keys resume setup ("finishing setup") under the same anchor                                                                                              |
-| X8  | Crash before the type-back confirmation  | Setup is unconfirmed: a new recovery secret is generated, and it replaces the pinned recovery key and any stored escrow without the time lock ([](#unconfirmed-setup)) |
-| X9  | Server unreachable at publish            | Device keys valid locally; retry with backoff, "finishing setup" shown                                                                                                 |
-| X10 | Never published                          | The account holds no data and is swept after its window ([](/design/authentication/#the-identity-anchor)); the address can register again                              |
-| X11 | Default-album creation fails             | Account still valid; the album is created lazily, at its stored id, before first import                                                                                |
+C1. Issuing a code requires a fresh credential ([](/design/authorization/#f1)). A session token alone does not suffice. The initiating client also asks for local authorization.
+
+C2. A code is single-use, expires after 10 minutes and has two spellings that burn together: a QR form with 122 random bits, and an 8-digit fallback that a person can type. An expired code is indistinguishable from one that never existed.
+
+C3. Redemption is charged before the code is looked up, successes included, and the key is the spelling and not the value. Every fallback guess from every source spends one deployment-wide budget, so at most about 330 guesses reach any one code in its life, a chance of about 3 in a million. The QR form has its own bucket, so a flood of typed guesses does not stop scanning.
+
+C4. The limiter fails closed. An unreachable counter store refuses the redemption and never admits it unbudgeted.
+
+C5 (planned #0). Redemption is charged per source before the shared bucket, and the relay per channel.
+
+C6. The relay stores opaque payloads up to a fixed size, delivers each once, in order and only in its direction, and closes with the ceremony's window or when A says so. Anyone who holds the channel handle may post. The integrity of the ceremony never rests on the code or on the relay.
+
+C7 (planned #0). A mailbox holds at most 16 payloads, so a leaked handle cannot fill the server's storage.
+
+:::
+
+::source{file="capsule-server/src/counter/budgets.rs" symbol="ENROLLMENT_REDEMPTION"}
+
+:::rules[Admitting the device]{complete}
+
+A1. B commits to its keys before A reveals its own, and A checks what B reveals against the commitment. Each side draws a fresh nonce once per ceremony, and both the commitment and the code cover it.
+
+A2. Both devices derive the safety code from what they received. The user confirms on both devices that the codes match and that the device is the one meant. A mismatch aborts before anything is signed.
+
+A3. A admits B only by cross-signing B's public keys into the next directory version under the identity key, and then publishes it. An entry whose id or signing key is already listed, or that is revoked, is refused. The entry is dated by A's clock and not by a claim of B's.
+
+A4. B verifies the directory it receives under the identity key that the safety code covered.
+
+A5 (planned #1514). A wraps the master key under a channel key that both devices agree through ephemeral X25519, and B unwraps it.
+
+A6 (planned #1359). B joins every album of the account ([](/design/cryptography/mls/)). Where the account is a reader, A only proposes B's leaf, and an owner or writer commits it.
+
+:::
+
+::source{file="capsule-core/src/crypto/keys/safety_code.rs" symbol="SAFETY_CODE_DIGITS"}
+
+Recovery from another device reuses the channel and the key transfer, but replaces a device instead of adding one.
+
+## Failure handling
+
+| Failure | Outcome |
+| --- | --- |
+| Abandoned midway | The code expires and nothing is persisted |
+| Safety codes differ | Abort, nothing signed |
+| Stolen session token | Cannot issue a code |
+| Counter store unreachable at redemption | Refused; B retries later |
+| Fallback budget spent by a flood | Typing waits for the next minute, scanning still works |
+| Directory cannot be persisted after a cross-sign | The directory is unchanged |
+| Crash between registering and publishing | Planned: the persisted keys resume setup under the same anchor |
+| Crash before the recovery secret is typed back | Planned: a new secret replaces the pinned key and any escrow ([](#u1)) |
+| Server unreachable at publish | The device keys stay valid locally and the publish is retried |
+| Never published | Planned: the account is swept ([](/design/authentication/#i6)) |
 
 ## Validation
 
-- **V1.** First-device round-trip: registration pins the anchor, the directory has one entry and verifies under the anchor, the escrow store verifies under the pinned recovery key, the recovery secret unwraps the escrow, and the type-back confirmation is recorded.
-- **V2.** A crash injected after registration resumes from the persisted keys and publishes under the same anchor.
-- **V3.** A crash injected after the escrow store and before the type-back resumes with a new secret, replacing the recovery key and escrow at once; after confirmation the same replacement signed by the IK alone waits out the time lock.
-- **V4.** Mismatched safety codes and a key-swapping relay both abort.
-- **V5.** Code expiry and single-use: redeem fails after expiry or reuse, and the server deletes the code either way.
-- **V6.** A session token without fresh local authorization cannot initiate.
-- **V7.** Redemption: a per-source flood is refused before it reaches the deployment-wide fallback budget; an unreachable counter store refuses; a relay mailbox past its bound refuses the append.
-- **V8.** A mocked secure-element refusal surfaces an error, never partial completion.
+Server: `enroll.rs::a_stolen_session_token_cannot_start_a_device_add`, `enroll.rs::a_code_is_single_use_and_both_spellings_burn_together`, `enroll.rs::a_code_expires_and_is_then_indistinguishable_from_one_that_never_existed`, `enroll.rs::brute_forcing_the_fallback_with_distinct_guesses_is_rate_limited`, `enroll.rs::the_fallback_budget_is_shared_by_every_pending_enrollment` and `enroll.rs::a_code_opens_a_channel_and_the_two_mailboxes_do_not_cross`. Client: `enrollment/tests.rs::a_relay_that_swaps_the_enrollee_keys_diverges_the_codes`, `enrollment/tests.rs::each_ceremony_draws_fresh_nonces_that_the_code_and_commitment_cover`, `enrollment/tests.rs::cross_signing_a_listed_device_is_refused_and_changes_nothing` and `enrollment/tests.rs::a_cross_sign_that_cannot_be_persisted_changes_nothing`. `safety_code/tests.rs::the_code_is_pinned` fixes the code's derivation. `capsule-e2e/tests/case_12_enrollment.rs` runs the ceremony over a real relay, with a variant that swaps keys.
+
+Nothing tests crash recovery during the bootstrap, the recovery secret or the master-key transfer.
+
+## Gaps
+
+[#1514](https://github.com/Capsulsaurus/Capsule/issues/1514), [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1477](https://github.com/Capsulsaurus/Capsule/issues/1477) and [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359).

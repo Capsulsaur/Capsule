@@ -2,11 +2,21 @@
 title: Component Map
 description: How the components of the Capsule monorepo depend on each other, from the shared Rust core out to each app and the server
 audit: none
+governs:
+  - Cargo.toml
+  - capsule-*/Cargo.toml
+  - ptpip-rs/Cargo.toml
+  - xtask/Cargo.toml
 ---
 
 Capsule is one repository. A Rust core holds the logic every client shares, each app reaches it
 through a binding for its platform, and the server is a separate Rust binary that speaks to clients
 only over its REST contract ([](/design/api-surfaces/)).
+
+The failure this shape answers is two implementations of one value. A hash, a seal or a signed encoding computed twice
+will one day disagree, and a disagreement between two clients looks to each like corruption
+([](/design/threat-model/risks/)). So the values are computed in one crate, and everything else reaches them through a
+binding.
 
 ## Dependencies
 
@@ -98,7 +108,7 @@ quota, lifecycle and retrieval.
 
 | Component                                                                                        | Role                                                                                                                                                             |
 | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`capsule-core`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-core)               | Stateless shared logic: keys and encryption, media policy, sidecars and provenance. It holds no state and does no I/O of its own.                                |
+| [`capsule-core`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-core)               | Shared logic: keys and encryption, media policy, sidecars and provenance. It opens no file, database or socket. It draws randomness from the OS, and an open MLS group is state in memory that its caller stores. |
 | [`capsule-library`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-library)         | A client's local state over the core: the SQLite catalog, the on-disk library and its lock, import scanning and backup file I/O.                                 |
 | [`capsule-sdk`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-sdk)                 | The generated REST client wrapped in Capsule's workflows, and the app-facing uniffi namespace (`capsule_sdk`) through which the apps reach the library and core. |
 | [`capsule-i18n`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-i18n)               | Runtime localization for the Rust surfaces, from the strings in the repository's `locales/`.                                                                     |
@@ -110,10 +120,11 @@ quota, lifecycle and retrieval.
 | [`capsule-swift`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-swift)             | The SwiftUI app for iPhone, iPad and Mac.                                                                                                                        |
 | [`capsule-android`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-android)         | The Jetpack Compose app.                                                                                                                                         |
 | [`capsule-web`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-web)                 | The web client: authenticated viewing, share links and guest upload.                                                                                             |
-| [`capsule-cli`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-cli)                 | The `capsule` binary and the reference client: every user flow lands here first and is reachable as a `--json` subcommand.                                       |
+| [`capsule-cli`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-cli)                 | The `capsule` binary and the reference client: every user flow lands here first. Most commands have `--json`; the ones that do not are listed under [](#gaps). |
 | [`capsule-server`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-server)           | The Kynos REST/OpenAPI server, holding ciphertext and a key-free index ([](#data-flow)).                                                                         |
 | [`capsule-e2e`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-e2e)                 | End-to-end cases over the real SDK, library and server, wired together the way they ship ([](/development/testing/)).                                            |
 | [`capsule-docs`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-docs)               | This site, including the reference pages generated from the server's and SDK's surfaces.                                                                         |
+| [`capsule-test-postgres`](https://github.com/Capsulsaurus/Capsule/tree/master/capsule-test-postgres) | The throwaway PostgreSQL the server and end-to-end tests start. |
 | [`xtask`](https://github.com/Capsulsaurus/Capsule/tree/master/xtask)                             | Repository maintenance tasks.                                                                                                                                    |
 
 Each app's platform contract is [](/design/clients/), and the rules for what may become a shared
@@ -121,15 +132,34 @@ library are under [](#dependency-boundaries).
 
 ## Dependency Boundaries
 
-Kynos owns HTTP and the Tokio runtime, Spargen generates the client, Rawshift owns codecs and
-metadata extraction, and Chromahash is called directly. Blob storage, resumable upload, provenance,
-crypto, CRDTs, asset lifecycle and application-state ports stay in Capsule. Each pin carries its
-rationale as a comment beside it in the declaring manifest.
+Kynos owns HTTP and the Tokio runtime, Spargen generates the client, Rawshift owns codecs and metadata extraction, and
+Chromahash is called directly. Each pin carries its reason as a comment in the manifest that declares it.
 
-Every crate comes from crates.io except Rawshift, which is pinned to a commit of its git `master`
-(the root `Cargo.toml`, admitted by name in `deny.toml` `[sources]`) because its gamut codecs are
-unreleased. Bump that pin as Rawshift moves, and return to a crates.io release once Rawshift is
-stable.
+:::rules[What stays in Capsule]{complete}
 
-No reusable infrastructure library is extracted until a stable product-neutral contract has at least
-two real consumers.
+C1. Blob storage, resumable upload, provenance, crypto, CRDTs, asset lifecycle and application-state ports live in this
+repository.
+
+C2. Every value both sides must agree on (a content address, a seal, a derived key, a signed encoding) is computed by
+`capsule-core` and by nothing else ([](/design/threat-model/risks/#l1)).
+
+C3. Every crate comes from crates.io, except the two named in `deny.toml` `[sources]` and pinned to a commit in the
+root `Cargo.toml`: Rawshift, whose codecs are unreleased, and geocoordinates, whose EXIF adapter is. Each returns to a
+release once there is one.
+
+C4. No reusable infrastructure library is extracted until a stable, product-neutral contract has at least two real
+consumers.
+
+:::
+
+## Validation
+
+`capsule-docs/src/lib/component-index.test.mjs` compares the arrows between crates with their manifests. `mise run
+deny-check` refuses a source C3 does not name. C1 and C4 are held by review.
+
+## Gaps
+
+- 13 CLI commands have no `--json`: `auth escrow`, `auth recover`, `auth register`, `cull`, `demo`, `library info`,
+  `library init`, `library rebuild`, `list`, `match`, `repair capture-time`, `reset` and `status`.
+- `--json` output has no version ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385)).
+- The Swift import hashes with its own hasher, against C2 ([](/design/threat-model/risks/#r6)).
