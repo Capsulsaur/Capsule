@@ -1020,3 +1020,174 @@ mod postgres_conformance {
         assert!(!blob.exists(), "the orphan is reclaimed");
     }
 }
+
+/// `healthcheck` against `address`, as a container runtime runs it: environment only, no keys.
+fn healthcheck(address: std::net::SocketAddr) -> (Option<i32>, String, String) {
+    run(server(&["healthcheck"])
+        .env("SERVER_HOST", address.ip().to_string())
+        .env("SERVER_PORT", address.port().to_string()))
+}
+
+#[test]
+fn healthcheck_exits_zero_against_a_live_server_and_one_once_it_is_gone() {
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let serving = Serving::spawn(root.path());
+    let address: std::net::SocketAddr = serving
+        .base_url
+        .strip_prefix("http://")
+        .expect("a plain HTTP base")
+        .parse()
+        .expect("an address");
+
+    assert_eq!(healthcheck(address).0, Some(0));
+    // The image binds every interface; the check then goes through loopback.
+    let unspecified = std::net::SocketAddr::new([0, 0, 0, 0].into(), address.port());
+    assert_eq!(healthcheck(unspecified).0, Some(0));
+
+    assert_eq!(serving.terminate(), Some(0));
+    assert_eq!(healthcheck(address).0, Some(1));
+}
+
+#[test]
+fn healthcheck_exits_one_when_the_listener_accepts_and_never_answers() {
+    let hung = std::net::TcpListener::bind(EPHEMERAL).expect("a listener");
+    let started = Instant::now();
+    let (code, _, stderr) = healthcheck(hung.local_addr().expect("bound"));
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(stderr.contains("did not answer"), "{stderr}");
+    assert!(started.elapsed() < Duration::from_secs(20), "bounded");
+}
+
+#[test]
+fn sigterm_before_the_listener_binds_stops_cleanly() {
+    // A database that accepts the connection and never speaks holds boot open, so the signal
+    // lands before anything is bound.
+    let database = std::net::TcpListener::bind(EPHEMERAL).expect("a listener");
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let mut child = server(&["serve", "--listen", EPHEMERAL])
+        .env("BLOB_ROOT", root.path())
+        .env(
+            "DATABASE_URL",
+            format!(
+                "postgres://nobody@{}/nothing",
+                database.local_addr().expect("bound")
+            ),
+        )
+        .env("JWT_ED25519_DER", EXAMPLE_DER)
+        .env("ATTESTATION_KEY_SEED", EXAMPLE_SEED)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("the binary spawns");
+    // Boot has reached the database, which it does only after the stop listener is installed.
+    let _held = database.accept().expect("boot connects to the database");
+
+    let status = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(status.success(), "the signal was delivered");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let code = loop {
+        if let Some(status) = child.try_wait().expect("waitable") {
+            break status.code();
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("a stop during boot was not honoured");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    assert_eq!(code, Some(0));
+}
+
+/// A server holding one request open, whose stderr is captured at `RUST_LOG=debug`.
+///
+/// The request's body never arrives, so the drain cannot finish and only the timeout or a second
+/// signal ends it.
+fn serving_one_stuck_request(
+    root: &std::path::Path,
+    shutdown_seconds: &str,
+) -> (Child, std::net::TcpStream) {
+    use std::io::Write as _;
+
+    let mut child = server(&["serve", "--listen", EPHEMERAL, "--memory"])
+        .env("BLOB_ROOT", root)
+        .env("JWT_ED25519_DER", EXAMPLE_DER)
+        .env("SHUTDOWN_TIMEOUT_SECONDS", shutdown_seconds)
+        .env("RUST_LOG", "capsule_server=debug")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(
+            std::fs::File::create(root.join("stderr")).expect("a log file"),
+        ))
+        .spawn()
+        .expect("the binary spawns");
+    let address = BufReader::new(child.stdout.take().expect("piped"))
+        .lines()
+        .map(|line| line.expect("readable"))
+        .find_map(|line| line.strip_prefix("listening on http://").map(str::to_owned))
+        .expect("the server reports its address");
+    let mut stuck = std::net::TcpStream::connect(&address).expect("connects");
+    write!(
+        stuck,
+        "POST /v1/auth/login HTTP/1.1\r\nHost: {address}\r\nX-Capsule-Protocol: {}\r\n\
+         Content-Type: application/json\r\nContent-Length: 10\r\n\r\n{{",
+        capsule_server::upload::policy::DEFAULT_PROTOCOL_MAX
+    )
+    .expect("the request head is sent");
+    // Received, so the drain has it to wait for.
+    let deadline = Instant::now() + BIND_TIMEOUT;
+    while !logged(root, "request received") {
+        assert!(Instant::now() < deadline, "the request was never received");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    (child, stuck)
+}
+
+/// Whether the captured stderr mentions `text`.
+fn logged(root: &std::path::Path, text: &str) -> bool {
+    std::fs::read_to_string(root.join("stderr"))
+        .expect("the log is readable")
+        .contains(text)
+}
+
+/// Send `child` a `SIGTERM`.
+fn sigterm(child: &Child) {
+    let status = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(status.success(), "the signal was delivered");
+}
+
+#[test]
+fn a_drain_that_times_out_still_waits_for_activity_writes_and_exits_non_zero() {
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let (mut child, _stuck) = serving_one_stuck_request(root.path(), "1");
+    sigterm(&child);
+    let status = child.wait().expect("waitable");
+    assert_eq!(status.code(), Some(1), "an unfinished drain is a failure");
+    assert!(
+        logged(root.path(), "waiting for detached account activity writes"),
+        "the activity drain was skipped"
+    );
+}
+
+#[test]
+fn a_second_signal_does_not_wait_for_the_drain() {
+    let root = tempfile::tempdir().expect("a scratch directory");
+    let (mut child, _stuck) = serving_one_stuck_request(root.path(), "600");
+    sigterm(&child);
+    // Two signals at once may be delivered as one, so the second waits for the first to count.
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(child.try_wait().expect("waitable").is_none(), "draining");
+    sigterm(&child);
+    let deadline = Instant::now() + EXIT_TIMEOUT;
+    while child.try_wait().expect("waitable").is_none() {
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("a second signal did not stop the server");
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
