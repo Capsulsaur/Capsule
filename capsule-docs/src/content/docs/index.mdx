@@ -1,17 +1,11 @@
 ---
 title: Capsule
-description: An open-source photo library that organizes a lifetime of photos on your own devices, keeps every one end-to-end encrypted, and is built to share across servers.
+description: An open-source, end-to-end encrypted photo library and server, pre-alpha, with the cryptography and storage core being built and attacked first.
 audit: none
 template: splash
 hero:
-  title: A lifetime of photos, organized and private
-  tagline: Capsule organizes your whole library on your own devices, keeps every photo end-to-end encrypted on a server that never holds a key, and is built to share across servers.
-  image:
-    # Raw HTML rather than `file`: Starlight's hero sizes `file` images to a
-    # 400x400 square, which crops a portrait screenshot.
-    html: |
-      <img class="hero-shot hero-shot-light" src="/images/hero-light.webp" width="800" height="1538" alt="Capsule on iPhone, showing the Library timeline" />
-      <img class="hero-shot hero-shot-dark" src="/images/hero-dark.webp" width="800" height="1538" alt="Capsule on iPhone, showing the Library timeline" />
+  title: A photo library whose server holds no keys
+  tagline: End-to-end encrypted, self-hostable and open source. Pre-alpha, with the cryptography and storage core being built, used and attacked before anything else.
   actions:
     - text: Get started
       link: /guides/getting-started/
@@ -19,10 +13,6 @@ hero:
     - text: Read the design
       link: /design/
       variant: secondary
-    - text: Download
-      link: /downloads/
-      icon: download
-      variant: minimal
 ---
 
 import { Card, CardGrid } from '@astrojs/starlight/components';
@@ -30,48 +20,40 @@ import Feature from '../../components/Feature.astro';
 import FeatureGrid from '../../components/FeatureGrid.astro';
 import StatusStrip from '../../components/StatusStrip.astro';
 
+{/* pre-release-only */}
+
 <StatusStrip
-  text="The mobile clients are being stabilized and refined before they go to beta testers."
+  text="Pre-alpha: closed for internal testing. Do not keep your photos here yet."
   href="https://github.com/Capsulsaurus/Capsule/blob/master/ROADMAP.md"
   linkLabel="Roadmap"
 />
 
-## What sets Capsule apart
+## What is being built
 
 <FeatureGrid>
-  <Feature icon="random" title="Organized at any scale" href="/features/smart-albums/" linkLabel="Smart albums">
-    Search, smart albums and automatic tagging are designed to run on your devices, over
-    a full local index, so a library of millions of photos stays navigable without
-    anyone sorting it by hand.
-  </Feature>
   <Feature icon="padlock" title="A server with no keys" href="/design/cryptography/" linkLabel="Cryptography design">
-    The server stores ciphertext and never holds a key. It cannot read a photo, a caption
-    or an album title, yet it signs a custody receipt for every upload it accepts.
+    The server stores ciphertext and holds no key that opens it. It cannot read a photo, a caption or an
+    album title. What it can still see is stated.
   </Feature>
-  <Feature icon="server" title="Sharing across servers" href="/design/federation/" linkLabel="Federation design">
-    Trust lives in the cryptography rather than the server, so people on different
-    Capsule servers are meant to share albums with each other, with no central service
-    in between.
+  <Feature icon="approve-check-circle" title="Proof before deletion" href="/design/transfer/durability/" linkLabel="Durability design">
+    A client is to give up its own copy only after the server has proven that it holds the bytes, with a
+    signed receipt kept as evidence.
   </Feature>
-  <Feature icon="laptop" title="Your whole library, offline" href="/features/offline-library/" linkLabel="Offline library">
-    Every native app is built to hold a full index of every photo you have kept, so all
-    of it can be browsed, searched and organized with no connection.
+  <Feature icon="document" title="Verifiable history" href="/design/cryptography/provenance/" linkLabel="Provenance design">
+    Every asset carries a signed, append-only chain of who imported and edited it, checked on the device
+    rather than taken from the server.
   </Feature>
-  <Feature icon="approve-check-circle" title="Verifiable history" href="/design/cryptography/provenance/" linkLabel="Provenance design">
-    Every asset carries a signed, append-only provenance chain, so which person and
-    device imported or edited it is verified, not taken on trust.
+  <Feature icon="random" title="Upgrades that cannot lose data" href="/design/versioning/" linkLabel="Versioning">
+    A version mismatch may refuse a write. It must never lose or corrupt data, and the testing cycle is
+    built to attack that claim.
   </Feature>
-  <Feature icon="database" title="Recoverable by construction" href="/design/backup-recovery/" linkLabel="Backup and recovery">
-    Each asset is paired with a signed metadata sidecar, so a library stays readable
-    without a database and can be rebuilt from partial damage.
+  <Feature icon="warning" title="A stated threat model" href="/design/threat-model/" linkLabel="Threat model">
+    Who is defended against, who is not, and which defences are designed but missing.
+  </Feature>
+  <Feature icon="setting" title="Built by a cycle" href="/development/cycle/" linkLabel="The cycle">
+    Design, implement, use as a person would, attack, repeat: driven by LLM agents, decided by a human.
   </Feature>
 </FeatureGrid>
-
-## Everything you would expect
-
-Originals kept at full quality and restorable byte for byte. RAW and video as
-first-class formats. Native apps built with each platform's own controls. A
-CLI and TUI that can do everything the apps can; see [](/reference/cli/).
 
 ## Why it is built this way
 
@@ -84,21 +66,13 @@ key-free server can and cannot tell you ([](/design/notifications/)), what happe
 when a key is lost ([](/design/backup-recovery/#recovery-paths)), and what a faulty or hostile
 client is prevented from doing ([](/design/threat-model/)).
 
-## Get started
+## Where to start
 
 <CardGrid>
-  <Card title="Host a server" icon="server">
-    Run Capsule on your own hardware. [](/guides/self-hosting/)
+  <Card title="Read the design" icon="open-book">
+    Every contract as numbered rules, with what is built and what is not. [](/design/)
   </Card>
-  <Card title="Use Capsule" icon="open-book">
-    Import, organize and browse your library. [](/guides/user-guide/)
-  </Card>
-  <Card title="Bring your library" icon="cloud-download">
-    Import a Google Photos Takeout with its metadata.
-    [](/guides/google-photos-migration/)
-  </Card>
-  <Card title="Build Capsule" icon="code-branch">
-    Every line is open source and developed in the open.
-    [](/development/local-development/)
+  <Card title="Try it with throwaway data" icon="rocket">
+    What works, and what not to trust it with. [](/guides/getting-started/)
   </Card>
 </CardGrid>

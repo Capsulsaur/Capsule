@@ -20,6 +20,6 @@ own devices, a server that never holds a key, and sharing across servers.
 
 - Why another photo library: the trade between features and privacy that existing services force.
 - What Capsule does differently: a key-free server ([](/design/cryptography/)),
-  on-device organization ([](/features/smart-albums/)), and federated sharing ([](/design/federation/)).
-- Where it is today: the mobile clients are being stabilized before beta.
+  on-device organization ([](/design/organization/)), and federated sharing ([](/design/federation/)).
+- Where it is today: the cryptography and storage core, before anything else.
 - How to follow along and get involved.

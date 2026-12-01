@@ -778,6 +778,13 @@ export const PAGES = [
     page('development/supply-chain', 'process/quality', [
         'Supply-chain policy',
     ]),
+    page('development/cycle', 'process/workflow', ['The cycle'], []),
+    page(
+        'development/sandbox',
+        'process/workflow',
+        ['Sandbox requirements'],
+        ['design/versioning'],
+    ),
     page('development/local-development', 'process/workflow'),
     page(D('developer-docs'), 'process/workflow', [
         'Developer-reference generation',

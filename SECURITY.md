@@ -1,13 +1,32 @@
 # Security Policy
 
-Security is paramount when Capsule handles your data. Regardless of the number of active decisions made to protect you, we appreciate any support to do better.
+Capsule is pre-alpha. It has had no independent security audit, and nothing has been released. Do not rely on it to
+protect real data yet.
 
-## Supported Versions
+## Reporting a vulnerability
 
-Nothing has been released yet, so fixes land on `master`. Once releases begin, the latest release receives fixes. Before 1.0 a minor version may break compatibility; a version mismatch may refuse a write but never loses or corrupts data.
+Report it privately through a
+[GitHub security advisory](https://github.com/Capsulsaurus/Capsule/security/advisories/new), never in a public issue.
+Include the commit, what an attacker needs, and the smallest reproduction you have. A report against a design rule
+with no code behind it yet is welcome too.
 
-## Reporting a Vulnerability
+One person maintains the project, so there is no guaranteed response time. Please agree a publication date in the
+advisory before you publish details. You are credited there unless you ask not to be.
 
-[Open a GitHub security advisory](https://github.com/Capsulsaurus/Capsule/security/advisories/new) to report a vulnerability.
+## Scope
 
-See [GitHub's guidance on privately reporting a security vulnerability](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability) for more info.
+In scope: anything that discloses plaintext or keys to the server or the network, forges provenance or authorization,
+loses or corrupts an original, or lets a version mismatch do so; and the server's availability and account security.
+
+Read first, since these are known and stated:
+
+- [What the threat model does not defend](https://capsule.justinchung.net/design/threat-model/), including a
+  compromised device and plaintext at rest on your own devices.
+- [Open risks](https://capsule.justinchung.net/design/threat-model/risks/), and every rule marked planned.
+- [Accepted dependency advisories](deny.toml), each with its reason.
+
+Out of scope: the deferred native apps, and denial of service that needs more resources than the server it stops.
+
+## Supported versions
+
+Fixes land on `master`. Once releases begin, the latest release receives them.

@@ -1,41 +1,22 @@
 # Contributing to Capsule
 
-First off, thank you for considering contributing! It’s people like you who make this project a great tool for everyone.
+Capsule is pre-alpha and its formats still change, so open an issue or a discussion before a large change. The order
+of work is in [ROADMAP.md](ROADMAP.md).
 
-## Contribution Workflow
+## Contribution workflow
 
-1. **Fork & Branch:** Create a branch for your work (e.g., `feat/add-zod-schemas` or `fix/issue-123`).
-2. **Atomic Commits:** Keep commits small and focused. One commit should equal one logical change.
-3. **Tests:** Ensure all existing tests pass and add new ones for any new features or bug fixes.
-4. **Pull Request:** Open a PR against the `master` branch. Clearly describe *what* changed and *why*. You may use available PR templates as necessary. Keeping code changes within reasonable size will help us get it reviewed better and merged sooner.
+1. Branch from `master` and keep each commit to one logical change.
+2. State the contract first: the design page, its rules, then tests that fail without your change.
+   `mise run docs-for -- <path>` prints the pages that govern a file.
+3. Open a pull request against `master` that says what changed, why, what you tested and what you did not.
 
-## Local Setup
+## Local setup
 
-Tooling versions are pinned with [mise](https://mise.jdx.dev), which is also the task
-runner and (via [hk](https://hk.jdx.dev)) the git-hook manager. From the repo root:
+[mise](https://mise.jdx.dev) pins the tools, runs the tasks and installs the [hk](https://hk.jdx.dev) git hooks. The
+full setup is in [local development](capsule-docs/src/content/docs/development/local-development.md).
 
-```sh
-mise trust          # trust this repo's mise config (+ capsule-swift/mise.toml)
-mise install        # installs hk, convco, cargo-nextest (+ language tools)
-mise run setup      # installs the web/docs package dependencies
-hk install          # wires up the git hooks
-```
-
-Run tasks with `mise run <task>` — `mise tasks` lists them all (plain name = auto-fix,
-`-check` suffix = verify-only). The pre-commit hook auto-formats and **stages** your
-changes; `convco` validates every commit message as a
-[Conventional Commit](https://www.conventionalcommits.org); and pre-push runs the
-format/lint checks for every toolchain except the FFI crate's, the Rust and web test
-suites, and the cheap boundary gates — `i18n-check`, `i18n-guard`, `architecture-check`
-and `license-check`.
-
-Pre-push is a fast subset of CI, not the whole of it. What it leaves to CI: the Kotlin,
-Swift and docs test suites; `lint-check-ffi`, the one lint no hook runs; and the gates
-that cost minutes of fresh compilation — `openapi-check-kynos`, `translate-readme-check`,
-the `build-*` steps, `gen-bindings` and `verify-examples`.
-
-To run what CI runs before you open a pull request, use the per-toolchain entrypoints,
-each of which maps 1:1 to a CI job:
+To run what CI runs, use the per-toolchain entrypoints (the Kotlin and Swift jobs are
+disabled in CI while the apps are deferred):
 
 ```sh
 mise run check-rust        # fmt, clippy, i18n, boundaries, licences, builds, bindings
@@ -50,15 +31,10 @@ mise run check-md          # markdownlint
 mise run lint-check-shell  # shellcheck over the shell scripts, actionlint and zizmor over the workflows
 ```
 
-The one CI job with no local entrypoint is `rust-cross`: it cross-compiles for Android,
-Windows and linux-arm64 on their own runners, so reproducing it locally means the
-individual `build-*` recipes and the matching toolchains.
-
 ## Baseline for Ownership & Provenance
 
-To maintain high security and legal standards, we require all merge commits to be signed at minimum. However, it is still strongly recommend that you sign all your Git commits if you don't already (takes 5 minutes to setup)!
-
-While we will still accept PRs with unsigned commits, to maintain transparent ownership, we strictly use merge (no squash nor rebasing).
+Merge commits are signed, and pull requests land as merge commits, never squashed or rebased. Sign your own commits
+if you can.
 
 ## Coding Standards
 
@@ -109,8 +85,8 @@ Not ready to open a PR? Use an issue template instead:
   — a language Capsule does not ship yet.
 
 See [`locales/README.md`](locales/README.md) for the catalog format and the
-[i18n design doc](capsule-docs/src/content/docs/design/i18n.md) for the overall design. A hosted
-translation UI (Weblate/Crowdin) backed by these same files is planned.
+[i18n design doc](capsule-docs/src/content/docs/design/i18n.md) for the overall design.
+The README and the docs site are English only until v1.
 
 ## Releasing
 

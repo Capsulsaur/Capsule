@@ -214,11 +214,6 @@ export default defineConfig({
                     ],
                 },
                 {
-                    label: 'Features',
-                    translations: sidebarTranslations('Features'),
-                    items: [{ autogenerate: { directory: 'features' } }],
-                },
-                {
                     label: 'Design',
                     translations: sidebarTranslations('Design'),
                     // Generated from src/lib/docs-map.mjs.

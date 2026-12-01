@@ -1,6 +1,6 @@
 # ADR-0036 — Closing an epoch fixes what it admitted, and the group commits to its key history
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-11-30
 - **Supersedes:** —
 - **Superseded by:** —

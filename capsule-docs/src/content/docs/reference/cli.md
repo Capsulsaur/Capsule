@@ -4,7 +4,7 @@ description: What the capsule command line is for, how to install it, and where 
 audit: none
 ---
 
-`capsule` is the command line for a Capsule library. It is the only client that performs the whole
+`capsule` is the command line for a Capsule library. It performs the whole
 data plane end to end: it scans and imports files, seals them locally, opens upload sessions,
 drains the sync feed and rebuilds an index from what is on disk. That is why the examples in this
 documentation are commands rather than HTTP requests. The server never sees a key, so a request
@@ -30,21 +30,19 @@ version and the address as one document. It contacts nothing.
 
 A `capsule` invocation reads at most two pieces of durable state.
 
-- **A library:** a directory named by `--library`, holding the encrypted assets, their sidecar
-  metadata, and a SQLite index migrated forward in place. `capsule library rebuild` repairs
+- **A library:** a directory named by `--library`, holding the original files and their sidecar
+  metadata in plaintext, and a SQLite index migrated forward in place. `capsule library rebuild` repairs
   it from the sidecars, which restores the asset facts but not index-only state such as cache
   bookkeeping or importer-formed stack placement. Every offline command operates on one.
 - **A session:** the token pair `capsule auth login` persists, owner-readable, under the user's
   configuration directory. Every networked command reads it, and `capsule reset` removes it.
 
-Eleven commands unseal a library, and all eleven take its passphrase: `capsule import`,
-`capsule push`, `capsule restore`, `capsule cull`, `capsule show`, `capsule library list`,
-`capsule repair capture-time`, `capsule label`, `capsule region`, `capsule edit` and
-`capsule sync reannounce`. `capsule sync --library` runs the last itself when the server has
-rebuilt the library's index. Each accepts `--passphrase-stdin` as well as prompting, so each runs
-unattended. The other `capsule library` subcommands, `info` and `rebuild`, read only the version
-file, the sidecars and the index, none of which is sealed, so they need no passphrase and offer no
-flag for one.
+A command that unseals a library asks for its passphrase, or reads it as one line from stdin with
+`--passphrase-stdin`; [](/reference/cli/commands/) shows which commands take it. `capsule library info` and
+`capsule library rebuild` read nothing sealed and need none.
+
+Three things cannot run unattended today: `capsule auth escrow` and `capsule reset`, which ask at the terminal, and a
+sign-in that needs an authenticator code. Not every command has `--json`.
 
 ## Bare `capsule`
 
@@ -58,8 +56,7 @@ flag for one.
   is written to that log.
 - **Confirmation.** Signing out and revoking a share link ask `y` or `n` first in the TUI. The
   subcommands do not ask, so scripts keep working.
-- **Subcommand twins.** Every flow the TUI offers stays reachable as a subcommand, with `--json`
-  where it reports. The library browser's twins are
+- **Subcommand twins.** Every flow the TUI offers stays reachable as a subcommand. The library browser's twins are
   `capsule library list --library PATH [--view timeline|albums|stacks]`, which lists the same
   timeline, albums and stacks from the same snapshot, and `capsule show ASSET --library PATH`,
   whose `--json` document carries the asset's provenance history record by record.
@@ -83,6 +80,6 @@ flag for one.
 - The server endpoints behind the networked commands are the [](/reference/api/)
   reference.
 - The CLI and TUI are English-only. The shared `error.*` codes render through the English catalog
-  described in [](/design/i18n/), and the remaining locale negotiation is to be dropped. The command
+  described in [](/design/i18n/), and no locale is negotiated. The command
   tree this reference is generated from is English, so the artifact cannot vary with the machine
   that emits it.

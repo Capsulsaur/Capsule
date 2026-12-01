@@ -151,13 +151,7 @@ localized high-level message. See the design doc for the full contract.
    language to `glossary.json`'s `terms`, and run `xtask i18n --stamp`.
 3. Run `mise run i18n` to regenerate the per-platform files and `stats.json`,
    then `mise run i18n-check` to confirm there is no drift.
-4. Translate the README: run `mise run translate-readme-extract` to scaffold
-   `xtask/translations/readme/<locale>.json`, fill in each `target`, then run
-   `mise run translate-readme` to write `README.<locale>.md` and refresh the
-   language switcher and translations table in `README.md`. Adding a row to
-   that table changes it in every locale's data file, so each needs its table
-   entry updated too.
-5. Open a pull request. See [CONTRIBUTING.md](../CONTRIBUTING.md) for the commit
+4. Open a pull request. See [CONTRIBUTING.md](../CONTRIBUTING.md) for the commit
    and review flow.
 
 ## Report a translation problem or request a language
@@ -173,8 +167,5 @@ localized high-level message. See the design doc for the full contract.
   issue with its BCP-47 tag, script direction, and fallback, or follow
   [Add a language](#add-a-language) above to contribute the catalog directly.
 
-These files are the system of record for translations and their provenance.
-A translation-management hub (Weblate or Crowdin) may later let non-technical
-contributors translate through a web UI, but it would edit these same files
-through pull requests and keep `origin`; until then, the JSON-via-pull-request
-flow above is the supported path.
+These files are the system of record for translations and their provenance. The README and the docs
+site are English only until v1.

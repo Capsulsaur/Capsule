@@ -12,27 +12,56 @@ paths:
 
 ## Rules
 
-- Design docs state the contract: invariants, state machines and trust boundaries. Implementation detail belongs in code and rustdoc; decisions and rejected options belong in [`adr/`](../../adr/README.md), and the story in a blog post. Do not add slice ids, issue archaeology or dated status notes to the docs.
-- `mise run check-docs-truth` proves every linked file and anchor, every route, and every `crate::path` a doc names exists — including those in `.claude/rules/`, whose globs it also checks. Bare module names in the rule files' doc-map tables (`upload/`, `cull.rs`) are not checked, and no check proves the prose is right.
-- The generated `/reference/{cli,api}/` pages are gitignored build output of `capsule-docs/scripts/gen-reference.mjs`; edit the committed surface file or the hand-written overview instead.
-- Everything between `schema:start` and `schema:end` markers in `design/metadata.md` is generated from the Rust types; edit those and run `mise run metadata-schema`.
+### What a page is
+
+- A design page argues, then binds. Order: the problem, the threat or failure it answers, the design in prose (with a diagram where there is a protocol or lifecycle), the rules, failure handling, validation (named tests, or what is untested), gaps (issue links only). Aim for 60 to 200 lines, and split a page that has two subjects.
+- Write for a security-minded reader who has never seen the project. Short sentences, one idea each. A reason sits beside the rule it supports, in a sentence or two; the options rejected go to [`adr/`](../../adr/README.md), the story to a blog post.
+- A list is one of three things: a rule block, a procedure in order, or a closed enumeration that says it is closed. Do not append a bullet to a list that says none of these: find the rule or sentence it changes.
+- No module lists, copied constants, structs or tables of code values, `file:line` citations, slice ids, issue archaeology, dated status notes or competitor comparisons. Show code with `::source{file="…" symbol="…"}`, data with a generated block, everything else with a link.
+- Claim nothing the code does not do. Public copy (README, landing page, guides) claims only what works now, says what does not, and never says a feature "will".
+
+### Rules on a page
+
+```md
+:::rules[Album keys]{complete}
+
+K1. One normative, testable statement, and its reason.
+
+K2 (planned #1357). Unbuilt behaviour always carries its issue.
+
+:::
+```
+
+- A block is `{complete}` or `{open="what is missing"}`. Labels are one or two letters, numbered from 1 without gaps in reading order. A nested `K1.1` is a true sub-case. A blank line surrounds every rule.
+- Only a normative, testable statement has a label. Explanation is prose.
+- Link a rule as `[](/design/x/#k1)`. Never cite a label as text from another page, and never reuse a label for a different meaning: move its line in `capsule-docs/rule-ledger.tsv` when a rule goes.
+- `invariant N` numbers on Versioning, Transfer and Validation are cited from code and never renumbered.
+
+### Pages and code
+
+- Every design and development page has `governs:` in its frontmatter: the files whose behaviour it binds, or `none # why`. Update it when code moves. `mise run docs-for -- <paths>` and `--diff <base>` print the pages a change answers to: run it before changing code, and again before opening a pull request.
+- A change to behaviour changes its page in the same pull request, the planned marks included: when the code lands, the mark goes.
+- A standard or term links itself on first mention from `capsule-docs/src/lib/terms.mjs`, and a library from `library-links.mjs`. Add it there, never by hand on a page, unless it is an ordinary word.
+- `audit` is the maintainer's: an agent never stamps a page, and never sets one back to audited.
+- `mise run check-docs-truth` proves names: links, routes, rules, embeds, `governs`. No check proves the prose is right.
+- The generated `/reference/` pages are build output of `capsule-docs/scripts/gen-reference.mjs`; edit the committed surface file or the hand-written overview. Everything between `schema:start` and `schema:end` in `design/metadata.md` comes from the Rust types: edit those and run `mise run metadata-schema`.
 
 ### Agent rules
 
 - `AGENTS.md` holds only what applies everywhere. A rule that governs one directory goes in a `.claude/rules/<area>.md` whose `paths:` globs scope it.
-- Each rule file names the docs a change there must **follow** and the docs it must **keep current**. When a design doc is added, renamed or re-scoped, update the rule files that point at its subject.
-- The `agent-rules` check in `check-docs-truth` fails a rule without `paths:`, a glob that matches no tracked file, and a component directory with no rule scoped to `<dir>/**`.
+- A rule file never lists which page covers which module: `docs-for` answers that.
+- The `agent-rules` check fails a rule without `paths:`, a glob that matches no tracked file, and a component directory with no rule scoped to `<dir>/**`.
 
 ## Docs
 
 Follow:
 
-- [Principles](../../capsule-docs/src/content/docs/design/principles.md) — single source of truth, doc structure, validation tiers.
-- [Developer docs](../../capsule-docs/src/content/docs/design/developer-docs.md) — reference pages and their freshness gates.
+- [Developer docs](../../capsule-docs/src/content/docs/design/developer-docs.md) — how pages, reference and their gates work.
+- [Principles](../../capsule-docs/src/content/docs/design/principles.md).
 - [`adr/README.md`](../../adr/README.md) — what goes in an ADR rather than a design doc.
 
 Keep current:
 
-- `capsule-docs/planned-modules.txt` and `capsule-docs/endpoint-census-allowlist.txt` — every row carries its reason; remove rows that no longer apply.
-- `capsule-docs/src/lib/docs-map.mjs` — a page added, renamed or re-scoped, or a root-level module added, changes a row here. The sidebar, the component pages and the owner table are generated from it; `UPDATE_MAP=1 bun run test` rewrites the last two.
-- `capsule-docs/src/lib/llms-sets.mjs` — when a guide, design doc or reference section is added, renamed or moved, keep the `/llms.txt` topic sets covering it.
+- `capsule-docs/endpoint-census-allowlist.txt` — every row carries its reason; remove rows that no longer apply.
+- `capsule-docs/src/lib/docs-map.mjs` — a page added, renamed or re-scoped changes a row here. `UPDATE_MAP=1 bun run test` rewrites what is generated from it.
+- `capsule-docs/src/lib/llms-sets.mjs` — when a guide, design doc or reference section is added, renamed or moved.

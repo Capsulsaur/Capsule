@@ -28,8 +28,8 @@ Work items are tracked as GitHub issues; see the repo-root `ROADMAP.md`.
 each `FfiError` variant as a Kotlin `Throwable` subclass. The variants carry their English
 text in a field named `detail`, never `message`, because a `message` field would clash with
 `Throwable.message` and fail `:core:compileDebugKotlin`.
-`.github/workflows/build-android.yml` runs the commands below on every change under
-`capsule-android/**`.
+`.github/workflows/build-android.yml` runs the commands below when started by hand: the app is
+deferred.
 
 Both need the Android SDK (`ANDROID_HOME` or `local.properties`) and a JDK in the supported
 range for the pinned Gradle version — see the toolchain caveats in
