@@ -7,6 +7,7 @@
 // with the sidebar (src/lib/status-badge.mjs).
 import { Badge, Icon } from '@astrojs/starlight/components';
 import Default from '@astrojs/starlight/components/PageTitle.astro';
+import { ruleStatus } from '../../scripts/lib/rules.mjs';
 import { commitUrl, entryAudit, entryStatus } from '../lib/entry-audit.mjs';
 import { maturityNotice } from '../lib/page-maturity.mjs';
 import { titleBadge } from '../lib/status-badge.mjs';
@@ -26,6 +27,7 @@ if (entry.data.maturity && entry.data.audit !== 'none') {
 const audit = entryAudit(entry);
 const badge = titleBadge(entryStatus(entry));
 const notice = maturityNotice(entry.data.maturity);
+const rules = ruleStatus(entry.body ?? '');
 const pin = audit && 'commit' in audit ? audit : undefined;
 ---
 
@@ -46,6 +48,15 @@ const pin = audit && 'commit' in audit ? audit : undefined;
       <a href={commitUrl(pin.commit)}><code>{pin.commit.slice(0, 12)}</code></a> on{' '}
       <time datetime={pin.date}>{pin.date}</time>
       {pin.status === 'outdated' ? '; the page has changed since.' : '.'}
+    </p>
+  )
+}
+{
+  rules && (
+    <p class="audit-pin not-content">
+      {rules.built === rules.total
+        ? `All ${rules.total} rules are marked built.`
+        : `${rules.built} of ${rules.total} rules are marked built; the rest name the issue that tracks them.`}
     </p>
   )
 }

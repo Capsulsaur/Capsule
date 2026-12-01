@@ -1,5 +1,4 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
@@ -12,6 +11,7 @@ import {
     splitLocale,
     starlightLocales,
     TRANSLATED_PAGES,
+    TRANSLATIONS_PUBLISHED,
 } from './locales.mjs';
 
 const at = (rel) => fileURLToPath(new URL(rel, import.meta.url));
@@ -60,19 +60,11 @@ describe('DOCS_LOCALES', () => {
 });
 
 describe('starlightLocales', () => {
-    it('puts English at the root and every locale under its key', () => {
-        const locales = starlightLocales();
-        expect(locales.root).toEqual({ label: 'English', lang: 'en' });
-        expect(locales['pt-br']).toEqual({
-            label: 'Português (Brasil)',
-            lang: 'pt-BR',
+    it('is English alone while translations are unpublished', () => {
+        expect(TRANSLATIONS_PUBLISHED).toBe(false);
+        expect(starlightLocales()).toEqual({
+            root: { label: 'English', lang: 'en' },
         });
-        expect(locales.ar).toEqual({
-            label: 'العربية',
-            lang: 'ar',
-            dir: 'rtl',
-        });
-        expect(Object.keys(locales)).toEqual(['root', ...LOCALE_KEYS]);
     });
 });
 
@@ -150,25 +142,9 @@ describe('TRANSLATED_PAGES', () => {
         }
     });
 
-    it.each(LOCALE_KEYS)(
-        'is exactly what src/content/docs/%s/ holds',
-        (key) => {
-            const pages = readdirSync(at(`../content/docs/${key}`), {
-                recursive: true,
-                withFileTypes: true,
-            })
-                .filter((entry) => entry.isFile())
-                .map((entry) =>
-                    relative(
-                        at(`../content/docs/${key}`),
-                        join(entry.parentPath, entry.name),
-                    )
-                        .split(sep)
-                        .join('/'),
-                );
-            expect(pages.sort()).toEqual([...TRANSLATED_PAGES].sort());
-        },
-    );
+    it.each(LOCALE_KEYS)('src/content/docs/%s/ does not exist', (key) => {
+        expect(existsSync(at(`../content/docs/${key}`))).toBe(false);
+    });
 });
 
 describe('script-tagged Chinese UI strings', () => {

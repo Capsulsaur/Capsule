@@ -1,27 +1,32 @@
 ---
 title: Getting Started
-description: How to start using Capsule
-audit:
-  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
-  date: 2026-12-01
-  digest: sha256:4a475a8c928f1947caad5b4c062899f6ba8d293b481028183b77b82057a429e9
+description: Where Capsule stands, and how to try it safely
+audit: none
 ---
 
 <!-- pre-release-only -->
 
-Capsule is an end-to-end encrypted photo and media library. No release has been published yet, so
-today you build from source ([](/development/local-development/)) and use the `capsule` command
-line. With the CLI you can already:
+:::caution[Not ready for your photos]
+Capsule is closed for internal testing for the coming months. Nothing is released, stored formats may change
+incompatibly until they are frozen, and recovery is not complete. Do not import anything you would mind losing, and do not run a server for
+other people. This page changes when the testing ends.
+:::
 
-- create a local encrypted library and import files into it, including a
-  Google Photos export ([](/guides/google-photos-migration/));
-- register and sign in to a server, push your library to it, and sync it back down;
-- create and revoke share links.
+You can look around with throwaway data. Build from source ([](/development/local-development/)), then:
 
-You can run your own server ([](/guides/self-hosting/)). For a public instance, react to
-[discussion #81](https://github.com/Capsulsaurus/Capsule/discussions/81).
+```sh
+# An offline tour: seals, restores and verifies one generated image in a temporary directory.
+cargo run -p capsule-cli -- demo
 
-Every command and option is in the CLI reference ([](/reference/cli/)).
+# A local library of copies. The first command that opens it sets its passphrase.
+cargo run -p capsule-cli -- library init /tmp/capsule-try --name Try
+cargo run -p capsule-cli -- import ./copies-of-photos --library /tmp/capsule-try
+cargo run -p capsule-cli -- library list --library /tmp/capsule-try
+```
 
-Once a release is out, [](/downloads/) lists the prebuilt command line, server and apps for each
-platform.
+A library keeps your originals and their metadata **in plaintext on your own disk**, so that it stays readable without
+Capsule ([](/design/filesystem/client/)). Encryption protects what leaves the device. Use your operating system's disk
+encryption for the rest.
+
+Next: the everyday commands ([](/guides/user-guide/)), every option ([](/reference/cli/)), or the design and what it
+does not defend ([](/design/threat-model/)).

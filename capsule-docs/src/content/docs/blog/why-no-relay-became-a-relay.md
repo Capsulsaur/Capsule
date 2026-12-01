@@ -113,8 +113,7 @@ both sides of that.
 
 ## What is to run
 
-- **CPU per wake.** The cost model uses the hosting provider's own example figure and is marked to
-  measure ([](/design/apps/platform/push-relay/#cost-model)).
+- **CPU per wake.** Nothing has been measured ([](/design/apps/platform/push-relay/#cost-model)).
 - **Hosting.** Whether the proposed platform can hold the connection Apple requires is unproven. The test
   is to send pushes from it. A small virtual machine is the fallback.
 - **Wake latency and delivery rate.** The share of wakes that arrive, and how long after the change, on

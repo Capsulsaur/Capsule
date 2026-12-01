@@ -3,150 +3,129 @@ title: Derivative Versions
 description: The generator tuple in derivative manifests and the user-started runs that regenerate outdated derived data
 maturity: tentative
 audit: none
+governs:
+  - capsule-core/src/media/derivative.rs
+  - capsule-core/src/crypto/provenance/manifest.rs
+  - capsule-library/src/lifecycle/derivatives.rs
+  - capsule-core/src/ml/regen.rs
 ---
 
-A derivative records which generator and parameters made it, so a client can tell an outdated one from a current one and, **only on the user's explicit decision**, replace it. Formats and tiers are [](/design/thumbnails/#thumbnail-and-preview-formats)'s; signing is [](/design/cryptography/provenance/#derivative-provenance)'s.
+Encoders improve, and a library then holds thumbnails of several generations. A client that cannot tell them apart either never improves one or regenerates everything, spending the user's battery, quota and upload without asking. This page gives a derivative a recorded generator, and gives the user alone the decision to replace it. Almost none of it is built.
 
-## Where It Lives
+## Failure it answers
 
-| Part                                              | Module                                       | Status                                                                               |
-| ------------------------------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Still generation and signing                      | `capsule-core::media::derivative`            | Implemented, no tuple                                                                |
-| Manifest                                          | `capsule-core::crypto::provenance::manifest` | Implemented, no tuple ([#1362](https://github.com/Capsulsaurus/Capsule/issues/1362)) |
-| Generation at import and re-seal                  | `capsule-library::lifecycle::derivatives`    | Implemented                                                                          |
-| Embedding regeneration loop                       | `capsule-core::ml::regen`                    | Implemented, no real runner                                                          |
-| `derivative-add` and `derivative-replace` writers | —                                            | Planned: both actions are in the closed set, nothing emits one                       |
-| Re-optimisation policy                            | —                                            | Planned                                                                              |
+An update that silently re-uploads a whole library. A re-encode of a re-encode that looks worse than what it replaced. Two app versions that each consider the other's work outdated and replace it forever. Two devices that fork a chain, so a later link can no longer be accepted.
 
 ## Generator Tuple
 
-`DerivativeCore.generator`, a signed map, required on every write after the freeze:
+The tuple is `(family, version, params)`, a signed map in the derivative manifest. `family` is `still`, `video` or `embedding`. `version` counts changes to the code that affect output: decoder, resize, colour, encoder or its pinned build. `params` is the opaque number of a row of settings: long edge, quality, subsampling, effort. Both numbers are `u16` from 1.
 
-| Field     | Type          | Meaning                                                                     |
-| --------- | ------------- | --------------------------------------------------------------------------- |
-| `family`  | closed enum   | `still`, `video`, `embedding`                                               |
-| `version` | `u16`, from 1 | Output-affecting code: decoder, resize, colour, encoder or its pinned build |
-| `params`  | `u16`, from 1 | The parameter row: long edge, quality, subsampling, effort                  |
+The server sees the tuple in plaintext. It reveals the age of the client build, as `generated_by_client` already does.
 
-- `generated_by_client` stays audit-only and is never compared.
-- A tuple is **current**, **outdated** (known and lower) or **unknown** (this build does not list it). Comparison is only within one `(family, role, format)`. Unknown is never outdated: an older client never replaces a newer client's work.
-- `version` and `params` are constants beside the code they describe. A golden test per `(role, format)` pins the output of a fixture; changing the output without raising one of them fails it.
-- For `embedding`, `version` is the pipeline version and `model_id`/`model_version` keep their meaning ([](/design/ai/#embedding-provenance)).
-- `DerivativeCore` keeps unknown keys under both signatures, so the tuple is additive. It lands before the [](/design/foundations/version-registry/#the-freeze).
-- A manifest without the tuple is pre-freeze data. It reads as outdated.
+:::rules[Generator tuple]{planned="#1362" complete}
+
+T1. Every derivative written after the freeze ([](/design/foundations/version-registry/#the-freeze)) carries the tuple. A manifest without one reads as outdated. `generated_by_client` is audit-only and never compared.
+
+T2. Tuples are compared only within one `(family, role, format)`. A known lower tuple is outdated. One this build does not list is unknown, which is never outdated: an older client paints a newer client's work and never replaces it.
+
+T3. `version` and `params` are constants beside the code they describe. A golden test per role and format fails when the output changes and neither was raised.
+
+T4. For `embedding`, `version` is the pipeline version, and `model_id` and `model_version` keep their meaning ([](/design/ai/#embedding-provenance)).
+
+T5. The tuple is an additive key: an older reader keeps it under both signatures, as it does any unknown key.
+
+:::
+
+Derivatives already keep unknown keys, so T5 holds for readers today.
 
 ## What Can Be Re-Optimised
 
-| Output             | Version carrier                          | Trigger                            | Write                                                                                                       |
-| ------------------ | ---------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Thumbnail          | Generator tuple                          | Outdated tuple                     | `derivative-replace`                                                                                        |
-| Preview            | Generator tuple                          | Outdated tuple                     | `derivative-replace`                                                                                        |
-| Missing format     | None: the deferral record                | A build that can now encode it     | `derivative-add`                                                                                            |
-| Embedding          | `(model_id, model_version)`              | [](/design/ai/#generation-cutover) | `derivative-replace`                                                                                        |
-| LQIP               | `lqip` format version in the sidecar     | A newer format version             | `metadata-update`                                                                                           |
-| Extracted metadata | Planned extractor version in the sidecar | A newer extractor                  | `metadata-update`, as-imported values never overwritten ([](/design/metadata/#as-imported-and-user-values)) |
+Thumbnails and previews with an outdated tuple and embeddings of a superseded model ([](/design/ai/#generation-cutover)) are replaced by `derivative-replace`. A format a newer build can now encode is added by `derivative-add`. A newer LQIP format, or a newer metadata extractor, is a `metadata-update`, and as-imported values are never overwritten ([](/design/metadata/#as-imported-and-user-values)). Both derivative actions are in the closed set and nothing emits one. Originals are never re-optimised ([](/design/thumbnails/#m2)).
 
-Originals are never re-optimised ([#1397](https://github.com/Capsulsaurus/Capsule/issues/1397)).
+### Units and Atomicity
 
-## Units and Atomicity
+:::rules[Units]{planned="#1429" open="what an album index holds"}
 
-| Output                                   | Unit                            | Guarantee                                                                                                                                           |
-| ---------------------------------------- | ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Thumbnail, Preview, missing format       | One image, one role, one format | Old or new, never partial                                                                                                                           |
-| LQIP                                     | One image                       | Old or new, never partial                                                                                                                           |
-| Extracted metadata                       | One image                       | All fields of one extractor version, or none                                                                                                        |
-| Embedding                                | One image, one model            | Old or new, never partial                                                                                                                           |
-| Album index (derived over a whole album) | One album                       | `current`, `in-progress` or `outdated`, stored per album; each image inside it is still atomic. The old index answers until the new one is complete |
+A1. The unit is the smallest the computation allows: one image, one role and one format; one image's LQIP or embedding; all extracted fields of one image. Each lands whole or not at all.
 
-- **A1.** The unit is always the smallest the computation allows. A run over many units is never one transaction: each lands alone, and a stop or crash keeps every finished unit and leaves the rest as they were.
-- **A2.** Only a unit computed over many images may show a partial state. Its state, count done and target version are visible, and a crash resumes it or leaves it `in-progress`, never half `current`.
-- **A3.** No album index exists today. Its first definition settles how a library-wide ranking, which may not mix model generations ([](/design/ai/#generation-cutover)), behaves while only some albums are current.
+A2. A run over many units is never one transaction. A stop or a crash keeps every finished unit and leaves the rest as they were.
+
+A3. Only a unit computed over many images may show a partial state. Its state, count and target version are visible, the old one answers until the new one is complete, and a crash resumes it or leaves it `in-progress`. No such unit exists today.
+
+:::
 
 ## Policy
 
-- **P1.** Nothing is re-optimised without the user's explicit decision. There is no standing opt-in: an app update, a newer generator, a model release or a sync never starts one.
-- **P2.** A decision starts one **run** and names its outputs, its scope (image, selection, album or library) and its target version. Before it, the user is shown how many units change, the bytes to upload and the quota it needs.
-- **P3.** A decision covers exactly that. A later version, a wider scope or another device needs a new one. A run may pause and resume by itself within its decision; the user can stop it at any time.
-- **P4.** A client may say that newer versions exist. It MUST NOT start, preselect or repeat a request the user declined for the same version.
-- **P5. Repair is not re-optimisation.** Data that is missing, corrupt or fails verification is restored without asking: fetched first, and generated only where no valid copy can be fetched. Repair never replaces a valid derivative.
-- **P6.** The policy covers derived data that is stored, signed or uploaded. A purely local cache, such as the search and places indexes, is rebuilt without asking.
-- **P7.** A new asset is always generated with the current version.
+:::rules[Who decides]{planned="#1429" complete}
 
-**Eligibility.** All must hold, else the unit is skipped and reported by reason:
+P1. Nothing is re-optimised without the user's explicit decision. There is no standing opt-in: an update, a newer generator, a model release or a sync starts no run.
 
-1. the album is owned by the account, so the quota charge is the owner's;
-2. the device holds the album's write tier at the current epoch and the AMK;
-3. the **original's plaintext is local** and matches the signed sidecar hash; nothing is downloaded for this;
-4. the build has the target encoder;
-5. the asset is not in the trash, held, or awaiting custody;
-6. the account is below its soft quota limit ([](/design/quota/#thresholds-and-states));
-7. the device is charging and on an unmetered link ([](/design/sync/#auto-syncing)), unless the decision waived it.
+P2. A decision starts one run and names its outputs, its scope (image, selection, album or library) and its target version. Before it, the user sees how many units change, the bytes to upload and the quota needed.
 
-**Which device.** The one the user decided on. If two run at once, chain advance decides: both name one predecessor and the second is refused. The loser discards its output, adopts the winner and does not retry. Uploads run in the lowest scheduler class ([](/design/transfer/download/#transfer-scheduler)).
+P3. A decision covers exactly that. A later version, a wider scope or another device needs a new one. A run may pause and resume within it, and the user may stop it at any time.
 
-## Non-Regression Check
+P4. A client may say that newer versions exist. It never starts, preselects or repeats a request the user declined for the same version.
 
-Before signing, the candidate MUST:
+P5. Repair is not re-optimisation. Data that is missing, corrupt or fails verification is restored without asking: fetched first, and generated only where no valid copy can be fetched. Repair never replaces a valid derivative.
 
-1. decode in the sandboxed path to exactly the tier's dimensions and orientation;
-2. carry no EXIF, XMP or ICC beyond the tier's contract;
-3. be no larger than 1.25 × the current derivative;
-4. score no lower than the current derivative against the source, by the tier's metric, beyond its tolerance;
-5. open after seal.
+P6. The policy covers derived data that is stored, signed or uploaded. A purely local cache, such as the search index, is rebuilt without asking. A new asset is always generated with the current version.
 
-A failure keeps the current derivative and records `(asset, role, format, tuple)` locally as declined, so it is not retried until the tuple changes. A current derivative that itself does not decode skips tests 3 and 4.
+P7. The CLI counts current, outdated, unknown and missing derivatives per role, and starts a run only with the facts of P2 shown and confirmed. With `--json` and no explicit yes it refuses.
+
+:::
+
+:::rules[Eligibility]{planned="#1429" complete}
+
+E1. A unit failing any rule of this block is skipped and reported by its reason.
+
+E2. The account owns the album, so the quota charge is the owner's, and the device holds its write tier at the current epoch and the AMK.
+
+E3. The original's plaintext is local and matches the signed sidecar hash. Nothing is downloaded for this.
+
+E4. The asset is not in the trash, held or awaiting custody, and the build has the target encoder.
+
+E5. The account is below its soft quota limit, and the device is charging on an unmetered link unless the decision waived that ([](/design/sync/#auto-syncing)).
+
+:::
 
 ## Replacement
 
-Prerequisite: the server verifies the manifest's signer ([#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)) and compares the role's chain head atomically before it accepts a link. Until both exist, two devices can fork a chain and strand what follows, so no client re-optimises and no old blob is released.
+The device the user decided on does the work. It generates, checks that the candidate is no worse, then publishes it as a link of the role's chain. Another device swaps the tier when it has the new blob. One that was offline keeps painting its cache and resolves the new link at its next sync. A share link serves the addresses its record names, and the collector keeps them while it lives.
 
-A role's chain holds every format of that role, so the effective derivative of `(role, format)` is the **last accepted link naming that format**.
+:::rules[Non-regression]{planned="#1429" open="the perceptual metric and its tolerance, #1395"}
 
-| Aspect         | Rule                                                                                                                                           |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Order          | Seal, upload blob, upload manifest, finalize; the old derivative serves until then                                                             |
-| Old manifest   | Kept in the chain forever                                                                                                                      |
-| Old blob       | Released once the replacement is finalized, then swept after the grace window ([](/design/filesystem/server/#deletion-and-garbage-collection)) |
-| Local old file | Replaced atomically after the server's receipt                                                                                                 |
-| Key            | Fresh prefix, under the derivative rules of [](/design/cryptography/encryption/#re-keying-on-rewrite)                                          |
-| Quota          | Both blobs count from session creation until the sweep; the account needs room for the new one                                                 |
-| Upload failure | Nothing changes; the candidate is dropped, not queued                                                                                          |
+N1. Before signing, the candidate decodes in the sandboxed path to exactly the tier's dimensions and orientation, carries no EXIF, XMP or ICC beyond the tier's contract, and opens after sealing.
 
-## Other Views
+N2. It is at most 1.25 times the current derivative's size, and scores no lower against the source by the tier's metric, within its tolerance. A current derivative that itself does not decode waives this rule.
 
-| Observer              | Sees                                                                                                                                                        |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Server                | A new sealed blob and a signed manifest. The tuple is server-visible plaintext and reveals the client build's age, which `generated_by_client` already does |
-| Other device, online  | A sync entry. It swaps the tier when the new blob is fetched, with no flash to LQIP                                                                         |
-| Other device, offline | Keeps painting its cached tier; on return a collected address resolves through sync to the new link                                                         |
-| Older client          | Verifies and paints a tuple it does not list; never replaces it                                                                                             |
-| Album member          | The same as another device; may not re-optimise an album it does not own                                                                                    |
-| Share viewer          | Unchanged: a link serves the addresses its record names, and the collector keeps them while it lives                                                        |
-| Federated peer        | A new derivative manifest, bounded by the pull budget ([](/design/quota/#federated-blobs))                                                                  |
+N3. A failure keeps the current derivative and records the asset, role, format and tuple as declined, so it is not retried until the tuple changes.
 
-## CLI
+:::
 
-`capsule derivatives status --json` counts current, outdated, unknown and missing per role. `capsule derivatives optimize --role R --scope S [--dry-run] --json` is the explicit decision: it names one run, and without `--yes` it prints what P2 requires and asks; with `--json` and no `--yes` it refuses. Both are Planned.
+:::rules[Publishing]{planned="#1429" complete}
+
+R1 (planned #1363). No client re-optimises, and no old blob is released, until the server verifies a manifest's signer and compares the role's chain head atomically before it accepts a link.
+
+R2. The order is: seal, upload the blob, upload the manifest, finalize. The old derivative serves until then, and a failed upload changes nothing. The local file is replaced atomically after the server's receipt.
+
+R3. The effective derivative of a role and format is the last accepted link naming that format, because a role's chain holds every format.
+
+R4. If two devices race, the chain decides: both name one predecessor and the second is refused. The loser discards its output, adopts the winner and does not retry.
+
+R5. The old manifest stays in the chain. The old blob is released once the replacement is finalized, and swept after the grace window ([](/design/filesystem/server/#deletion-and-garbage-collection)). Both count in quota until then.
+
+R6. The key has a fresh prefix ([](/design/cryptography/encryption/#re-keying-on-rewrite)). Uploads run in the lowest scheduler class ([](/design/transfer/download/#transfer-scheduler)).
+
+R7. A federated peer receives the replacement as a new manifest, inside its pull budget ([](/design/quota/#federated-blobs)).
+
+:::
 
 ## Validation
 
-| Property                                                                   | Tier  |
-| -------------------------------------------------------------------------- | ----- |
-| Output change without a tuple change fails the golden test                 | Unit  |
-| An update, a new generator, a model release or a sync starts no run        | Smoke |
-| A stop between any two units leaves every finished unit and no partial one | Smoke |
-| An unknown tuple is never selected                                         | Unit  |
-| Each eligibility rule and each non-regression test refuses alone           | Unit  |
-| Two devices race: one link lands, one is refused, no loop follows          | Smoke |
-| Kill at each step leaves the old derivative readable                       | Smoke |
-| Quota returns to its prior level plus the size difference after the sweep  | Smoke |
-| A newer tuple verifies on an older reader and survives re-encoding         | Unit  |
+The regeneration that exists is the local embedding loop: `capsule-library/tests/ml_regen.rs::regeneration_is_resumable_by_rederiving_the_worklist` and `capsule-library/tests/model_regen_e2e.rs::e2e_case_10_model_regen_after_version_bump`. It starts from staleness alone, which P1 refuses.
 
-All are Planned.
+Not tested, because unbuilt: the golden outputs; that nothing starts a run by itself; a stop or kill at each step; each eligibility and non-regression rule alone; two devices racing; the quota after the sweep; a newer tuple on an older reader.
 
-## Open Decisions
+## Gaps
 
-1. The perceptual metric and tolerance per tier ([#1395](https://github.com/Capsulsaurus/Capsule/issues/1395)).
-2. Whether a writer in a shared album may re-optimise with the owner's consent.
-3. Decided: `params` is an opaque row number.
-4. What an album index holds, and A3.
+Tuple [#1362](https://github.com/Capsulsaurus/Capsule/issues/1362), signer check [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363), metric [#1395](https://github.com/Capsulsaurus/Capsule/issues/1395), policy and album index [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429). Whether a writer in a shared album may re-optimise with the owner's consent is open, and the page's promotion waits on it ([#1567](https://github.com/Capsulsaurus/Capsule/issues/1567)). Until it is settled E2 refuses.

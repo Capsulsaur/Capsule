@@ -1,29 +1,23 @@
 ---
 title: User Guide
 description: Day-to-day use of a Capsule library with the capsule CLI — import, back up, verify, organize, and delete safely.
-audit:
-  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
-  date: 2026-12-01
-  digest: sha256:4e09d5f24a8a2bbdedae2c2aa537e45df0987284f13e8880672b516cb1166f4b
+audit: none
 ---
 
-This guide covers the `capsule` CLI, the reference client. Commands marked _(planned)_ are on
-the [roadmap](https://github.com/Capsulsaurus/Capsule/blob/master/ROADMAP.md) and not yet
-available. `capsule <command> --help` is authoritative for flags; the
+This guide covers the `capsule` CLI, the reference client. Read [](/guides/getting-started/) first:
+Capsule is not ready for real data. `capsule <command> --help` is authoritative for flags; the
 CLI reference ([](/reference/cli/)) lists them all.
-
-:::caution
-Capsule is alpha. Until the first dogfood release, keep an independent backup of any original
-you import.
-:::
 
 ## Set up
 
-1. Create a library: `capsule library init --name "Photos"`. The library is a local, encrypted
-   directory; its passphrase protects the keys on this machine.
+1. Create a library: `capsule library init ./photos --name "Photos"`. Originals and sidecars in it
+   are plaintext. The passphrase, set the first time a command opens the library, protects the
+   keys that seal what leaves this machine. The commands below that work on a library also take
+   `--library ./photos`.
 2. Sign in to your server: `capsule auth register` or `capsule auth login` (`--oidc` or
    `--device` for single sign-on).
-3. Set up recovery: `capsule auth escrow`. Store the printed recovery secret offline. Without it
+3. Set up recovery before importing anything: `capsule auth escrow --library ./photos`, in a
+   terminal. A library that already holds assets is refused. Store the printed recovery secret offline. Without it
    and your passphrase, a lost machine means a lost library, because the server cannot decrypt
    anything.
 
@@ -49,13 +43,12 @@ you import.
 ## Organize
 
 - **Labels** are free-form and attach to an asset, a stack (RAW+JPEG pair, burst, bracket), an
-  album or a region of an image. Labels you add are kept separate from AI-suggested ones, and you
-  can promote or dismiss a suggestion. Asset labels exist today; stack, album and region labels
-  are _(planned)_.
-- `capsule show <asset>` prints what an asset's signed metadata records: caption, rating,
+  album or a region of an image (`capsule label add`, `capsule region add`).
+- `capsule show <asset> --library ./photos` prints what an asset's signed metadata records: caption, rating,
   labels, location, capture time.
 - `capsule repair capture-time` finds assets whose capture time disagrees with the original's
-  EXIF and, with `--apply`, corrects them. Location editing is _(planned)_.
+  EXIF and, with `--apply`, corrects them. `capsule edit location` and
+  `capsule edit capture-time` correct one asset.
 
 Every edit is a signed, append-only change: the earlier value stays in the asset's provenance
 history, and concurrent edits from two devices merge deterministically.
@@ -66,7 +59,7 @@ Fix metadata such as geolocation before you delete, while the surrounding assets
 context. A photo with no location of its own is easy to place while its neighbours from the same
 walk are in the library; once they are gone, so is that context.
 
-- `capsule cull` flags assets as pick, neutral or reject and filters by flag.
+- `capsule cull --library ./photos` flags assets as pick, neutral or reject and filters by flag.
 - `capsule cull --sweep` moves rejects to the trash. Trashed assets stay recoverable for the
   retention window (`--retain-days`) before they are purged.
 - `capsule trash delete --asset <id>` moves an asset to the trash on the server as well as in the

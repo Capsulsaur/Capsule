@@ -1,25 +1,61 @@
 ---
 title: Asset and Metadata Encryption
-description: How Capsule encrypts asset bytes and metadata blobs, the blob header and key commitment, and how a reader classifies a blob that will not open
-audit:
-  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
-  date: 2026-12-01
-  digest: sha256:a52c1876b7cda838a23063a6741a9da31e088aeb47c4c90704bb529619a29227
+description: How Capsule seals files and metadata, the blob header and key commitment, and how a reader classifies a blob that will not open
+audit: none
+governs:
+  - capsule-core/src/crypto/encryption/**
 ---
 
-A **blob** is an encrypted byte string stored under its content address: one header, then one construction's output.
+A **blob** is an encrypted byte string that the server stores under the hash of its bytes. It must open years later on a device that has only a key and the bytes, it must fail in a way that tells the user what to do, and the same key must never seal two things.
 
-| Payload                                                                                            | Construction                                      |
-| -------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Asset bytes: original, derivative                                                                  | [](#stream-construction)                          |
-| Metadata blob, signed album and group documents, share metadata record, library-settings operation | Single-shot AEAD ([](#metadata-blob-wire-format)) |
+## Threat
 
-- **G1.** All asset bytes and metadata blobs are encrypted client-side before crossing a network boundary.
-- **G2.** `capsule-core::crypto::encryption` is the only caller of AES-256-GCM for user data.
+The server holds every blob and may alter, swap, truncate or replace them. A member may craft a blob that opens to one photo for one reader and to another for the next. A client may crash, retry or restore a backup halfway through a write, which is how nonces repeat. Limits of what is built:
+
+- **There is no header and no key commitment.** A file blob is bare STREAM output. A metadata blob is `suite(2) || nonce(12) || ciphertext || tag(16)`, with no associated data. Everything below marked [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357) is specified and not in the code, and it changes every content address.
+- **Nothing opens what it just sealed** before the plaintext is released ([#1358](https://github.com/Capsulsaurus/Capsule/issues/1358)).
+- **Nonce reuse is prevented by drawing, and is detected only by the writer** that has the history. Two devices of one account do not see each other's draws.
+- **A length reveals a length.** Ciphertext is as long as the plaintext plus a constant per chunk.
+
+## Two Constructions
+
+| Payload                                                                        | Construction                                             |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| A file: an original, a derivative, a guest drop                                | [](#stream-construction), so any size fits in memory     |
+| A small record, always fetched whole: metadata, album documents, share records | Single-shot AES-256-GCM ([](#metadata-blob-wire-format)) |
+
+```mermaid title="Sealing a file and opening it again"
+sequenceDiagram
+    participant W as Writer
+    participant S as Server
+    participant R as Reader
+    W->>W: draw nonce_prefix, derive file key from AMK, id and prefix
+    W->>W: build header and commitment (planned)
+    W->>W: seal chunk by chunk, hash header and ciphertext
+    W->>W: open every chunk again and compare (planned)
+    W->>W: sign the manifest over the content address
+    W->>S: blob and manifest
+    S->>S: address, header against manifest, without a key
+    R->>S: manifest, then blob
+    R->>R: verify manifest, then address
+    R->>R: derive key, check commitment (planned), then open
+```
+
+:::rules[Scope]{complete}
+
+G1. Every file and metadata blob is encrypted on the client before it crosses a network.
+
+G2. The encryption module is the only caller of AES-256-GCM for user data. Key wraps, master-key seals and the backup ledger call it for keys ([](/design/core/crypto/envelopes/)).
+
+G3. Page alignment ([](/design/principles/#p11)) governs buffers and files written whole, not offsets inside a blob. The header puts every chunk 56 bytes off a page.
+
+:::
 
 ## Shared Header and Reading Rules
 
 ### Blob Header
+
+A bare ciphertext says nothing about itself. A reader with a wrong or old key sees a tag failure, which is also what corruption looks like. The header makes a blob name its format, its key epoch and, through the commitment, its key.
 
 ```text
 offset len field          value
@@ -32,187 +68,261 @@ offset len field          value
 24     32  commitment
 ```
 
-- **H1.** Both constructions use this 56-byte layout.
-- **H2.** A reader checks the content address first where one is known (state 1; a ranged read follows R3), then `magic`, `format_version`, `kind` and `suite_id`, before any other use of the blob. An unknown `format_version`, `kind` or `suite_id` is _unsupported_, never a guess; a wrong `magic` is state 3, or R2.
-- **H3.** Version 1 fixes this header, 65,520-byte plaintext chunks and A1. Changing any is a new `format_version`; changing a primitive is a new `suite_id` ([](/design/cryptography/primitives/#versioning-identifiers)).
-- **H4.** A STREAM header with a non-zero nonce byte 7–11 is malformed.
-- **H5.** An asset blob's `key_epoch` is `key_mode = wrapped ? 0 : amk_version`; a metadata blob's is always `amk_version`. Every blob whose key is not AMK-derived, such as a share metadata record or a library-settings operation, carries `0`. It discloses nothing new: the server already sees `amk_version`.
-- **H6.** The header is a deterministic function of the key, `kind`, `suite_id`, `key_epoch` and nonce.
+:::rules[Header]{complete planned="#1357"}
+
+H1. Every blob starts with this 56-byte header. It is a deterministic function of the key, kind, suite, epoch and nonce.
+
+H2. A reader checks the content address first where one is known, then `magic`, `format_version`, `kind` and `suite_id`, before any other use. An unknown version, kind or suite is _unsupported_ and never guessed at.
+
+H3. Version 1 fixes the header, the 65,520-byte plaintext chunk and the associated data. Changing one of them is a new `format_version`. Changing a primitive is a new `suite_id`.
+
+H4. A STREAM header with a non-zero nonce byte 7 to 11 is malformed.
+
+H5. `key_epoch` is the manifest's `amk_version` for a metadata blob and for a file with a derived key. It is `0` for every blob whose key does not come from an AMK. The server already sees `amk_version`, so this discloses nothing new.
+
+H6. No reader accepts both the headerless form and this one. The change lands before the format freeze ([](/design/foundations/version-registry/)).
+
+:::
 
 ### Key Commitment
 
-`K` is the content key (K1, K2, M4, M6); `H24` is the first 24 header bytes.
+AES-GCM does not commit to its key. Given two keys, someone can build one ciphertext that opens under both, to different photos. In a shared album that lets a member show two people different things under one address, and it makes a wrong key indistinguishable from damage. The commitment binds a blob to one key. `K` is the content key and `H24` the first 24 header bytes:
 
 ```text
 aead_key   = HKDF-SHA512(ikm = K, salt = H24, info = "blob-aead/v1",   L = 32)
 commitment = HKDF-SHA512(ikm = K, salt = H24, info = "blob-commit/v1", L = 32)
 ```
 
-- **C1.** `K` itself never keys AES.
-- **C2.** A reader MUST compare the derived commitment with the header's in constant time **before** opening any chunk, and MUST NOT decrypt on a mismatch.
-- **C3.** The signed manifest mirrors every blob's commitment ([](/design/cryptography/provenance/#asset-manifest)).
-- **C4.** Assumption: the commitment is one-way in `K`, and two keys sharing one is a 256-bit HKDF collision, so the server may see it.
+It is one-way in `K`, so the server may see it. Two keys with one commitment are a collision on 256 bits of HKDF output, about 2^128 work.
+
+:::rules[Commitment]{complete planned="#1357"}
+
+C1. `K` never keys AES. Only `aead_key` does.
+
+C2. A reader compares the derived commitment with the header's in constant time before it opens any chunk, and does not decrypt on a mismatch.
+
+C3. The signed manifest mirrors the commitment of every blob it names.
+
+:::
 
 ### Header as AAD
 
-- **A1.** The full header is the AAD of **every** AEAD call: each STREAM chunk and the single-shot seal.
+:::rules[Associated data]{complete planned="#1357"}
+
+A1. The whole header is the associated data of every AEAD call: each STREAM chunk, and the single-shot seal.
+
+:::
 
 ### Content Address
 
-- **D1.** The content address is SHA-256 over the **whole blob, header included**; `ciphertext_hash`, `metadata_blob_hash` and **every** custody receipt over them cover it.
-- **D2.** Blob length is `56 + ciphertext length`; server ciphertext size, quota and upload offsets count the header.
+:::rules[Content address]{complete}
+
+D1. A blob's address is SHA-256 over all of its bytes. The manifest's `ciphertext_hash` and `metadata_blob_hash`, and custody receipts over them, are addresses.
+
+D2 (planned #1357). "All of its bytes" includes the header. Blob length is 56 plus the ciphertext length, and sizes, quota and upload offsets count it.
+
+:::
 
 ### Reading a Blob
 
-- **R1.** A blob that will not open is in exactly one state: the first failing test, in order. Each has one action.
+A blob that will not open is in exactly one state, decided by the first test that fails, and each state has one action. The difference matters to the user. A corrupt copy is fetched again, a missing key is waited for, and a file sealed badly by its author can only be repaired by that author.
 
-| #   | State                                 | Test                                                                                                                  | Client action                                                                                                                                                                                                                                                       |
-| --- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | **Corrupt**                           | SHA-256 differs from the expected address                                                                             | Never decrypt. Discard, re-fetch from another copy ([](/design/backup-recovery/#recovery-paths), path 6), report the bad copy's holder. With a valid receipt: R6.                                                                                                   |
-| 2   | **Unsupported**                       | `magic` right; `format_version`, `kind` or `suite_id` unknown                                                         | Never delete. Keep blob and records untouched; prompt an upgrade ([](/design/versioning/#system-invariants) 2, 5).                                                                                                                                                  |
-| 3   | **Sealed bad at source** (structural) | Address matches; `magic` wrong, reserved bytes set, or N1–N4 fail                                                     | As 6.                                                                                                                                                                                                                                                               |
-| 4   | **Key not held**                      | Not held: the AMK for `key_epoch`; wrapped asset: for the manifest's `amk_version`; share record: the share-scope key | Within the attested epoch range: _pending_ (K6), obtain the key (the missing commits, a history bundle or album escrow), retry. Outside the album's history entitlement: placeholder, not an error. Beyond the attested ceiling: terminal-reject.                   |
-| 5   | **Wrong key**                         | Derived commitment differs                                                                                            | Do not decrypt. Re-obtain the AMK from the authority or album escrow; retry once. A surviving mismatch is a key divergence: surface it and run the [](/design/mls-resilience/#group-re-keying-ceremony).                                                            |
-| 6   | **Sealed bad at source**              | Commitment matches, a tag fails                                                                                       | A re-fetch cannot help. Mark the asset unreadable, surface it against `created_by_device`, report it to the uploader, which re-seals with a `replace` if it holds the plaintext. A derivative is instead regenerated from the original with a `derivative-replace`. |
+| #   | State                    | First failing test                                                                       | What the client does                                                                                                                                                                                                          |
+| --- | ------------------------ | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **Corrupt**              | SHA-256 is not the expected address. With no expected address, a wrong `magic`           | Never decrypt. Discard, fetch from another copy ([](/design/backup-recovery/#recovery-paths), path 6), report the holder. With a valid receipt, see R4                                                                        |
+| 2   | **Unsupported**          | `magic` is right, and the version, kind or suite is unknown                              | Never delete. Keep blob and records, ask for an update ([](/design/versioning/#system-invariants) 2 and 5)                                                                                                                    |
+| 3   | **Bad structure**        | The address matches, and `magic`, reserved bytes or agreement with the manifest is wrong | As 6                                                                                                                                                                                                                          |
+| 4   | **Key not held**         | No AMK for the epoch, or no share key                                                    | Within the attested range: _pending_, obtain the key and retry. Outside the album's history entitlement: a placeholder and not an error. Above the attested ceiling: terminal reject                                          |
+| 5   | **Wrong key**            | The derived commitment differs                                                           | Do not decrypt. Get the AMK again from the authority or the escrow and retry once. A mismatch that survives is a key divergence: show it and run [](/design/mls-resilience/#group-re-keying-ceremony)                         |
+| 6   | **Sealed bad at source** | The commitment matches and a tag fails                                                   | Fetching again cannot help. Mark the asset unreadable, show it against its device, and report to the uploader, who re-seals with a `replace` if it has the plaintext. A derivative is regenerated with a `derivative-replace` |
 
-- **R2.** Without an expected address, test 1 cannot run: a wrong `magic` is _corrupt_.
-- **R3.** A ranged read that meets a tag failure MUST escalate to a whole-blob address check (or the server's storage verify, [](/design/transfer/durability/)) before reporting state 6, and treats the window as corrupt until then.
-- **R4.** A decrypting writer MUST discard plaintext emitted from a blob later classified 1, 5 or 6.
-- **R5.** States, and R6, are typed outcomes across SDK, FFI and `--json`.
-- **R6. Address disagreement.** A state 1 blob whose expected address a valid custody receipt names ([](/design/transfer/durability/#custody-receipts)) is kept, not discarded, and reported as an address disagreement ([](/design/threat-model/risks/)). It is still never decrypted.
+:::rules[Reading]{complete planned="#1357"}
+
+R1. A blob that will not open is in exactly one of the six states, by the first failing test in order, and takes that state's action.
+
+R2. A ranged read that meets a tag failure checks the whole blob's address, or asks the server's storage verify, before it reports state 6. Until then the window is corrupt.
+
+R3. A writer of plaintext discards what it emitted from a blob that is later classified 1, 5 or 6.
+
+R4. A state 1 blob whose expected address a valid custody receipt names ([](/design/transfer/durability/#custody-receipts)) is kept, reported as an address disagreement ([](/design/threat-model/risks/)), and still never decrypted.
+
+R5. The states and R4 are typed outcomes in the SDK, over FFI and in `--json`.
+
+:::
 
 ### Header and Manifest Agreement
 
-A manifest-holding reader, and the server at finalize, check keylessly each blob's header against its signed manifest:
+:::rules[Agreement]{complete planned="#1357"}
 
-- **N1.** `suite_id` = `crypto_suite_id`.
-- **N2.** Asset blob: `key_epoch` = `0` if `key_mode = wrapped`, else `amk_version`. Metadata blob: always `amk_version`.
-- **N3.** STREAM nonce prefix = `nonce_prefix`.
-- **N4.** `commitment` = the mirrored commitment.
-- **N5.** On disagreement the server refuses the bundle; a client classifies state 3.
+N1. A manifest holder, and the server at finalize, compare each blob's header with its manifest without a key: the suite, the epoch as H5 says, the STREAM nonce prefix, and the mirrored commitment.
+
+N2. On disagreement the server refuses the bundle, and a client classifies state 3.
+
+:::
 
 ### Key Envelopes
 
-- **E1.** A key envelope (`nonce || ciphertext || tag` around a key: wrapped file key, drop KEM-DEM wrap, share scope wrap, master-key seal, password-wrapped secret) is a field of a signed or server-held record, never a blob. It has no blob header; its record names the opening key.
-- **E2.** An envelope MUST NOT carry an unauthenticated selector. An in-band suite id or KDF parameters are bound as AAD; Argon2id parameters may instead be bounded ([](/design/cryptography/primitives/#password-based-kdf)).
+A sealed key is not a blob. It is a field of a signed or server-held record, has no header, and its record names the key that opens it. [](/design/core/crypto/envelopes/) lists them all.
+
+:::rules[Envelopes]{complete}
+
+E1 (planned #1410). An envelope carries no unauthenticated selector. A suite id or KDF parameter carried with it is associated data, and Argon2id parameters may instead be bounded ([](/design/cryptography/primitives/#password-based-kdf)). The drop and share-scope wraps carry an unauthenticated suite prefix today.
+
+:::
 
 ## STREAM: Originals, Derivatives and Drops
 
 ### STREAM Construction
 
-- **S1.** AES-256-GCM under STREAM (Hoang–Reyhanitabar–Rogaway–Vizár 2015), RustCrypto `aead::stream::{EncryptorBE32, DecryptorBE32}<Aes256Gcm>`, keyed by `aead_key`. It detects truncation, reordering and chunk deletion. Nonces: [](#stream-nonces).
-- **S2.** A 65,520 B plaintext chunk becomes a 64 KiB ciphertext chunk (16-byte tag). Empty plaintext is one empty last chunk (a bare tag).
-- **S3.** The upload protocol counts blob bytes, not STREAM chunks.
-- **S4.** Plaintext byte `B` is in chunk `i = B / plaintext_chunk`, at blob offset `56 + i × ciphertext_chunk`. Any other stride or offset is a bug.
-- **S5.** Chunk `i` decrypts independently. A ranged reader first rebuilds the header from the manifest, or reads bytes `0..56` once and caches them with the asset.
+STREAM (Hoang, Reyhanitabar, Rogaway and Vizár, 2015) turns an AEAD into a segmented one that also detects truncation, reordering and dropped segments. Capsule uses RustCrypto's implementation of it over AES-256-GCM. A 65,520-byte plaintext chunk becomes 64 KiB with its tag.
+
+::source{file="capsule-core/src/crypto/encryption/stream.rs" symbol="PLAINTEXT_CHUNK"}
+
+:::rules[STREAM]{complete}
+
+S1. A file is sealed in plaintext chunks of 65,520 bytes, each with its own 16-byte tag. An empty file is one empty last chunk.
+
+S2. The chunk nonce is `prefix(7) || counter(4, big-endian) || last(1)`, with the counter from zero and `last` set on the final chunk only. A plaintext with more chunks than the counter can number is refused.
+
+S3. Any chunk opens alone, given its index and whether it is last. With the header, plaintext byte `B` is in chunk `i = B / 65520`, at blob offset `56 + i × 65536`.
+
+:::
+
+The upload protocol counts blob bytes and knows nothing of chunks.
 
 ### Asset Key Derivation
 
-AMKs (32 bytes, one version per epoch bump, held on member devices and escrowed): [](/design/cryptography/keys/#album-master-keys-amks).
-
-- **K1. Derived mode** (default). Never stored; unique per encryption:
-
 ```text
 file_key = HKDF-SHA512(ikm = AMK_v{amk_version}, salt = file_id || nonce_prefix, info = "asset-file/v1", L = 32)
+
+wrap_key         = HKDF-SHA512(ikm = AMK_v{n}, salt = file_id || wrap_nonce, info = "asset-keywrap/v1", L = 32)
+wrapped_file_key = wrap_nonce(12) || AES-256-GCM(wrap_key, wrap_nonce, K) || tag(16)
 ```
 
-- **K2. Wrapped mode**, only for external-origin assets such as an adopted drop ([](/design/web-upload/)). The guest's random `K` is the only stored per-file key ([](/design/cryptography/keys/#key-chain)):
+Why does the prefix appear twice, in the salt and in the nonce? In the salt it makes the **key** fresh for every encryption, so a rewrite of a file with the same id and epoch does not continue under the old key. In the nonce it is what STREAM requires. It does not make a repeat less likely. An equal prefix still means an equal key and nonce, and the bound is in [](/design/cryptography/primitives/#bulk-aead). It means that each key encrypts exactly one message, so the per-key limits of GCM apply to one file and not to a file's whole history.
 
-```text
-wrap_key         = HKDF-SHA512(AMK_v{n}, salt = file_id || wrap_nonce, info = "asset-keywrap/v1")
-wrapped_file_key = wrap_nonce || AES-256-GCM(wrap_key, K)
-```
+:::rules[File keys]{complete}
 
-- **K3.** The signed manifest records `key_mode = wrapped` ([](/design/cryptography/provenance/#asset-manifest)). Only the adopting `create` sets it; a later `replace` uses a derived key.
-- **K4.** The adopter does not rewrite the guest's blob, whose `key_epoch` is `0`; the manifest's `amk_version` names the unwrapping AMK, and a reader takes the epoch from there.
-- **K5.** A wrong wrapped key is _wrong key_, not _sealed bad at source_.
-- **K6.** A manifest whose `amk_version` is within the MLS-attested epoch range ([](/design/cryptography/keys/#write-authorization)) but whose AMK has not arrived is _pending_ and retried. Only a version beyond the attested epoch, or still missing after the retry timeout, is escalated.
+K1. A derived file key is never stored. It comes from the AMK, the file id and the prefix of that one encryption.
 
-### STREAM Nonces
+K2. A wrapped file key is for content the client did not author: an adopted drop, whose key the guest chose. The signed manifest carries it with `key_mode = wrapped`. Only the adopting `create` sets it, and a later `replace` uses a derived key.
 
-- **P1.** `nonce_prefix` is 7 bytes, a fresh CSPRNG draw on **every** encryption.
-- **P2.** The chunk nonce is `prefix(7) || counter(4) || last_flag(1)`; the counter starts at zero.
+K3. The adopter does not rewrite the guest's blob. The manifest's `amk_version` names the AMK that unwraps its key.
+
+K4. A wrapped key that does not open is a wrong key and not a blob sealed badly.
+
+K5. `nonce_prefix` is 7 bytes drawn fresh for every encryption.
+
+:::
+
+Whether derivatives get a label of their own is undecided ([#1362](https://github.com/Capsulsaurus/Capsule/issues/1362)). Today they share the original's label and id, and differ by prefix.
 
 ### Encryption Workflow
 
-W1–W5 run in order.
+The plaintext of an original stays on disk, and its ciphertext is derived again for each range that is uploaded. That saves storing a photo twice and creates a danger: if the file changes between two reads, two ciphertexts under one key and nonce leave the device. Two checks stop it, one cheap and one certain.
 
-- **W1.** Derive `file_key` from the current AMK with a fresh `nonce_prefix`; build the header; derive `aead_key` and commitment.
-- **W2.** Write the header, then STREAM-encrypt, hashing header and ciphertext incrementally (algorithm fixed by `crypto_suite_id`).
-- **W3. Open after seal.** Decrypt every chunk just produced, at the offsets a reader uses, and compare the plaintext digest with the source's. Failure aborts the write. Releasing the original requires this check's record for the exact addressed bytes ([](/design/transfer/durability/#verify-before-destroy)).
-- **W4.** Build and sign the manifest with device and write-tier signatures.
-- **W5.** [](/design/transfer/upload/), re-deriving each range from the plaintext on disk.
-- **U1.** The plaintext MUST NOT change under an upload: that would put two ciphertexts under one nonce. U2 and U3 run before any re-derived byte is sent.
-- **U2. Source identity** (best-effort). Building the bundle records the source's size, modification time and file identifier; every later read checks them first.
-- **U3. Chunk tags** (authoritative). The hashing pass records every chunk's tag; a re-derived chunk whose tag differs is never sent.
-- **U4.** The bundle persists the tags, recorded under its key and prefix, until every blob of the bundle is `Completed` or the bundle is abandoned. A re-created session reuses the same key and prefix; the key is re-derived (K1), never persisted.
-- **U5.** A range is sent only from whole chunks re-derived and checked, even where the range starts or ends inside a chunk.
-- **U6.** Either mismatch aborts the blob with a typed source-changed error before that read's bytes are sent.
-- **U7.** The finalize address check is the backstop: no bytes are stored under a wrong address.
+1. Draw a prefix, derive the file key, and build the header.
+2. Seal chunk by chunk, hashing header and ciphertext, and record every chunk's tag.
+3. Open what was sealed and compare it with the source.
+4. Sign the manifest with the device and write keys.
+5. Upload ([](/design/transfer/upload/)), deriving each range from the plaintext on disk.
+
+:::rules[Sealing and re-deriving]{complete}
+
+W1 (planned #1358). Before signing, the writer decrypts every chunk it produced, at the offsets a reader uses, and compares the plaintext digest with the source's. A failure aborts the write and keeps the source. An original is released only with this check's record for the exact bytes ([](/design/transfer/durability/#verify-before-destroy)).
+
+W2. A source's size, modification time and file identifier are recorded when the bundle is built and checked before every later read. This is best effort.
+
+W3. A chunk derived again whose tag differs from the recorded one is never sent. This is the authoritative check.
+
+W4. The tags are kept, for their key and prefix, until every blob of the bundle is complete or the bundle is abandoned. A new session reuses the same prefix, and the key is derived again and never stored.
+
+W5. A range is sent only from whole chunks that were checked, even where it starts or ends inside one.
+
+W6. A mismatch aborts the blob with a typed source-changed error before any byte of that read is sent. The server's address check at finalize is the backstop: nothing is stored under a wrong address.
+
+:::
 
 ## Single-Shot: Metadata
 
 ### Metadata Encryption
 
-| Data                                                                        | Server view                                                    |
-| --------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| CBOR metadata blob, incl. `dominant_color` and [](/design/thumbnails/#lqip) | Encrypted under the AMK; versioned and signed like a manifest  |
-| `owner_id`, blob hash, blob size                                            | Plaintext                                                      |
-| AI embeddings (search, faces)                                               | Plaintext locally only; always encrypted at rest on the server |
+| Data                                                                                            | What the server has                                             |
+| ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| The metadata blob: the whole sidecar, with the dominant colour and [](/design/thumbnails/#lqip) | Ciphertext under a key of the AMK                               |
+| Album and stack documents, group assertions                                                     | Ciphertext under a key of the AMK                               |
+| AI embeddings                                                                                   | Ciphertext. They are plaintext on the device, derived and local |
+| Owner id, blob hash, blob size, and the signed manifest                                         | Plaintext                                                       |
 
-- **M1.** The plaintext is the signed `SidecarV1` ([](/design/metadata/#sidecar-schema-v1)) in canonical CBOR ([](/design/metadata/#canonical-cbor-encoding)); deterministic encoding is mandatory.
+The plaintext of a metadata blob is the signed sidecar in canonical CBOR ([](/design/metadata/#canonical-cbor-encoding)), byte for byte, so that the local copy and the stored one can be compared.
 
 ### Metadata Blob Wire Format
 
-- **M2.** Implementations MUST produce and consume exactly `header (56, kind = 0x02) || AES-256-GCM(aead_key, nonce, plaintext, aad = header) || tag (16)`. Its `suite_id` MUST equal the manifest's `crypto_suite_id`.
-- **M3.** `metadata_blob_hash` is committed with C3's commitment on every `create`, `replace` and `metadata-update`, under both manifest signatures.
-- **M4. Key.** `K = HKDF-SHA512(AMK_v{n}, salt = blob_id || nonce, info = "metadata-blob/v1", L = 32)`.
-- **M5. Nonce.** The 12-byte header nonce is a fresh CSPRNG draw.
-- **M6.** Signed album and group documents, the share metadata record ([](/design/share-links/)) and library-settings operations ([](/design/metadata/#the-library-settings-document)) use this format with their own content keys. A signed document's key is M4's with the document's own id and its kind's label, so one kind never opens as another: `album-doc/v1` (`AlbumDocV1`), `stack-doc/v1` (`StackDocV1`), `group-assertion/v1` (the album-group assertion, under its album's id).
-- **M7.** On decoding a **metadata blob**, the plaintext MUST equal the locally stored signed sidecar byte-for-byte and the hash MUST equal `metadata_blob_hash`, otherwise quarantine ([](/design/metadata/#local-and-server-metadata-equivalence)).
+```text
+K = HKDF-SHA512(ikm = AMK_v{n}, salt = id || nonce, info = label, L = 32)
+
+today:    suite_id(2) || nonce(12) || AES-256-GCM(K, nonce, plaintext) || tag(16)
+planned:  header(56, kind = 0x02)  || AES-256-GCM(aead_key, nonce, plaintext, aad = header) || tag(16)
+```
+
+:::rules[Single-shot blobs]{complete}
+
+M1. The nonce is 12 bytes drawn fresh for each seal, and it is part of the key's salt.
+
+M2 (planned #1357). The blob has the planned form above, and its suite equals the manifest's.
+
+M3. `metadata_blob_hash` is under both manifest signatures on every `create`, `replace` and `metadata-update`, and on no other action.
+
+M4. Each kind of record has its own label, so one kind never opens as another: `metadata-blob/v1` with the asset's id, `album-doc/v1` with the album's, `stack-doc/v1` with the stack's and `group-assertion/v1` with the album's. Share records and settings operations have their own keys ([](/design/core/crypto/payloads/#payloads)).
+
+M5. On decoding, the hash must equal `metadata_blob_hash` and the plaintext must equal the locally stored signed sidecar, byte for byte. Otherwise it is quarantined ([](/design/metadata/#local-and-server-metadata-equivalence)).
+
+:::
 
 ## Re-keying on Rewrite
 
-`replace`, `derivative-replace` and `metadata-update` keep the same id and may land in the same epoch.
+`replace`, `derivative-replace` and `metadata-update` keep an id and may land in the same epoch. A rewrite therefore folds a fresh draw into the key, and identical plaintext yields a different key and ciphertext.
 
-- **Q1.** A fresh nonce in the KDF salt re-rolls **both** key and nonce, so identical plaintext yields a different ciphertext and commitment.
-- **Q2.** A prior `(key, nonce)` pair MUST NOT be reused.
-- **Q3.** The writer refuses a `nonce_prefix` or metadata nonce it has already emitted for that id.
-- **Q4.** At finalize the server refuses, keylessly, a manifest repeating a prior manifest's `(asset_id, amk_version, nonce_prefix)` with a different ciphertext hash, logs it at `ERROR` and reports it to the writer. An identical hash passes. This detects reuse across devices; it cannot contain it.
+:::rules[Rewrites]{complete}
+
+Q1. A `(key, nonce)` pair is never used for two plaintexts. A rewrite draws again and never continues under the old pair.
+
+Q2. A writer refuses to emit the prefix or nonce of the version it replaces.
+
+Q3 (planned #1358). A writer refuses every prefix or metadata nonce it has ever emitted for the id, those emitted before a crash included. Derivatives and re-sealed creates check the asset's spent prefixes today, and other writers check one.
+
+Q4 (planned #1409). The server refuses at finalize a manifest that repeats an earlier `(asset_id, amk_version, nonce_prefix)` with another ciphertext hash, logs it at `ERROR` and tells the writer. An identical hash passes. This detects reuse across devices and cannot contain it: the bytes have arrived.
+
+:::
 
 ## Failure Modes
 
-- **F1.** A blob that will not open recovers by its state ([](#reading-a-blob)):
-  - corruption, truncation, reordering, a tampered or swapped header: state 1, path 6 of [](/design/backup-recovery/#recovery-paths);
-  - unknown format: state 2;
-  - wrong, stale or forged AMK: state 5;
-  - bytes that disagree with a valid receipt's address: R6;
-  - sealed bad by the uploader: state 6.
-- **F2. Nonce reuse:** the writer re-seals with a `replace` under a fresh prefix; exposure is confined to that file key.
-- **F3. Sealed bytes that do not open** (W3): the write aborts; the source is kept.
+| Failure                                            | Recovery                                                                             |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Corruption, truncation, reordering, a swapped blob | State 1                                                                              |
+| An unknown format                                  | State 2                                                                              |
+| A missing key, a wrong or forged one               | State 4 or 5                                                                         |
+| Sealed badly by the uploader                       | State 6                                                                              |
+| A nonce was reused                                 | Re-seal with a `replace` under a fresh prefix. Exposure is confined to that file key |
+| Sealed bytes do not open (W1)                      | The write aborts and the source is kept                                              |
 
 ## Validation
 
-- **V1.** Round-trip and fixed vectors for both constructions, header included, from an independent AES-GCM and HKDF implementation.
-- **V2.** STREAM bit flip, swap, drop, last-flag toggle and every single-byte header change, on every chunk, are rejected.
-- **V3.** Ranged reads (S4) match the plaintext slice; stitched ranges equal sequential decrypt.
-- **V4.** One fixture per state maps to its typed outcome; a ranged tag failure stays unclassified until R3's check.
-- **V5.** A ciphertext opening under two keys is rejected under the uncommitted key; the compare is constant-time.
-- **V6.** Each N1–N4 disagreement triggers N5, including a wrapped asset's asset blob with `key_epoch = amk_version` and its metadata blob with `key_epoch = 0`; its asset blob with `key_epoch = 0` and non-zero `amk_version` agrees.
-- **V7.** Metadata blob determinism against the shared canonical-CBOR vectors: a **blocking** cross-language gate.
-- **V8.** Rewriting one id and epoch changes key, nonce and commitment; a reused nonce is refused.
-- **V9.** Sidecar → blob → sidecar is byte-identical and hash-matches; a one-byte local mutation fails.
+- Fixed vectors from an independent AES-GCM: `capsule-core/src/crypto/encryption/stream/tests.rs::known_answer_vectors`.
+- STREAM refuses damage: the same file's `tamper_in_each_chunk_is_detected`, `truncation_is_detected`, `chunk_reorder_and_drop_are_detected`, `last_flag_toggle_is_detected` and `segment_swap_between_files_is_detected`.
+- Ranges: `ranged_read_matches_sequential` and `ciphertext_reader_windows_match_sequential`.
+- Metadata: `encryption/blob/tests.rs::tamper_and_wrong_key_rejected` and `unknown_suite_id_fails_closed_before_decrypt`; `keys/album/tests.rs::every_document_kind_derives_its_own_key`; `verify_asset/tests.rs::metadata_binding_one_byte_sidecar_mutation_quarantines`. Fuzzing: `capsule-core/fuzz/fuzz_targets/metadata_blob.rs`.
+- Rewrites: `encryption/rekey/tests.rs::asset_replace_rerolls_key_and_nonce` and `metadata_writer_refuses_to_reuse_the_replaced_nonce`.
+- Wrapped keys: `encryption/keywrap/tests.rs::wrong_amk_or_file_id_rejects`.
+- Changed sources: `capsule-sdk/src/upload/tests.rs::a_source_that_changes_before_a_window_is_read_stops_and_cancels_the_session`.
 
-## Status
+Not tested, because unbuilt: the header, the commitment (a ciphertext that opens under two keys), the six states and header agreement.
 
-### Known Gaps
+## Known Gaps
 
-| Surface                                                                                                                                             | Status                                                                               | Issue                                                        |
-| --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
-| S2, P1, P2; the K1, K2 and M4 derivations (their result keys AES directly until the header lands; K2 has no production caller); U2–U6 for originals | Implemented                                                                          |                                                              |
-| H1–H6, C1–C3, A1, header-inclusive D1–D2, R1–R6, N1–N5, M2, the commitment part of M3                                                               | Planned; blobs are headerless STREAM, or `suite, nonce, ciphertext, tag` with no AAD | [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357) |
-| W3; Q3 over every emitted prefix or metadata nonce                                                                                                  | Planned; the base guard compares one superseded prefix                               | [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358) |
-| S4, S5 in production fetches                                                                                                                        | Planned                                                                              | [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388) |
-| Whether derivatives get their own KDF label                                                                                                         | Undecided                                                                            | [#1362](https://github.com/Capsulsaurus/Capsule/issues/1362) |
-| Q4                                                                                                                                                  | Planned                                                                              | [#1409](https://github.com/Capsulsaurus/Capsule/issues/1409) |
-| E2                                                                                                                                                  | Planned; drop and share scope wraps carry an unauthenticated suite prefix            | [#1410](https://github.com/Capsulsaurus/Capsule/issues/1410) |
+- [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): header, commitment, associated data, reading states, agreement.
+- [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358): open after seal, and refusal of every spent nonce.
+- [#1388](https://github.com/Capsulsaurus/Capsule/issues/1388): production fetches do not use ranged decryption.
+- [#1409](https://github.com/Capsulsaurus/Capsule/issues/1409): the server's repeated-prefix check.
+- [#1410](https://github.com/Capsulsaurus/Capsule/issues/1410): unauthenticated suite prefix on two wraps.
+- [#1509](https://github.com/Capsulsaurus/Capsule/issues/1509), [#1510](https://github.com/Capsulsaurus/Capsule/issues/1510): explicit nonces and seal bounds.

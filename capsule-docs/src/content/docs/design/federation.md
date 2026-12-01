@@ -1,349 +1,201 @@
 ---
 title: Federation
-description: How Capsule servers share albums across users on different home servers
+description: How one Capsule server lets another read an album — trust, capabilities and signed requests
 audit: none
+governs:
+  - capsule-server/src/federation/mod.rs
+  - capsule-server/src/federation/capability.rs
+  - capsule-server/src/federation/scheme.rs
+  - capsule-server/src/federation/store.rs
+  - capsule-server/src/federation/peers.rs
+  - capsule-server/src/federation/subscriptions.rs
+  - capsule-server/src/discovery/revocation.rs
+  - capsule-server/src/routes/federation.rs
+  - capsule-sdk/src/federation.rs
 ---
 
-Federation lets an album owned on one Capsule server be shared with users whose accounts live on another. It covers **server-to-server** only; device-to-device sync is [](/design/peering/). It adds two things to the existing read primitives: a **capability token** and **per-peer compartmentalization**. Endpoint shapes are in [](/reference/api/federation/).
+Two people whose accounts live on different servers want to share an album. Federation lets the receiving person's server read that album from its home server. It is server to server only. Syncing one's own devices over a local network is [](/design/peering/).
 
 ## Status
 
-- **ST1.** Federation is deferred.
-- **ST2.** Every federation operation answers `404 error.federation.not_configured` unless the deployment sets `FEDERATION_ENABLED=true` **and** `FEDERATION_URL`; `serve` refuses to start with the switch on and no URL.
-- **ST3.** Off, the read primitives honour no capability and `server-info` publishes no `federation_url`.
-- **ST4.** The routes stay in the OpenAPI document either way.
+Federation is off by default and not part of v1's supported surface. The serving side, the pull worker and subscriptions are built. A deployment that does not enable it answers every federation operation as not configured, honours no capability and publishes no federation address. Refusing to start without an address when it is enabled is part of the same switch. No client can yet create the shared album, so the paths here run only in tests.
 
-Shipped:
+## Threat
 
-- minting, refresh, revocation, the capability arm of the pull path, and request signatures;
-- signed report intake and the server-level blocklist;
-- the events/hour and bytes/hour budgets with the serving-side probation tier;
-- the operator commands that pin, block, unblock and show a peer (`capsule-server peer …`);
-- the egress pull worker ([](#egress-pull-worker)): the job schedule and lease, hint scheduling and the signed hint channel ([](#pull-hints)) that feeds it, the error budget and circuit breaker, CPU/hour, the receiving-side probation budgets, local album subscriptions (at most 1,000 per account), the pull itself over the server's HTTP client with re-validation of pulled data, and the worker running in `serve`;
-- the per-`(receiving_user, source_peer)` caching budget on what a pull holds, its charge in the receiver's `quota_used` ([](/design/quota/#federated-blobs)), the rejected-hash table a pull records each refused stale revival in, and the breadcrumb index read from what a pull committed.
+A remote server is hostile until proven otherwise. It may be outdated, buggy, compromised or malicious, and servers may collude. Capsule trusts what it can verify with cryptography and treats every other claim of a peer as unverified input. A capability is a **transport control**: it decides who may fetch bytes. Confidentiality is membership of the album's group, which no server controls.
 
-- **ST5.** A peer whose key no operator has pinned can present no capability (`401`) and file no report or hint (`403 error.federation.peer_unknown`).
-- **ST6. Before federation is enabled in a real deployment**, every MUST in this document holds, including re-validation of pulled data at the boundary ([](#validation-at-the-boundary)) and the per-peer limits ([](#per-peer-compartmentalization)).
+Limits that stay or apply today:
 
-## Threat Model
+- **One key does everything.** The token key signs sessions, capabilities, request signatures and reports. Domain separation keeps the kinds apart, but rotating the key signs every user out, invalidates every capability this server issued and makes every peer refuse it until its operator pins the new key. The operator has no second key to rotate ([](/design/sessions/#t4)).
+- A client accepts a new attestation key of its own server on sight ([#1376](https://github.com/Capsulsaurus/Capsule/issues/1376)).
+- A receiving server cannot check who wrote an entry, because a capability does not reach the writer's device directory. The receiving client checks it.
+- A scope hides bytes and not identifiers. A peer with derivatives only still learns that an original exists, its address and its size, because the manifest it must verify names them.
+- A request signature does not cover the query string. Changing it needs a position inside the TLS session, and what a query can ask for is bounded by the capability and by a MAC on the cursor.
 
-- **TM1. A remote server is hostile until proven otherwise.** It may be outdated, buggy, compromised or malicious, and peers may collude.
-- **TM2.** Capsule trusts only cryptography it verifies itself; every other peer claim is unverified input. This extends the cryptography posture for Capsule's own server ("trust the server for storage, never for authorization", [](/design/cryptography/)) to servers Capsule does not operate.
+## Design
 
-## Federation Reuses Existing Primitives
+Federation adds no data protocol. A peer reads the two things a client reads, an album's sync feed and a blob by its address, and presents a capability where a client presents a session. What is new is the capability, a signature that binds it to one peer, and limits per peer.
 
-- **PR1.** Federation introduces **no new data protocol**.
-
-A peer reads the same content-addressed primitives a client uses ([](/design/sync/#discovering-what-changed), [](/design/api-surfaces/#surfaces)):
-
-| Operation                            | Purpose                                                                        |
-| ------------------------------------ | ------------------------------------------------------------------------------ |
-| `GET /v1/sync?album_id=…&cursor=…`   | Metadata changes after a cursor, for an album the peer holds a capability for. |
-| `GET /v1/blob/{hash}` (HTTP `Range`) | An opaque ciphertext blob by content address.                                  |
-| `Authorization: Bearer <capability>` | Presents a federation capability ([](#federation-capabilities)).               |
-| `X-Capsule-Request-Signature`        | Binds that presentation to the peer named in `sub` ([](#request-signatures)).  |
-
-- **PR2.** Rejections follow [](/reference/api/conventions/#errors).
-- **PR3.** Hints ([](/design/notifications/#vocabulary)) and presence ride a separate low-trust channel and never feed validation.
-- **PR4.** Capsule recomputes every blob's content hash on arrival, so a peer cannot lie about what a hash contains.
+```mermaid title="Sharing with a person on another server"
+sequenceDiagram
+    participant O as Owner's client
+    participant H as Home server
+    participant M as Member's client
+    participant P as Member's server
+    O->>H: publish roster with the member
+    O->>H: mint capability for (album, peer, member)
+    H-->>O: token
+    O->>M: invite with the token and the group welcome
+    M->>P: subscribe(token)
+    P->>P: verify under the key the operator pinned, check it names P
+    loop every interval
+        P->>H: sync page, signed request
+        H->>H: capability, signature, nonce, roster, budgets
+        H-->>P: entries and blobs
+        P->>P: validate everything, then write
+    end
+    M->>P: read what was pulled
+    M->>M: verify_asset with the group's keys
+```
 
 ## Pull-Only Federation
 
-- **PL1.** Peers **pull** and never push into Capsule's database.
-- **PL2.** Capsule fetches on its own schedule, through its validation pipeline, and writes only what verifies.
-- **PL3.** The one thing a peer may push is an advisory **hint** ("a new event exists in album A"), after which Capsule fetches and validates on its own terms.
+:::rules[Pull]{complete}
+
+P1. Peers pull and never push into another server's database. A server fetches on its own schedule, runs everything through its own validation and writes only what passes ([](/design/federation-pull/)).
+
+P2. The one thing a peer may push is a hint that an album has news. It carries no data and never reaches validation.
+
+P3. The receiver recomputes every blob's hash on arrival, so a peer cannot lie about what an address contains. State is reconciled from hashes and signatures. A peer's order and a manifest's time are never trusted.
+
+:::
 
 ## Album Ownership (v1: Single Home Server)
 
-- **AO1. Each album has exactly one home server**, the authoritative origin for every blob in it; other servers hold caches, never origins.
-- **AO2.** Only the home server serves an asset's _current_ manifest.
-- **AO3.** Multi-writer albums across servers are v2 (open question #1 in [](/design/threat-model/schema-rules/#open-questions)); until then, aggregated albums provide multi-party sharing.
+:::rules[Home server]{complete}
 
-## Federated Shared Albums (Aggregated Albums)
+H1. Each album has exactly one home server, the authoritative origin for every blob in it. Other servers hold caches.
 
-- **AG1.** An **aggregated album** is N ordinary single-writer container albums, one per contributor on that contributor's home server, presented by clients as one logical album.
-- **AG2.** Servers never learn a group exists, and every rule above still holds per constituent.
+H2. Only the home server serves an asset's current manifest. Albums with writers on several servers are out of scope, and aggregated albums stand in for them ([](/design/federation-albums/)).
 
-### The Album-Group Assertion
-
-- **AA1.** The creator mints a `group_id` (UUIDv7) and shares it in the invite.
-- **AA2.** Each contributor writes an assertion into _their own_ album's encrypted collaborative-metadata stream ([](/design/metadata/#how-operations-travel)).
-
-This doc owns the schema:
-
-```rust
-AlbumGroupAssertion {
-  group_id:    UUIDv7,
-  group_name:  Lww<String>,
-  member_hint: Vec<(album_id, home_server)>,  // advisory discovery only, never trusted
-}
-```
-
-- **AA3.** There is **no shared mutable group object**; the group is the union of per-album assertions.
-- **AA4.** The contributor signs the assertion, together with the id of the album that carries it, with its identity key and seals it under the album's AMK as a group assertion ([](/design/cryptography/encryption/#metadata-blob-wire-format)). A reader verifies that signature both when it opens the operation and when it merges the assertion, and refuses one that is absent or invalid. A merged assertion is signed again by whoever emits it.
-
-### Membership and Rendering
-
-- **MR1.** A constituent joins the local aggregate only if the user is a **member** of that album (holds its AMK) **and** it asserts the `group_id`.
-- **MR2.** A stranger's album cannot inject itself, since `member_hint` only says where to ask.
-- **MR3.** The aggregate is a computed view ordered by `capture_timestamp`, tiebreak `asset_id`, with nothing stored, no keys and no access-control boundary (like view albums, [](/design/organization/#system--smart-albums-views)).
-- **MR4.** The name converges by LWW; the cover is a per-viewer setting in the library-settings document ([](/design/metadata/#the-library-settings-document)).
-- **MR5.** An unreachable origin degrades only its own constituent ([](#robustness-against-connectivity-loss)); nothing is removed.
-
-### Leaving, Revocation, and Moderation
-
-- **LV1. Leaving** removes your assertion; unsharing your container also cuts access to past photos.
-- **LV2. There is no group-level kick.** Each contributor controls only their own constituent.
-- **LV3. Moderation is per-origin.** Blocking a server or user ([](/design/moderation/)) drops their constituent from your aggregate.
+:::
 
 ## Federation Capabilities
 
-- **FC1.** Sharing an album with `alice@other.tld` gives her server an **album-scoped capability token**: a signed, expiring, revocable EdDSA-JWT reusing the access-token machinery ([](/design/authentication/#access-token)).
-- **FC2.** "Capability token" always means this JWT, never a share link ([](/design/share-links/)) or upload link ([](/design/web-upload/)).
-- **FC3.** A capability token is a **transport control, not a confidentiality control**: it gates who may fetch at all, while confidentiality is MLS album membership ([](/design/cryptography/mls/)).
+A capability is a signed, expiring and revocable token for one album and one peer. The word never means a share link or an upload link.
 
-### Token Contents
+:::rules[The token]{complete}
 
-- **TC1.** The token format is normative; every peer parses it.
-- **TC2.** The token is signed with the home server's operational key, classical Ed25519 (a carve-out in [](/design/cryptography/primitives/#signature-scheme)).
+C1. The token is an EdDSA JWT under the issuing server's operational key. `iss` is the issuer, `sub` the peer, `aud` the album, `jti` a UUIDv7 and the key of revocation, and `min_protocol_version` the album's pinned date. Times are RFC 3339 strings in whole seconds. Every peer parses this form.
 
-| Claim                  | Meaning                                                                                                                                           |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `iss`                  | Issuing home server.                                                                                                                              |
-| `sub`                  | Peer server identity.                                                                                                                             |
-| `aud`                  | Album id (`urn:capsule:album:UUID`). Verifiers MUST match `aud` against the album, never against themselves.                                      |
-| `scope`                | `read` or `read-derivative-only`. Derivative-only refuses any `/blob/{hash}` whose server-visible role is `original`.                             |
-| `iat`, `nbf`           | Issued-at; not-before (clock-skew tolerance).                                                                                                     |
-| `exp`                  | MUST be ≤ `iat` + **24 h**.                                                                                                                       |
-| `jti`                  | UUIDv7; the revocation key.                                                                                                                       |
-| `min_protocol_version` | The album's pinned `protocol_version`, which selects the peer's parser. The issuer's supported window comes from `server-info`, never this claim. |
+C2. A verifier matches `aud` against the album being read and never against itself.
+
+C3. The lifetime is at most 24 hours. A wider window is refused even under a valid signature, because it would break the bound on the revocation list.
+
+C4. The scope is `read` or `read-derivative-only`. The second is refused every blob whose role is original. A backup is outside every scope.
+
+C5. A capability and a session token cannot be read as each other, and a capability is refused on every operation but the federated reads and its own refresh.
+
+:::
+
+::source{file="capsule-server/src/federation/capability.rs" symbol="CapabilityGrant"}
 
 ### Token Lifecycle and Chain of Trust
 
-- **TL1. Issuance.** Only the album's owner mints, within a per-account mint budget (`429 error.federation.rate_budget_exceeded`).
-- **TL2.** The peer must be a host name (dot-separated letter-digit-hyphen labels, at most 253 bytes, no scheme, port or path), and the grant's deadline at most 90 days past the token's `iat`; anything else is `400 error.federation.capability_malformed`.
-- **TL3.** The token travels in the share invite to Alice's client, which posts it to `other.tld` as a subscription (`capsule federation subscribe`). `other.tld` records it only once it verifies under the issuer's pinned key and names `other.tld` as its `sub`.
-- **TL4.** `other.tld` holds at most **1,000** subscriptions per account, live or lapsed: one more is `403 error.federation.subscription_limit` until the member unsubscribes from another, while re-posting an invite for an album already subscribed is a renewal and is never refused.
-- **TL5. Verification.** The issuer verifies offline against its own key, with no third-party PKI.
-- **TL6. Refresh** is authenticated by the previous token and idempotent on `(peer, jti)`.
-- **TL7. A refresh never outlives the grant:** the issuer fixes an absolute deadline at mint on its own record (never a claim), and each successor gets `min(default TTL, deadline − now)`. The default deadline is the first token's `exp`, so grants are single-shot unless the owner asked otherwise. Past the deadline is `403 error.federation.capability_expired`; a member no longer on the roster at the granted epoch is `409 error.federation.member_not_on_roster`.
-- **TL8. Revocation** revokes the named token **and every successor refreshed from it** ([ADR 0007](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0007-revoking-a-capability-revokes-every-successor-refreshed-from-it.md)), and an operator revoking an issued `jti` through the list follows the same chain.
-- **TL9.** Revoked `jti`s are published at `/.well-known/capsule/revoked-jti` in the same transaction, and expired entries are pruned, bounding the list to 24 h.
-- **TL10.** Peers cache the list for at most **15 minutes**. **Unavailability fails closed:** past 15 minutes without a fresh list, a verifier rejects any token it cannot confirm.
-- **TL11.** Roster removal cuts the member's grants and blocking a peer cuts all its grants; an epoch bump that keeps the member, or a takedown, cuts none.
-- **TL12. Expiry.** A token past `exp` is rejected (`401`).
-- **TL13.** A grant is bound to the epoch its member was admitted at, so a member removed and re-admitted cannot reuse an old token.
-- **TL14.** The binding holds because a removal always advances the epoch: a roster publish that omits a current member at the held `amk_epoch` is refused with `400 error.album.roster_malformed`, decided under the same lock as the version check, and changes nothing.
+:::rules[Lifecycle]{complete}
+
+L1. Only the album's owner mints, within a budget, for a peer named by host and a member on the roster. A grant ends at most 90 days after its first token.
+
+L2. The member's server records a subscription only after the token verifies under the issuer's pinned key and names that server as `sub`. An account holds at most 1,000 subscriptions, live or lapsed. Renewing one it holds is never refused.
+
+L3. A refresh presents the previous token, is idempotent on peer and `jti`, and revokes the predecessor. It never outlives the grant: the issuer fixes an absolute deadline on its own record at mint. By default that is the first token's expiry, so a grant is single-shot unless the owner asked otherwise.
+
+L4. A grant is bound to the epoch its member was admitted at. A removal always advances the epoch ([](/design/authorization/#r3)), so a member removed and admitted again cannot use an old token.
+
+L5. Revoking a token revokes every successor refreshed from it, as [ADR-0007](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0007-revoking-a-capability-revokes-every-successor-refreshed-from-it.md) decides. Revoked ids are published in the same step and drop out when they expire, so the list covers at most 24 hours.
+
+L6. A holder of the list caches it for at most 15 minutes. Past that without a fresh one it refuses any token it cannot confirm.
+
+L7. Removing a member from the roster cuts that member's grants, and blocking a peer cuts all of its grants. An epoch change that keeps the member and a takedown cut none.
+
+:::
 
 ### Request Signatures
 
-- **RS1.** Every request presenting a capability also carries a signature by the peer named in its `sub`, made with that peer's operational Ed25519 key, which the issuer verifies against the key its operator pinned for that peer ([](#server-identity-and-key-rotation)). A leaked capability is then useless without the peer's key.
-- **RS2.** The signature format is normative; every peer produces it.
-- **RS3.** The header is declared on the three operations a capability is presented to: `GET /v1/sync`, `GET /v1/blob/{hash}` and `POST /v1/federation/capabilities/refresh`.
-- **RS4.** The header is a comma-separated list of exactly three `key=value` members, each once, in any order, with optional whitespace around each member:
+A bearer token that leaks is usable by whoever finds it. Each presentation therefore carries a signature by the peer the token names, made for this request and good once. The signed bytes are canonical CBOR of one map, and both implementations pin the same vector.
 
-```text
-X-Capsule-Request-Signature: t=1767225600, n=AZQ3hW1ae6qB2vX9k0cR0w, s=<signature>
-```
+::source{file="capsule-server/src/federation/scheme.rs" symbol="RequestClaim"}
 
-| Member | Meaning                                                                                                            |
-| ------ | ------------------------------------------------------------------------------------------------------------------ |
-| `t`    | When the peer signed, in decimal Unix seconds.                                                                     |
-| `n`    | A nonce the peer never signs twice: 22 to 128 characters of the unpadded base64url alphabet, so at least 16 bytes. |
-| `s`    | The Ed25519 signature, unpadded base64url (64 bytes).                                                              |
+The header carries three comma-separated members in any order, each once: `t`, the signing time in Unix seconds, `n`, the nonce in 22 to 128 base64url characters, and `s`, the unpadded base64url signature.
 
-- **RS5.** The signed bytes are the canonical CBOR of this map, the encoding every other signed document in Capsule uses:
+:::rules[Presentation]{complete}
 
-| Key            | Value                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `context`      | The text `capsule-federation-request-v1`, so the signature cannot be mistaken for any other this key makes.                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `method`       | The request method, upper case.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `path`         | The operation's path as the issuer routes it (`/v1/sync`, `/v1/blob/{hash}` with the hash filled in, `/v1/federation/capabilities/refresh`), without query or fragment. A path prefix in the issuer's base URL is not part of it: a prefixed deployment strips it before routing, so the issuer verifies the path it routed and the peer signs the operation's path whatever its base URL says. Every path segment of the three operations is unreserved characters, so there is no percent-encoding to agree on. |
-| `token_sha256` | The lowercase hex SHA-256 of the presented capability: exactly the token bytes after the `Bearer` scheme and its single space.                                                                                                                                                                                                                                                                                                                                                                                    |
-| `signed_at`    | `t`, as an integer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `nonce`        | `n`, as text.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+S1. A capability is admitted only with a signature by the peer in its `sub`, verified under the key this server's operator pinned for that peer. The signature covers a context label, the method, the path as routed, the hash of the presented token, the time and the nonce.
 
-- **RS6.** The issuer refuses the request `401` when the header is absent or malformed, when `t` is more than **5 minutes** from its own clock either way, when the peer has no pinned key, when the signature does not verify, or when this peer used the nonce within the last **10 minutes** (the span in which a signature can still be fresh). These are structural refusals, uncoded like every other the authenticator makes.
-- **RS7.** The nonce is remembered only after the signature verifies, so a third party cannot spend a peer's nonces.
-- **RS8.** The nonce is not spent for a blocked peer or one over its events budget. Those get their own coded `403` or `429`, and the request stays refused even if the block lifts or the budget window resets before the route decides, so a signature whose nonce was never remembered is never admitted.
-- **RS9.** The replay memory fails closed like every shared budget, with the statuses of [](/design/authorization/#when-the-counter-store-fails), and never admits the request.
-- **RS10.** Neither the query string nor any other header is covered by the request signature. What binds the presentation to the peer is a signature only the peer could have made, used once, within minutes of being made.
-- **RS11.** Rewriting a signed request's query in flight needs a position inside its TLS session, and every query parameter these operations take is bounded by the capability itself: `aud` fixes the album, and the sync cursor's MAC binds the reading peer and the album ([](/design/sync/#cursor-authenticity-and-anti-rewind)), so a cursor substituted from another album is refused. The reads carry no body and the refresh's body is empty. A session token on the same operations ignores the header.
+S2. A signature more than 5 minutes from the verifier's clock, either way, is refused, and so is a nonce this peer used in the last 10 minutes, which is as long as a signature can stay fresh.
 
-### What a scope hides, and what it does not
+S3. A nonce is remembered only after the signature verifies, so a third party cannot spend a peer's nonces. It is not spent for a blocked peer or one over its budget, and that request stays refused even if the block lifts meanwhile.
 
-- **SC1.** `read-derivative-only` controls which **bytes** are served, not which identifiers a peer learns.
-- **SC2.** The peer still receives every sync entry, including the original's `hash`, `role` and `size`, because the signed manifest it must verify names the original's address anyway. It is refused only at `GET /v1/blob/{hash}`, with `403 error.federation.scope_insufficient`.
-- **SC3.** Hiding an original's existence needs a separate album.
-- **SC4.** A **backup** is outside every scope and answers `404`.
+S4. The replay memory fails closed and never admits.
 
-## Validation at the Boundary
+S5. The two ways a request can be refused are kept apart. A failed signature is an uncoded `401`. Revoked, wrong album, insufficient scope, over budget and blocked have codes.
 
-- **VB1.** Every federated write is checked against [](/design/threat-model/validation/#server-side-validation-invariants), including the federation-pull checks ([](/design/threat-model/validation/#on-federation-pull-server-to-server)).
-- **VB2.** Federation never loosens a rule.
-
-In particular:
-
-- **VB3. Strict schema** for the album's pinned protocol version ([](/design/versioning/#album-protocol-version-pinning)); an unknown `crypto_suite_id` or `sidecar_schema` is rejected.
-- **VB4. Closed enums** (`action`, `content_type`, `DerivativeManifest.role`, `gps.source`); an unknown value is a structural error.
-- **VB5. Hard caps** on field size, nesting depth, collection length and per-peer rate.
-- **VB6. Unknown fields** are rejected at top level; unknown CBOR keys inside a known schema are preserved verbatim, never interpreted.
-- **VB7. Manifest checks** re-run in full on every pull, including the metadata-blob binding.
-- **VB8. The parser is a security boundary:** memory-safe Rust decoders, and the federation CBOR path is fuzzed.
+:::
 
 ## Per-Peer Compartmentalization
 
-- **PC1.** Each peer is its own blast radius.
-- **PC2.** Transfer budgets per peer cover events, bytes and CPU per hour, and excess is queued or dropped.
-- **PC3.** The amounts, and the tighter amounts on probation, are in [](/design/authorization/#rate-limits).
+Each peer is its own blast radius. Budgets are counted by peer and not by token, because a budget per token is one a peer widens by asking for more tokens. The numbers are in [](/design/rate-limits/).
 
-| Budget  | Serving side                                         | Receiving side                                                                               |
-| ------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| Events  | Per peer origin, charged per capability presentation | —                                                                                            |
-| Bytes   | Per peer origin, charged per blob delivery           | —                                                                                            |
-| CPU     | —                                                    | Pull validation time per source peer                                                         |
-| Errors  | —                                                    | Validation failures per source peer, then the circuit breaker opens                          |
-| Storage | —                                                    | per-`(receiving_user, source_peer)` caching budget, default 25% of the receiver's hard limit |
+:::rules[Serving a peer]{complete}
 
-- **PC4. Serving windows** are fixed and keyed on the peer's origin.
-- **PC5.** Every `GET /v1/blob/{hash}` that carries bytes (`200`, `206`) charges the blob's whole size in one atomic weighted charge before the body is sent.
-- **PC6.** A delivery that does not fit what is left of the window is refused whole, `429 error.federation.rate_budget_exceeded`; a revalidation (`304`) is not charged.
-- **PC7. Receiving CPU** is the pull worker's ([](#egress-pull-worker)) validation time per source peer, the one per-peer CPU this server spends that it can meter.
-- **PC8.** Receiving CPU is charged in milliseconds after each pull, at least one for any validation.
-- **PC9.** A pull whose validation would take the open window past its budget spends what is left, so the peer's other jobs read it as spent.
-- **PC10.** A pull abandoned at its deadline charges nothing, since its validation time is lost with it; it is a transport failure, and its back-off bounds how often a peer can cost a deadline's worth.
-- **PC11.** A spent peer's jobs are queued to the window's end, neither failed nor backed off.
-- **PC12. Storage:** cached blobs are charged to the **receiving user's** quota ([](/design/quota/#accounting-model)), deduped, against the caching budget.
-- **PC13.** Each subscriber of a pulled album is charged its blobs in full.
-- **PC14.** A page that would take any subscriber past its budget writes nothing and defers the album; it costs the peer no error budget, since the peer did nothing wrong.
-- **PC15. Error budget and circuit breaker:** malformed input trips exponential back-off (`error.federation.circuit_open`).
-- **PC16. Probation:** a new peer gets tighter quotas, stricter validation and no hints until it has behaved.
-- **PC17.** A peer is on probation for **7 days** from when this server first recorded it (a pin or a block; a key rotation does not restart it), and a peer with no record is on probation.
+B1. A peer's requests are charged per presentation, and its bytes per delivery by the blob's whole size in one charge before the body is sent. A delivery that does not fit is refused whole. A revalidation is not charged.
 
-## Egress Pull Worker
+B2. A peer is on probation for 7 days from when this server first recorded it, and a peer with no record is on probation. Budgets are smaller, validation is stricter and hints are ignored. A key rotation does not restart it.
 
-The receiving half of [](#pull-only-federation): what fetches from a peer, when, and what happens when it fails.
+:::
 
-- **EP1. Ownership.** A task of `serve`, started only when the deployment federates.
-- **EP2.** The worker runs a round every **30 seconds**, and a round starts only the jobs that are due.
-- **EP3.** The worker drives the same orchestration as the SDK's client-side pull (sync pages, then blobs, then validation) over the server's rustls HTTP client, signing each presentation as [](#request-signatures) requires.
-- **EP4. Jobs and leases.** The unit of work is a **job**: one local album subscription and its source peer. A job is claimed under a lease held in PostgreSQL beside its schedule, so two replicas never pull one job and a replica that dies releases its jobs when the lease lapses.
-- **EP5.** The lease is **10 minutes** and one pull is abandoned as a transport failure after **5**, so a live holder always finishes inside its lease; a holder whose lease lapsed and was claimed by another records nothing.
-- **EP6.** A blocked peer's jobs do not run.
-- **EP7.** Losing a schedule only makes its job due, since a job with none is due.
-- **EP8. Schedule.** Every job is pulled every **15 minutes**, jittered ±20%, matching the revocation list's cache bound.
-- **EP9.** A hint ([](#pull-hints)) moves a job's next pull earlier, but never sooner than **1 minute** after its previous pull, so a burst of hints is one pull.
-- **EP10.** A hint moves only a job with no failures, so a failing peer cannot hint its own jobs back to the floor.
-- **EP11.** A peer on probation ([](#per-peer-compartmentalization)) has its hints ignored.
-- **EP12. Failure policy.** A failed pull backs off exponentially per job, from 1 minute doubling to a 6-hour cap, with full jitter.
-- **EP13.** A transport failure (unreachable peer, timeout, `5xx`) only backs off.
-- **EP14.** A validation failure also spends the source peer's **error budget**. A spent budget, or one the counter store cannot charge, opens the peer's **circuit breaker** (`error.federation.circuit_open`) for the backoff interval of the failure that spent it, during which none of its jobs runs. An opening never shortens a circuit already open.
-- **EP15.** Nothing that fails validation is written ([](#soft-fail-semantics)), and a failure never removes an index entry ([](#robustness-against-connectivity-loss)).
-- **EP16. Caching-budget deferral is not a failure.** A page refused for a subscriber's caching budget ([](/design/quota/#accounting-model)) defers the album to its next interval with its failure count untouched and the peer's error budget unspent, and the pages before it stay written.
-
-### Pull Hints
-
-- **PH1.** A home server tells a receiving server that an album has news with `POST /v1/federation/hints`.
-- **PH2.** A hint is advice only: it carries no data, never reaches validation, and its only effect is the schedule rule above.
-- **PH3.** A hint names the job pulling `album_id` from the server that signed it, so a peer can hint only about albums the receiver pulls from that peer.
-- **PH4.** A hint adds no job, changes nothing about what is pulled or from where, and does not reach past a back-off or an open circuit.
-- **PH5.** The hint format is normative; every peer produces it.
-
-```json
-{
-    "home_server": "home.example",
-    "recipient_server": "receiver.example",
-    "nonce": "0192f1a8-7c4e-4b6a-9d3e-5f7a8b9c0d1e",
-    "album_id": "018f3f1e-4b7a-7c9d-8e2f-1a2b3c4d5e60",
-    "sent_at": "2026-09-02T00:00:00Z",
-    "signature": "<base64>"
-}
-```
-
-- **PH6.** `signature` is the home server's operational Ed25519 key over the canonical CBOR of a map holding the other five fields, each whitespace-trimmed and otherwise exactly as sent, plus `context`, the text `capsule-federation-hint-v1`, so the signature cannot be mistaken for any other this key makes.
-- **PH7.** `nonce` is 16 to 64 bytes and never signed twice.
-
-The receiver verifies a hint exactly as it verifies a report ([](/design/moderation/#federated-reporting)), in order:
-
-1. **PH8.** Structural bounds (`400 error.federation.hint_malformed`).
-2. **PH9.** Addressed to this server and signed within **5 minutes** of its clock either way.
-3. **PH10.** The peer's operator-pinned key: `403 error.federation.peer_unknown` with none, `403 error.moderation.server_blocked` for a blocked peer.
-4. **PH11.** The signature. A hint addressed elsewhere, stale, failing verification, or reusing a nonce this peer used within **10 minutes** is `401 error.federation.hint_unsigned`. Nothing is charged before the signature verifies.
-5. **PH12.** The per-peer hint budget ([](/design/authorization/#rate-limits); `429 error.federation.hint_rate_limited`; a full limiter is `429 error.federation.hint_at_capacity`). Only then is its nonce spent.
-
-- **PH13.** A verified, admitted hint is answered `202 { received_at }` whether it moved a job, found it already due, named a job the receiver does not hold, or came from a peer on probation. A held job and one that is not cost the same store work, so neither the answer nor its timing tells them apart: a hint is never a way to learn which albums a server pulls. Only a store that cannot answer differs (`503 error.federation.unavailable`, [](/design/authorization/#when-the-counter-store-fails)).
-- **PH14.** A refused or lost hint costs at most the album's own interval.
-
-## Stale-Revival Defense
-
-- **SR1.** The home server serves only an asset's **current** manifest.
-- **SR2.** A presented manifest whose `prior_provenance_hash` is behind the stored `latest_provenance_hash` is rejected `409` and its hash recorded ([](#soft-fail-semantics)); receiving clients apply the same check, which needs no keys.
-- **SR3.** Owner: [](/design/cryptography/provenance/#provenance-of-library-modifications).
-
-## Soft-Fail Semantics
-
-- **SF1.** A federated event that fails validation is not applied, not shown and grants no authority, but its hash is **remembered** so Capsule's view does not silently diverge from peers that accepted it.
-- **SF2.** The rejected-hash table is bounded at a default 100,000 entries (`FEDERATION_REJECTED_HASH_CAPACITY`) with a 90-day TTL (`FEDERATION_REJECTED_HASH_TTL_DAYS`), both configurable, evicting LRU by last reference.
-- **SF3.** A reference is the same hash presented again; reading the table is none.
-- **SF4.** Eviction only forgets that a refusal happened: no blob, entry or head is held through a row, and the refusal itself rests on the asset's superseded heads, not on the table.
-- **SF5.** The rejected-hash table is a correctness cache, not the audit record.
-- **SF6.** Every refusal is also logged at the time it happens, with the peer, the album and the hash, and counted against the peer's error budget, which is a separate counter that eviction does not touch. A flood that cycles the table therefore loses neither the evidence nor the circuit breaker's view of the peer.
-
-## Reconstructing State Without Trusting Peers
-
-- **RC1.** Capsule never trusts a peer's result order; state is reconciled from content hashes and manifest signatures ([](/design/cryptography/provenance/#asset-manifest)).
-- **RC2.** A manifest's `timestamp` is audit-only.
-- **RC3.** A client may diff album state from the home server against a peer to detect a misbehaving server.
-
-## Robustness Against Connectivity Loss
-
-- **CL1.** An unreachable remote asset is shown as unavailable and retried, and its index entry is **never removed**. After a configurable budget (default **30 days** of failed pulls) the album is marked **degraded** in the UI. Recovery re-validates and re-enables it.
-
-## Security Against Malicious Files
-
-- **SM1.** Assets from an **untrusted server** are not loaded without explicit user consent.
-- **SM2.** The server never decodes media; clients decode remote-origin bytes in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)).
-
-## Federated Breadcrumb Index
-
-- **BI1.** Search has two tiers: the full local AI/ML index ([](/design/ai/)) for local and cached content, and a lightweight per-asset breadcrumb (hash, timestamp, author, size, album) for accessible remote albums.
-- **BI2.** A breadcrumb is read from the asset's latest entry a pull committed, so it is only ever built from re-validated input and stores nothing of its own; an asset whose latest entry is a delete or a purged tombstone has none. Reads are paged by asset id, at most 1,000 at a time.
-- **BI3.** Viewing a remote album fetches and **promotes** its assets through the normal indexing pipeline, charged to the receiver's quota. Nothing is pre-indexed wholesale.
-
-## Moderation Hooks
-
-- **MH1.** Federation supplies the transport for federated reports and the untrusted-server gate; [](/design/moderation/) owns the policy.
+What a pulled album may store is bounded on the receiving side ([](/design/federation-pull/#b1)).
 
 ## Server Identity and Key Rotation
 
-- **KR1. Two keys**, both at the well-known path.
-- **KR2.** The **operational key** (Ed25519) signs server-to-server traffic and capabilities.
-- **KR3.** The **attestation key** (hybrid Ed25519 + ML-DSA-65) signs custody receipts ([](/design/transfer/durability/#custody-receipts)) and keeps an **append-only history** so old receipts still verify.
-- **KR4. Attestation-key succession is cross-signed.** Each key after the first is published with a hybrid succession signature by the key it follows, over a domain-separated message binding the server origin, the new key's id and public key, and its `active_from`.
-- **KR5.** A client pins the first history it sees (trust on first use, or the pin a backup artifact restores) and extends its pin only by entries whose succession signature verifies under the last key it already pinned, one link at a time.
-- **KR6.** A history that drops a pinned key is refused as rewritten.
-- **KR7.** An appended key without a valid succession signature is not pinned, receipts under it are reported unverified rather than accepted, and the client surfaces the broken succession to the user, who may re-pin explicitly.
-- **KR8.** A server that has lost its attestation private key cannot rotate silently, which is the point: the user is told.
-- **KR9. Peer keys are pinned by the operator**, never on first contact.
-- **KR10.** A peer's rotated key takes effect only when the operator pins it; until then the peer is refused and the refusal is surfaced.
-- **KR11.** `capsule-server peer pin ORIGIN KEY` takes the `signing_key` field of the peer's `server-info`, read out of band, and replaces any key already pinned.
-- **KR12.** `peer block` refuses the peer at every boundary and revokes and publishes every live grant it holds; `peer unblock` keeps the key and restores no grant.
+A server has two published keys. The **operational key** signs traffic between servers and capabilities. The **attestation key**, a hybrid pair, signs custody receipts, and its history is append-only so that old receipts still verify.
 
-## Known Gaps
+:::rules[Keys]{complete}
 
-- The attestation-key record carries no succession signature, and a client appends any new key that extends its pin on sight.
-- A federation store that cannot answer is `500` today, not `503` with `Retry-After`.
+K1. A peer's operational key is pinned by the operator from a value read out of band, and never on first contact. A rotated key takes effect only when the operator pins it, and until then the peer is refused.
+
+K2. Blocking a peer refuses it at every boundary and revokes and publishes every live grant it holds. Unblocking keeps the key and restores no grant.
+
+K3. A client pins the first attestation history it sees, or the one a backup restores. A history that drops a pinned key is refused.
+
+K4 (planned #1376). Each attestation key after the first carries a hybrid signature by its predecessor over the server's origin, the new key's id and public key and its start time. A client extends its pin one verified link at a time. A key without a valid succession is not pinned, receipts under it are reported unverified, and the user may pin it explicitly. A server that has lost its key cannot rotate in silence.
+
+:::
+
+## Federated Shared Albums (Aggregated Albums)
+
+Several people's albums shown as one. The model, the rules and the limits are on [](/design/federation-albums/).
+
+### The Album-Group Assertion
+
+The schema and its signature are on [](/design/federation-albums/#a1).
+
+## Failure handling
+
+| Failure                   | Answer                                                                                                                        |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Federation not enabled    | Not configured, before any work                                                                                               |
+| Peer without a pinned key | `401` on a read, refused on a report or hint                                                                                  |
+| Revocation list too old   | Refused at the holder                                                                                                         |
+| Store cannot answer       | Refused as an outage and never admitted; `500` today, `503` with [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439) |
+| Replay memory full        | Refused                                                                                                                       |
 
 ## Validation
 
-- **V1. Capability verify (unit):** mutate each claim; each mutation is rejected with its code.
-- **V2. Request signature (unit and integration):** a missing, malformed, stale, forged, replayed or unpinned signature is each `401`; the signing bytes are pinned to a fixed vector.
-- **V3. Revocation fail-closed (unit):** a stale list past 15 minutes rejects unconfirmable tokens.
-- **V4. Refresh chain (conformance):** revoking the original `jti` revokes every successor.
-- **V5. Pull boundary (unit):** each malformed envelope is refused at its invariant.
-- **V6. Budgets and circuit breaker (smoke):** exhaustion gives `429`; malformed floods open the breaker.
-- **V7. Caching budget (conformance):** a page past a subscriber's budget on a peer writes nothing; a blob counts once across a subscriber's albums on a peer, each peer is its own budget, and each subscriber of a shared album is held to its own.
-- **V8. Weighted charge (conformance):** a charge that overruns an open window is refused whole; racing charges admit exactly what fits.
-- **V9. Soft-fail (unit):** the rejected-hash table evicts at its cap, and an evicted refusal is still in the log and the error budget.
-- **V10. Attestation-key succession (unit):** an extension whose every new key verifies under its predecessor is pinned; an unsigned or mis-signed extension, or one signed by a key other than the last pinned, is not pinned and is surfaced; a dropped key is refused as rewritten.
-- **V11. Cross-server pull (E2E):** one case in the [E2E case index](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-e2e/src/lib.rs).
+Token: `capability/tests.rs::every_mutation_of_a_claim_is_refused_with_its_reason`, `capability/tests.rs::a_session_token_is_unreadable_to_the_capability_codec_and_vice_versa` and `capability/tests.rs::a_received_capability_is_refused_under_any_other_key_issuer_or_recipient`. Signature: `scheme/tests.rs::the_signing_bytes_are_stable`, `scheme/tests.rs::every_component_is_covered_by_the_signature` and, in the SDK, `federation/tests.rs::the_signing_bytes_match_the_servers_vector`. Server: `federation.rs::a_signed_request_is_accepted_once_and_a_replay_costs_the_peer_nothing`, `federation.rs::a_peer_with_no_pinned_key_cannot_present_a_capability`, `federation.rs::a_full_request_nonce_partition_refuses_closed_never_open`, `federation.rs::a_capability_is_refused_on_every_surface_that_is_not_a_federated_read`, `federation.rs::a_capability_whose_member_left_the_roster_is_refused_and_a_re_admission_needs_a_fresh_one`, `federation.rs::blocking_a_peer_cuts_and_publishes_every_grant_it_holds`, `federation.rs::a_renewable_grant_stops_at_its_deadline_and_its_last_token_does_not_overhang_it` and `federation.rs::a_deployment_that_does_not_federate_answers_404_before_any_work`. Revocation: `discovery/tests.rs::a_list_past_the_staleness_bound_stops_honoring_anything`. `capsule-e2e/tests/case_04_federation_cross_server_pull.rs` runs two servers.
+
+`key_pins/tests.rs::an_appended_key_is_accepted_and_re_pinned` pins today's behaviour, which K4 replaces. Nothing tests a rotation of the operational key across peers.
+
+## Gaps
+
+[#1376](https://github.com/Capsulsaurus/Capsule/issues/1376) and [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439).

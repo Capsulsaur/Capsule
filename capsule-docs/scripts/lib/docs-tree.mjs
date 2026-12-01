@@ -114,7 +114,6 @@ export function treeFindings(root) {
     return [
         ...mapFindings(MAP, {
             slugs: pages.map(({ slug }) => slug),
-            modules: rootModules(root),
         }),
         ...unmappedCrates(root).map(
             (crate) => `crate ${crate} is neither mapped nor exempt`,

@@ -19,9 +19,9 @@ project's memory sits beside it, not inside it.
 > contract's shape from the contract alone. It is **history** if deleting it would only
 > leave a reader unable to say what the project used to think.
 
-History moves here. A reason stays in the design doc as at most one sentence, and only where the
-contract is unusable without it; the argument goes to an ADR and the story to a blog post
-([ADR-0034](0034-design-pages-state-contracts-and-blog-posts-tell-the-story.md)).
+History moves here. The reason for a rule stays beside it in the design doc
+([ADR-0041](0041-pages-argue-then-bind-in-rule-blocks.md)); the options rejected go to an ADR and the story to a
+blog post.
 
 Three tells that a passage is history:
 

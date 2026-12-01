@@ -1,0 +1,72 @@
+---
+title: Aggregated albums
+description: Several people's albums on several servers, shown as one, without any server knowing
+audit: none
+governs:
+  - capsule-core/src/federation
+  - capsule-library/src/lifecycle/groups.rs
+---
+
+A wedding has thirty photographers on thirty servers. They want one album. Making one server own it would put everyone's photos under one operator and one quota, and would need a data structure that several servers change together. An **aggregated album** avoids both. Each contributor keeps an ordinary album with a single home server, and clients present them as one.
+
+## Threat
+
+A stranger may try to inject an album into someone's view. A participant may forge another's claim, or a name. A server should not learn that the albums belong together.
+
+Three limits apply:
+
+- Nothing in production finds the author's key with which to check an assertion ([#1516](https://github.com/Capsulsaurus/Capsule/issues/1516)), and no client has a command for aggregated albums.
+- The assertion is signed with the user's identity key. A group assertion is an everyday write, and the identity key is meant to sign the device directory only, so a device signature is the design's intent (A3).
+- There is no kick from the group. Each contributor controls only their own album.
+
+## Design
+
+Each contributor writes a small **assertion** into their own album's encrypted metadata stream: this album belongs to group G. The group is the union of these assertions. There is no shared object, so there is nothing to agree on and no server that has to know.
+
+```mermaid title="Who is in the view"
+flowchart LR
+    A1[Album on server A] -->|asserts G| V
+    A2[Album on server B] -->|asserts G| V
+    A3[Stranger's album, asserts G] -.->|viewer holds no key: not admitted| V
+    V[Computed view, ordered by capture time]
+```
+
+## Rules
+
+:::rules[The assertion]{complete}
+
+A1. An assertion carries the group's id, its name and hints about where sibling albums live. It does not store its album's id but signs over it, so an assertion copied into another album does not verify.
+
+A2. It is sealed under the album's key, so no server can read it. Unknown keys are kept and stay under the signature.
+
+A3 (planned #1591). The assertion is signed by the contributor's device key. Today the code signs and verifies with the identity key, although its comments say device.
+
+A4 (planned #1516). A reader verifies the signature both when it opens the operation and when it merges the assertion, under the author's key resolved from the directory, and refuses one that is absent or invalid. Whoever emits a merged assertion signs it again.
+
+:::
+
+::source{file="capsule-core/src/federation/mod.rs" symbol="AlbumGroupAssertion"}
+
+:::rules[Membership and rendering]{complete}
+
+M1. An album joins the view only if the viewer holds its key and it asserts the group's id. A hint says where to ask and admits nothing, so a stranger's album cannot inject itself.
+
+M2. The view is computed, ordered by capture time and then asset id. Nothing is stored, it holds no keys and it is no boundary of access, like every view album ([](/design/organization/)).
+
+M3. The name converges by last write. The cover is the viewer's own setting and is honoured only when it names an included asset.
+
+M4. An unreachable server degrades only its own part of the view, visibly, and removes nothing.
+
+M5. Blocking a server or a user drops their part from the viewer's view.
+
+:::
+
+Leaving removes one's own assertion. Unsharing one's own album additionally cuts the others' access to what they have not fetched.
+
+## Validation
+
+`federation/tests.rs::injection_is_refused_by_the_inclusion_rule`, `federation/tests.rs::assertion_signs_and_verifies_and_tamper_is_caught`, `federation/tests.rs::signing_bytes_commit_to_group_facts`, `federation/tests.rs::rename_converges_by_lww_regardless_of_order`, `federation/tests.rs::partial_view_degrades_visibly_without_removal`, `federation/tests.rs::moderation_drops_a_single_origin` and `federation/tests.rs::an_assertion_keeps_unknown_keys_under_the_signature`.
+
+## Gaps
+
+[#1516](https://github.com/Capsulsaurus/Capsule/issues/1516) and A3.

@@ -2,6 +2,14 @@
 title: Visual Language
 description: The brand tokens every Capsule surface shares, how each platform adopts them, and the rules the docs site follows
 audit: none
+governs:
+  - capsule-docs/src/styles/**
+  - capsule-docs/src/components/**
+  - capsule-docs/src/lib/site-nav.mjs
+  - capsule-docs/src/lib/library-links.mjs
+  - capsule-docs/src/lib/terms.mjs
+  - capsule-web/src/index.css
+  - capsule-swift/Modules/CapsuleUI/Sources/Glass/CapsuleTheme.swift
 ---
 
 This doc owns Capsule's **brand tokens**: the accent, neutral ramp, type, radius and spacing scales
@@ -94,147 +102,52 @@ one is designed.
 
 ## Docs Site
 
-- **Header.** The wordmark (the capsule mark beside "Capsule" in heavy, tightly tracked Geist), then
-  the section links centred in the free space: Guides, Design, Reference and, once the blog is live,
-  Blog. The current section is an accent-tinted pill. Then search, a version switcher (always
-  shown, naming the version being read: Unreleased, or `vX.Y`, with each released version, the
-  newest marked latest, and Unreleased once a release exists, in a menu drawn like the site's other controls rather than the browser's native
-  dropdown, the version being read an accent-tinted pill), a labelled GitHub button and a theme toggle that cycles Auto, Light and Dark. The bar
-  is one even pane of tinted glass from its top edge to its bottom edge, the page blurred beneath
-  it, so text scrolling under it fades uniformly rather than showing through at the edges. The bar
-  is laid out by the window's width alone, so it is identical on every page, the front page
-  included, and a navigation in a browser with view transitions keeps it in place, the mobile menu
-  button with it. The section links take the widest of three forms that fits the free space
-  between the wordmark and the search field: the row as designed, the same row with tighter
-  spacing, or one pill beside the wordmark, named for the current section ("Sections" outside one)
-  and drawn like the version switcher, that opens the same links as a list. They change form only
-  when they would otherwise meet a neighbour, never at a fixed window width, and grow back only
-  with room to spare, so a window resting on a boundary does not flicker. Every change after the
-  page opens animates, unless the reader asks for reduced motion: the links narrow, then fold away into the pill as it slides to the
-  wordmark, and back. The pill is part of the bar, so every page has it, splash pages included. A pill rather than
-  a scrolling strip of tabs: it fits the bar's single row at any width, and a strip would need a
-  second row under the glass or hide sections off its edge. Below 50rem the switcher, GitHub
-  button and theme toggle move into the menu, or on a splash page, which has no menu, into the
-  section pill's list. On a translated route (`/ja/…`) every header, footer and front-page link
-  stays in that language, with the section labels translated, and a page with no translation
-  shows the English page with Starlight's fallback notice. The language picker sits in the bar on
-  wide windows and in the menu, or the section pill's list on a splash page, on narrow ones.
-- **Version banner.** One line across the top of a page that is not the newest release's, saying
-  which version it is or that it is unreleased, with one link to the page in the newest release.
-  In the accent's low tint. Absent on the newest release and until there is one.
-- **Page transitions.** Moving between pages animates the content, never the chrome: the header
-  holds still, the sidebar crossfades so only its current-page pill changes, and the content and
-  table of contents fade out as the new page's fade in, the content leaving from where the reader
-  saw it and rising a few pixels into place. A step back through history reverses the direction,
-  the new content settling down from above. It is a browser view transition, so a browser without
-  one, or a reader who asks for reduced motion, navigates with no animation.
-- **Background.** Every page carries a fine dot grid in its top-right corner, fixed to the window and
-  dissolving toward the middle: small neutral dots, faint in both themes, so it reads as texture and
-  never competes with text. It shows behind the content and the table of contents; the sidebar
-  covers it, the header's glass blurs it away, and it is not printed. It stays put while a page
-  scrolls; a page transition carries it with the content, so it settles with the new page.
-- **Status badges.** Every authored page carries an `audit` pin, and its status is computed from it
-  ([](/design/principles/#audit-status)). A splash page such as the support page is the exception: it
-  has no sidebar and may carry none. The page title always shows the status as a badge: Audited
-  (success), Changed since audit (caution) or Unaudited (caution). Under the title, a stamped page
-  names the commit it was audited at, linked to that commit, and the date. The sidebar badges only
-  pages that are not audited, as Changed or Unaudited, so the navigation lists exactly what still
-  needs an audit.
-- **Sidebar.** The same surface as the page, divided from it by a hairline; the current page is an
-  accent-tinted pill. Where the table of contents appears beside it, the two columns are the same
-  width and the content is centred between them, so the text has equal space on each side at every
-  window width. Every page opens the groups that contain it, even ones the reader closed; other
-  groups keep the state the reader left them in.
-- **Front page.** In order: a hero with the differentiators and a theme-matched product screenshot,
-  a one-line status, the differentiators with a link named for the doc behind each, the
-  table-stakes tier, why Capsule is built this way, and where to start.
-- **Footer.** On every page, centred: links to the documentation, the blog (once it is live), the
-  roadmap, discussions, the downloads page, the support page and the source, then the copyright
-  holder, the licence line and the commit the site was built from, linked to that commit. On a page shorter than the window it rests on
-  the window's bottom edge; on a longer one it follows the content.
-- **Generated reference.** A generated page says so under its title: the surface (REST API, CLI,
-  an SDK), a dashed "Generated" tag and its source, and for REST a download of the OpenAPI
-  document. A REST page opens with an index of its endpoints, each a method pill and path, and its schemas, and lays
-  every operation out as the reference (parameters and responses as field lists) beside a sticky
-  panel with an example `curl` request and example success bodies. Method pills are coloured by
-  method and status dots by class, from Starlight's semantic colours. Every other generated page
-  is laid out the way its readers' own tool lays it out: DocC for Swift (kind eyebrow, abstract,
-  Declaration, Overview, Topics), Dokka for Kotlin (name beside signature and KDoc), TypeDoc for
-  the browser module (kind chips, Parameters, Returns, where it is defined) and a man page for the
-  CLI (Synopsis, Description, Options). A generated page carries no audit status.
-- **Code blocks.** Every code block names its language in a small hairline pill in its top
-  corner: Kotlin, Shell, JSON, and an unlisted language as its fence writes it. Plain text, raw
-  ANSI output and diagrams carry none. The pill is never selected or copied with the code; it
-  gives way to the copy button on hover, and sits beside it where the button always shows.
-- **The blog goes live with its first post.** Until a post is published the production site has no
-  blog route, header link, RSS feed, sitemap entry or footer link, so no reader lands on an empty
-  index.
-- **Blog.** Announcements, release notes and design write-ups. A post links to the design doc it
-  discusses rather than restating its contract. `draft: true` keeps a post unpublished; a published
-  post must compute to Audited, so an edit after publishing needs a fresh stamp. A published post also carries a
-  title, a description of 50 to 160 characters, a date, at least one configured author and one tag,
-  and an `<!-- excerpt -->` marker that ends its teaser on the index. A post's header shows its
-  date, reading time and authors with their pictures, and its body is set to a reading measure.
+How each part of the site looks and behaves is written beside its code, in `capsule-docs/src/components`,
+`src/styles` and `src/lib`. What a writer or a designer has to hold to is this.
+
+:::rules[The site]{complete}
+
+S1. The front page says what is being built and where it stands, and claims nothing that does not work.
+
+S2. A state is never shown by colour alone, text and accents meet WCAG AA in both themes, and motion stops for a reader who
+asks for less of it.
+
+S3. The audit status of a page is computed and always shown. A page's audit is the maintainer's
+([](/design/principles/#audit-status)).
+
+S4. A generated page says that it is generated, and from what.
+
+S5. The site serves its own fonts and scripts.
+
+S6. A post is published only when it computes to audited, and the blog has no link anywhere until one is.
+
+:::
 
 ## Docs Prose
 
-- **Short and grouped.** One idea per sentence, related sentences in one paragraph, no filler; cut
-  words, never technical depth.
-- **Tables compare, lists enumerate.** A table when several items are compared on two or more
-  attributes; a list when each item has one attribute or needs a sentence; prose for an argument.
-- **The spec is the spec.** Request and response shapes, headers, statuses and per-endpoint rules
-  live in the code that emits the OpenAPI document; a design doc states why and links the
-  generated page.
-- **Labels come from targets.** A link to a page or heading on this site is written with empty
-  text, `[](/design/metadata/#identifiers)`, and renders the target's title, or for a heading
-  "Title — Heading" with the em dash muted (a heading on the same page renders alone)
-  (`src/lib/remark-link-titles.mjs`), so a label cannot drift from what it names. Write the
-  sentence around the label, typically as a parenthetical after the term it supports. The build
-  rejects such a link written with its own text; generated reference pages, and site paths that
-  are not docs pages (`/rustdoc/`, `/openapi.json`), are exempt.
-- **Libraries are badged once per page.** The first mention of a library or tool becomes a badge
-  linking its source repository from `src/lib/library-links.mjs`: the name itself, a touch
-  smaller, in a hairline pill with a code-brackets glyph, sitting on the line like any other word.
-  It is never an underlined link, so an automatic substitution never looks like a link an author
-  chose. A mention inside a larger word (`` `rustls`-only ``, a possessive, a path) is never
-  badged, so a pill never splits a word; the next standalone mention is.
-  Add a library there, not a URL to a page. A name that is also an ordinary word, or names two
-  things (`gamut`), is linked by hand.
-- **Diagrams are Mermaid.** A graph, flow or state machine is a ` ```mermaid title="…" `
-  fence, compiled at build time to SVG in the page's colours (`src/lib/remark-mermaid.mjs`); the
-  title is its caption and accessible name. Flowchart nodes take the house classes `client`,
-  `server`, `store`, `external`, `danger` and `accent`. A literal directory layout stays a text
-  tree.
+:::rules[Writing]{complete}
+
+W1. One idea per sentence. Cut words, never technical depth.
+
+W2. A table compares items on two or more attributes. A list is a procedure, a closed enumeration or a block of rules.
+
+W3. A link to a page, heading or rule on this site is written with empty text and takes its target's name. The build refuses
+any other.
+
+W4. The first mention of a library or of a standard on a page links itself. Later ones stay plain, and neither looks like
+a link the author chose. The names are in `library-links.mjs` and `terms.mjs`.
+
+W5. A graph, flow or state machine is a Mermaid fence with a title, and its nodes use the house classes.
+
+W6. Request and response shapes live in the code that emits them. A page says why, and links the reference.
+
+:::
 
 ## Validation
 
-- `scripts/page-audit.test.mjs` fails on any docs page without a well-formed `audit`, on a page still
-  setting the retired `status`, and on a published blog post that does not compute to Audited or
-  that breaks the post contract above
-  (`src/lib/blog-posts.test.mjs` proves the contract check itself).
-- `src/lib/site-nav.test.mjs` proves the header and footer links, their order, the Blog link's
-  dependence on the blog being live, and that every internal link resolves to a page.
-- `src/lib/nav-fit.test.mjs` proves which form the section links take for a given free space,
-  the margin before they grow back, and that the header script sets the form before the first
-  frame and enables animation only after it.
-- `src/lib/version-banner.test.mjs` proves when a page says it is unreleased or not the newest
-  release, and where it points.
-- `src/lib/version-menu.test.mjs` proves what the version switcher lists, where its keyboard focus
-  moves and which side of the button it opens on.
-- `src/lib/theme-cycle.test.mjs` proves the toggle's cycle and that it stores what Starlight reads;
-  `src/lib/build-commit.test.mjs` proves which commit the footer names.
-- `src/lib/sidebar-status.test.mjs` proves which sidebar entries carry a badge, and
-  `src/lib/sidebar-reveal.test.mjs` which groups a page opens.
-- `src/lib/code-language.test.mjs` proves each code block's language name, which blocks carry
-  none, and that the tag lands once in the block's frame.
-- `src/lib/remark-link-titles.test.mjs`, `remark-library-links.test.mjs` and
-  `remark-mermaid.test.mjs` prove the link labels and their parts, the library badges and the
-  diagram compiler; the build fails on an empty link whose target is missing, on a link to a docs
-  page or heading written with its own text, and on a diagram that does not render.
-- `scripts/gen-reference.test.mjs` proves the REST layout, the endpoint index's anchors, the
-  example bodies and requests, and the generated-page banner; `src/lib/fonts.test.mjs` proves every
-  `@font-face` names a vendored file.
-- `mise run build-docs` runs the link validator over every page, front-page feature links included.
-  The header and footer components are not seen by the link validator; their links are checked by
-  `site-nav.test.mjs` instead.
-- Contrast figures above are recomputed when the accent changes; there is no automated contrast gate.
+The tests beside each file in `capsule-docs/src/lib`, `scripts/page-audit.test.mjs` for audit pins and posts, and the link
+validator in the build. Nothing checks contrast.
+
+## Gaps
+
+- The web client loads its fonts from a third party: [#1547](https://github.com/Capsulsaurus/Capsule/issues/1547).

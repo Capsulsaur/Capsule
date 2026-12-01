@@ -1,0 +1,167 @@
+---
+title: Deletion and Trash
+description: How a delete is signed, how long it can be undone, what a purge removes, and how a delete made offline reaches the server
+audit: none
+governs:
+  - capsule-library/src/lifecycle/organize/trash.rs
+  - capsule-sdk/src/albums/op_wire.rs
+  - capsule-cli/src/remote/held.rs
+  - capsule-server/src/gc
+---
+
+Deleting a photo is the one ordinary act that ends in destroyed bytes. It must be undoable for a while, finish everywhere in the end, and never happen because a clock was wrong, a message was late or a server decided to. This page is that contract.
+
+## Threat
+
+A server could purge early, to save space. A device clock could run ahead and expire the trash before its time. An old backup or a peer could bring back what the user destroyed. A delete made offline could reach the server before the photo it deletes, or after a restore.
+
+The deadline is therefore signed by the user's device, and only records that a chain of signatures orders can move an asset between states. **A signature cannot stop a hostile server from losing bytes, or from keeping them.** It makes an early loss provable ([](/design/transfer/durability/#proof-of-loss)). And a purge is not erasure from anyone who already copied the photo.
+
+## States
+
+```mermaid title="Deletion states"
+stateDiagram-v2
+  direction LR
+  [*] --> Live
+  Live --> Trashed: delete
+  Trashed --> Live: restore, before retention_until
+  Trashed --> Purged: purge (emptied, expired or immediate)
+  Purged --> [*]
+```
+
+| From    | Verb    | To      | Record                                                              | Refused when                                                             |
+| ------- | ------- | ------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| live    | delete  | trashed | a signed `delete` carrying `retention_until`                        | never; deleting a trashed asset again signs nothing and keeps its window |
+| trashed | restore | live    | a signed `trash-restore`                                            | it is `retention_until` or later                                         |
+| trashed | purge   | purged  | before `retention_until`, first a `delete` with a shorter retention | the asset is not in the trash                                            |
+
+:::rules[States]{complete}
+
+S1. Deletion belongs to the library. An app calls delete, restore, purge and list, holds no retention logic, and never writes the index row.
+
+S2. Live and trashed are derived from the asset's signed chain and never stored on their own, so rebuilding the index reproduces them. A delete that wrote only the index would never sync.
+
+S3. Purged is recorded only by this device's own purge, or on the evidence [](/design/sync/#deletes) names. Missing bytes are never evidence: a device that syncs metadata only holds none.
+
+S4. A hard delete happens only when the user empties the trash, the window closes, or the user asks for it at once. A purge never skips the trash.
+
+:::
+
+## Retention
+
+The server holds no keys, so the deadline travels in the part of the manifest it can read, and it enforces the deadline by its own trusted clock.
+
+:::rules[Retention window]{complete}
+
+T1. `retention_until` is signed into the `delete` manifest, in its server-visible envelope. Each delete states its own window, 30 days by default.
+
+T2 (planned #1620). An album's policy can set a longer default.
+
+T3. The server refuses a hard purge before `retention_until`, whatever its configuration, and never purges a delete that carries none.
+
+T4. Only a `trash-restore` or a signed `delete` with a shorter window changes when a purge is due.
+
+T5. A restore before `retention_until` recovers the asset and appends a record. The delete stays in the chain.
+
+T6. A restore the server accepts at or after `retention_until`, by its trusted clock, is refused `409 error.upload.retention_elapsed` and writes nothing, whether or not the purge has run.
+
+T7. A purged asset cannot be restored. A restore that meets a committed purge is refused as in T6 even if it was accepted in time, and one refused earlier leaves the asset in the trash until the purge.
+
+:::
+
+:::rules[Expiry on the device]{complete}
+
+E1. Every expiry and restore decision reads the `retention_until` of the latest `delete` record. A window that cannot be read never expires: a late purge loses nothing, and an early one can.
+
+E2. A device judges expiry only once a sync has drained the feed to its head, so a restore made elsewhere is applied first, and by the server's clock as that drain saw it, never its own. A clock running ahead would purge early, and the tombstone would then refuse a restore the server had accepted.
+
+E3. A device that cannot drain the feed, or has no server, does not purge on expiry. Its trash empties only when the user empties it.
+
+E4. A delete the server has not indexed never expires on the device, since no window is running for it. Only the user's own purge removes that asset.
+
+:::
+
+## Purging
+
+:::rules[Purge]{complete}
+
+P1. A purge before `retention_until` first appends the signed shorter-retention `delete`, so the server agrees that the purge is due.
+
+P2. A purge removes the original, the sidecar, every derivative and cache entry, and the index row with its stack memberships. The original goes first, so a failure part way leaves the asset in the trash and not its bytes behind a missing row.
+
+P3. The provenance chain stays and is the tombstone, with no second file. A kept chain headed by a `delete`, with no sidecar and no original, is a purge and survives an index rebuild. Any other head with a lost sidecar is damage.
+
+P4. The workspace reads its tombstones on open, refuses any backup or peer copy of those assets, and resends a purge record whose delivery failed.
+
+:::
+
+## Deleting Before the Upload Finished
+
+A photo can be deleted while it is still uploading, or before any device has uploaded it. No device should finish uploading a photo only so that its delete can follow.
+
+:::rules[Redaction]{complete}
+
+R1. Deleting an asset whose upload has not finished aborts this device's open sessions for it. While it is in the trash no tier of it is planned, and since each server's queue is rebuilt from the library it leaves all of them ([](/design/transfer/upload-client/#queueing-across-servers)). A restore puts it back. The command-line client does this.
+
+R2 (planned #1620). The native apps abort open sessions in the same way.
+
+R3. A device that learns of the delete over peering holds the asset trashed, so it uploads no create of it either.
+
+R4. Redaction never weakens what keeps data safe: the local original stays until custody of it is confirmed or the asset is purged.
+
+:::
+
+## Held Records
+
+The server never sees a lifecycle record for an asset it has not indexed. Until it has, the record waits in the asset's own chain, and travels to the user's other devices over peering.
+
+```mermaid title="Delivering what the server lacks"
+flowchart TB
+    drain["Drain the feed"]:::server --> listed{"Asset listed?"}
+    listed -->|no| hold["Hold"]:::store
+    listed -->|yes| diff["Records after<br/>the server's head"]:::client
+    diff --> late{"A restore of a delete<br/>whose window closed?"}
+    late -->|yes| hold
+    late -->|no| send["Send in chain order"]:::accent
+```
+
+:::rules[Held records]{complete}
+
+H1. A lifecycle record goes to the server only once the feed lists the asset, whichever device uploaded it. If the create never arrives, nothing after it does.
+
+H2. Every delivery compares the chain with the head a fresh drain names and sends exactly the records after it, in order. It sends from the provenance chain alone, so losing the upload queue, the delegation ledger or the index loses nothing, and no record is sent twice by two commands. The delegation ledger holds a copy only to know which assets wait for custody ([](/design/peering-delegation/)).
+
+H3. An upload carries only the `create`, whatever the chain holds. The records after it are held records, sent once the uploads are done and a fresh drain lists the create.
+
+H4. The create needs the exact metadata blob it binds, which cannot be sealed again. The first edit therefore keeps that blob beside the chain until the asset is purged. An asset edited before its first upload uploads the create with it.
+
+H4.1. When no copy of the blob exists, which happens to assets edited by older versions, the upload is refused before a byte is sent.
+
+H4.2. When the server already holds the create and the original, there is nothing to upload, so the push skips to the records after it.
+
+H5. A purge keeps the held records in its tombstone, and they are sent from there once the create is indexed. The server then purges by the re-issued window.
+
+H6. A restore made while its delete is held follows the delete in the same delivery.
+
+H7. A restore of a held delete whose window has passed is never sent, nor is that delete or anything after it. Whether it has passed is judged by the later of the device's clock and the latest server time the drain saw. The server then keeps the asset live, the library keeps every record, and a later delete of it never reaches the server either, because the chain is linked by hash.
+
+H8. Held delivery never loses a restore made before `retention_until` by the device's clock: the original stays in the library even when the records arrive too late to send.
+
+:::
+
+## Failure handling
+
+A session that is already finalizing when the delete aborts it completes, and the `delete` sent afterwards supersedes it. A redaction that fails is reported and the delete is still sent. A purge that fails part way is run again.
+
+## Validation
+
+- States: `capsule-library/src/lifecycle/organize/trash/tests.rs::a_delete_survives_a_rebuild_still_trashed_with_its_window`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_restore_at_or_after_retention_until_is_refused_and_writes_nothing`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_lost_sidecar_of_an_asset_that_was_not_purged_is_no_tombstone`.
+- Expiry: `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_judges_by_the_latest_changed_at_alone`, `capsule-library/src/lifecycle/organize/trash/tests.rs::a_retention_sweep_never_expires_a_held_delete`.
+- Purge: `capsule-library/src/lifecycle/organize/trash/tests.rs::an_early_purge_appends_the_signed_shorter_retention_reissue_first`, `capsule-library/src/lifecycle/organize/trash/tests.rs::an_older_backup_or_peer_copy_never_resurrects_a_purged_asset`.
+- Server: `capsule-server/src/gc/tests.rs::the_purge_honours_the_signed_retention_floor`, `capsule-server/src/gc/tests.rs::a_tombstone_with_no_signed_retention_is_never_purged`, `capsule-server/src/gc/tests.rs::a_restore_between_listing_and_purge_keeps_its_bytes`, `capsule-server/tests/ops.rs::a_restore_after_the_retention_window_is_refused`.
+- Redaction and held records: `capsule-cli/src/remote/tests.rs::a_delete_aborts_the_assets_open_upload_sessions_before_sending_the_delete`, `capsule-cli/src/remote/tests.rs::a_push_sends_a_purged_assets_held_records_from_its_tombstone`, `capsule-cli/src/remote/tests.rs::an_indexed_create_with_no_kept_blob_is_skipped_and_fails_once_unlisted`, `capsule-sdk/src/albums/op_wire/tests.rs::a_restore_undoing_a_held_delete_whose_window_closed_is_withheld`, `capsule-sdk/src/albums/op_wire/tests.rs::a_restore_is_judged_against_the_delete_it_undoes`.
+- Not tested: a power cut between the steps of a purge.
+
+## Gaps
+
+Deletion of a whole stack [#1482](https://github.com/Capsulsaurus/Capsule/issues/1482).

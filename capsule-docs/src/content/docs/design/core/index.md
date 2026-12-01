@@ -1,46 +1,50 @@
 ---
 title: Core
 description: "The stateless Rust every client shares: cryptography, metadata and media"
-audit:
-  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
-  date: 2026-12-01
-  digest: sha256:472af6dfe859b4c41a541ffbf26410f9133f96b92cc1c735565962176902d779
+audit: none
+governs:
+  - capsule-core/src/lib.rs
+  - capsule-core/Cargo.toml
+  - capsule-core/src/ambient.rs
+  - capsule-core/src/ambient/**
+  - capsule-core/src/constants.rs
 ---
 
-`capsule-core` is stateless and does no I/O of its own. Every client links it, and the server links it without its client features.
+`capsule-core` is the code that every client shares and that decides what is valid: cryptography, metadata and media. It opens no file, socket or database. Two things keep it from being a pure function: it draws randomness from the operating system, and an MLS group it holds changes as it processes commits. Persisting that state is the caller's work.
+
+Every client links it. The server links it without the MLS and media features, and uses its key-free checks, so that client and server cannot disagree about what a valid object is. The browser build links it without MLS, because the MLS provider does not target it.
 
 <!-- map:start -->
 
 ## Cryptography
 
-**Modules:** `capsule-core/crypto`, `capsule-core/cbor`, `capsule-core/ambient`, `capsule-core/constants`, `capsule-core/enrollment`, `capsule-core/cohort`, `capsule-core/drop`, `capsule-core/sharing`, `capsule-core/federation`, `capsule-core/backup`
-
-| Page                                            | Owns                                                         |
-| ----------------------------------------------- | ------------------------------------------------------------ |
-| [](/design/cryptography/)                       | Overview                                                     |
-| [](/design/cryptography/primitives/)            | Cryptographic primitives; Constructions; Version identifiers |
-| [](/design/cryptography/keys/)                  | Key hierarchy; Device coordination                           |
-| [](/design/cryptography/encryption/)            | Asset and metadata encryption                                |
-| [](/design/cryptography/mls/)                   | MLS membership; Ciphersuite binding                          |
-| [](/design/cryptography/provenance/)            | Provenance chains; Signed manifests                          |
-| [](/design/core/crypto/streaming-encryption/)   | Streaming payloads                                           |
-| [](/design/core/crypto/single-shot-encryption/) | Single-shot payloads                                         |
-| [](/design/core/crypto/envelopes/)              | Key envelopes                                                |
-| [](/design/core/crypto/signature-coverage/)     | Signature coverage                                           |
-| [](/design/core/crypto/owner-group-key/)        | Owner group key                                              |
-| [](/design/mls-resilience/)                     | MLS resilience                                               |
+| Page                                          | Owns                                                         |
+| --------------------------------------------- | ------------------------------------------------------------ |
+| [](/design/cryptography/)                     | Overview                                                     |
+| [](/design/cryptography/primitives/)          | Cryptographic primitives; Constructions; Version identifiers |
+| [](/design/cryptography/keys/)                | Key hierarchy; Account roots and recovery                    |
+| [](/design/cryptography/devices/)             | Device keys; Device directory; Safety codes                  |
+| [](/design/cryptography/album-keys/)          | Album keys; Key delivery; Rotation                           |
+| [](/design/cryptography/write-authorization/) | Write authorization                                          |
+| [](/design/cryptography/encryption/)          | Asset and metadata encryption                                |
+| [](/design/cryptography/mls/)                 | MLS membership; Ciphersuite binding                          |
+| [](/design/cryptography/comments/)            | Comments                                                     |
+| [](/design/cryptography/provenance/)          | Provenance chains; Signed manifests                          |
+| [](/design/core/crypto/envelopes/)            | Key envelopes                                                |
+| [](/design/core/crypto/payloads/)             | Payload inventory; Plaintext release                         |
+| [](/design/core/crypto/signature-coverage/)   | Signature coverage                                           |
+| [](/design/mls-resilience/)                   | MLS resilience                                               |
 
 ## Metadata
 
-**Modules:** `capsule-core/metadata`, `capsule-core/sidecar`, `capsule-core/domain`, `capsule-core/exif`, `capsule-core/culling`, `capsule-core/validation`, `capsule-core/import`, `capsule-core/client_build`
-
-| Page                  | Owns                                            |
-| --------------------- | ----------------------------------------------- |
-| [](/design/metadata/) | CRDTs; Identifiers; Geolocation; Sidecar schema |
+| Page                           | Owns                                            |
+| ------------------------------ | ----------------------------------------------- |
+| [](/design/metadata/)          | CRDTs; Identifiers; Geolocation; Sidecar schema |
+| [](/design/metadata/merge/)    | Merge rules; Register order                     |
+| [](/design/metadata/privacy/)  | Export stripping; Coarse location               |
+| [](/design/metadata/settings/) | Library settings document                       |
 
 ## Media
-
-**Modules:** `capsule-core/media`, `capsule-core/lqip`, `capsule-core/derivative_format`, `capsule-core/content_type`
 
 | Page                                          | Owns                                                  |
 | --------------------------------------------- | ----------------------------------------------------- |
@@ -50,11 +54,10 @@ audit:
 
 ## Intelligence & Alerts
 
-**Modules:** `capsule-core/ml`, `capsule-core/notify`
-
-| Page                       | Owns                                                                  |
-| -------------------------- | --------------------------------------------------------------------- |
-| [](/design/ai/)            | ML pipelines; Weight registry; Model identities; Embedding provenance |
-| [](/design/notifications/) | Alerts; Delivery; Wake tier                                           |
+| Page                            | Owns                                                 |
+| ------------------------------- | ---------------------------------------------------- |
+| [](/design/ai/)                 | ML pipelines; Model identities; Embedding provenance |
+| [](/design/ai-weight-registry/) | Weight registry; Project release keys                |
+| [](/design/notifications/)      | Alerts; Delivery; Wake tier                          |
 
 <!-- map:end -->

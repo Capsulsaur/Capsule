@@ -1,0 +1,136 @@
+---
+title: Server Operations
+description: The services a server requires, its clock, schema migrations, integrity scrub, and the bound on everything that grows
+audit: none
+governs:
+  - capsule-server/src/postgres
+  - capsule-server/src/store/sweep.rs
+  - capsule-server/src/scrub
+  - capsule-server/src/boot.rs
+  - capsule-server/src/health
+  - capsule-server/migration/src
+---
+
+A self-hosted server is run by someone who is not watching it. It must refuse to start when it would be unsafe, tell the operator what is wrong without guessing who is to blame, and not fill a disk by itself.
+
+## Failure it answers
+
+A database that is unreachable or at the wrong schema, a clock that jumped, bytes that rotted since anyone looked, and a table that grows without limit. Two limits matter. The deep scrub starts from the first blob on every run, so blobs past its budget are never re-read ([](#k5)). And nothing checks the server's clock yet ([](#ck3)).
+
+## Required Services
+
+Two systems are required: a blob store and PostgreSQL 18. PostgreSQL holds the durable index and every expiring record: upload sessions, sign-in sessions and ceremonies, rate counters, federation leases.
+
+:::rules[Services]{complete}
+
+S1. The server refuses to start without `DATABASE_URL` unless started with `--memory`, which binds every port to its in-memory adapter and warns on every start. It is a development profile, never a deployment mode.
+
+S2. Each state port has exactly two adapters, PostgreSQL and in-memory, held to one conformance suite. No other store backs a port.
+
+S3. Each expiring port keeps its own typed table, and a read treats a row at or past its expiry as absent, so deleting expired rows is housekeeping and never correctness. No generic expiry or compare-and-set layer is introduced.
+
+S4. There is no degraded mode. Sessions, revocation and every security budget fail closed, so an unreachable database is an outage: logged at `ERROR` and answered `503` with `Retry-After`, never a guess.
+
+:::
+
+Availability comes from PostgreSQL's own standby and failover, and from the blob root's storage, both outside Capsule.
+
+## Server Clock
+
+The server's clock is the trusted one. It stamps receipts and ledger entries and decides retention windows and expiry. A clock that jumps forward can close a retention window early.
+
+:::rules[Clock]{complete}
+
+CK1. No deadline crosses the wire as an instant; each is a duration judged on the server's clock. The host keeps that clock synchronized ([](/guides/self-hosting/#clock)).
+
+CK2. Receipts and ledger entries keep the clock's value. The server never invents a time to keep them monotonic, and durations it measures itself use the monotonic clock.
+
+CK3 (planned #1480). At boot, a clock more than five minutes behind the newest recorded receipt or entry refuses to start, naming both instants.
+
+CK4 (planned #1480). An operator acknowledges a recorded future instant by naming exactly that instant, once. The acknowledgement is logged and stored, and a value that is not the instant read is refused, so a setting left in place cannot hide a later fault.
+
+CK5 (planned #1480). A backward step of more than one second at runtime is logged at `ERROR` with its size.
+
+:::
+
+## Schema Migrations
+
+:::rules[Migrations]{complete}
+
+M1. `serve` never migrates. It refuses a schema behind the binary and names the migration command.
+
+M2. A schema ahead of the binary is tolerated for rolling deploys, so a destructive migration is split in two.
+
+M3. An applied migration is never edited. Each records a checksum of its source, and boot refuses a mismatch or a missing one.
+
+M4 (planned #1520). Concurrent migration runs are serialized.
+
+:::
+
+## Integrity Scrub
+
+The scrub compares the database with the blob store on a code path separate from every write, so one bug cannot hide another. It cannot know which side of a disagreement is wrong: a dangling reference looks the same whether the blob was lost or the row was written in error, and the two call for opposite actions.
+
+::source{file="capsule-server/src/scrub/mod.rs" symbol="Finding"}
+
+:::rules[Scrub]{complete}
+
+K1. The scrub is read-only. It classifies and reports with both sides' evidence and never adjudicates; repair stays with the collector, the rebuild or the operator.
+
+K2. Every committed reference resolves to a blob, except the original of an asset still awaiting it, and every blob is referenced by something the collector counts.
+
+K3. Each asset's chain walks back to a `create` through retained manifests, its head names a held provenance blob, and the facts PostgreSQL mirrors match the manifest. Signatures are the client's check.
+
+K4. Every owner ledger verifies against its anchor and every entry has its row ([](/design/filesystem/ledger/)). The scrub reads the anchor and never moves it.
+
+K5 (planned #1407). A deep pass re-hashes blobs under a byte budget and resumes from a durable position, so every blob is re-read at least every 30 days. Today every pass restarts at the first blob, and a blob larger than the budget is never read.
+
+K6 (planned #1370). A blob that fails its re-hash, or cannot be read, is quarantined and recorded lost, the one finding the scrub acts on. Today it is reported. An address already lost is reported with its age.
+
+K7 (planned #1598). The re-hash reads past the page cache, so it checks the disk rather than memory.
+
+K8. Debris and everything in quarantine are listed.
+
+K9 (planned #1598). The quarantine's count, bytes and oldest entry are reported on every run.
+
+K10. Every account's stored pulled quota total equals what its subscriptions derive. A drift is reported here and repaired by `rebuild --apply`.
+
+K11. Findings are logged structured, and a non-zero count is the exit signal.
+
+:::
+
+## Growth and Retention
+
+:::rules[Bounds]{complete}
+
+G1. Every table and directory that grows with traffic has a stated bound, in the page that owns the data.
+
+G2 (planned #1598). Rows that only answer a replayed lifecycle write (`applied_manifests`) are kept 30 days, and an older replay is answered from the chain. Nothing sweeps them today.
+
+:::
+
+| Store               | Grows with         | Bound                                                                               |
+| ------------------- | ------------------ | ----------------------------------------------------------------------------------- |
+| `blobs/`            | Finalized blobs    | Referenced blobs; the rest are collected                                            |
+| `ledger/`           | Every write        | Never rewritten; grows with the owner's lifetime writes and goes with the account   |
+| `custody_receipts`  | Blob finalizations | One row each                                                                        |
+| `applied_manifests` | Lifecycle writes   | G2                                                                                  |
+| `asset_superseded`  | Edits              | Until purge, or a checkpoint ([](/design/filesystem/server/#u3))                    |
+| `moderation_events` | Operator actions   | The account's lifetime, as evidence ([](/design/moderation/#the-moderation-record)) |
+| `activity_events`   | Account events     | Bounded by age and count ([](/design/activity-log/#retention))                      |
+| `quarantine/`       | Objects set aside  | [](/design/filesystem/server/#quarantine-retention)                                 |
+
+## Per-Blob Overhead
+
+By estimate, not measurement: a finalized blob costs about 4 KB for its receipt and about 7 KB for two signed ledger entries, because each carries a 3,309-byte ML-DSA-65 signature; plus a 16-byte tag per 65,520-byte chunk, about half a kilobyte of rows, and filesystem slack. Signed checkpoints ([](/design/filesystem/ledger/#l2)) are the saving that matters.
+
+## Validation
+
+- Services: `capsule-server/src/boot/tests.rs::a_durable_backend_without_a_database_url_refuses_by_name`, `capsule-server/src/boot/tests.rs::an_unmigrated_database_refuses_and_names_the_migration_command`.
+- Migrations: `capsule-server/src/postgres/tests.rs::an_edited_migration_is_drift_and_does_not_send_the_operator_to_migrate`, `capsule-server/src/postgres/tests.rs::an_ordinal_ahead_of_the_binary_is_not_fatal`.
+- Scrub: `capsule-server/src/boot/tests.rs::the_assembled_scrub_reports_the_drift_the_stores_quota_ledger_audits` and the corruption matrix in `capsule-server/src/scrub/tests.rs`.
+- Not tested: a clock that moves, and a disk that returns different bytes from its cache.
+
+## Gaps
+
+Clock [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480), scrub position [#1407](https://github.com/Capsulsaurus/Capsule/issues/1407), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), migration lock [#1520](https://github.com/Capsulsaurus/Capsule/issues/1520), one triage command [#1384](https://github.com/Capsulsaurus/Capsule/issues/1384), metrics [#1389](https://github.com/Capsulsaurus/Capsule/issues/1389).

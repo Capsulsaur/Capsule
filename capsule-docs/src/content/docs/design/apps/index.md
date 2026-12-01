@@ -2,15 +2,14 @@
 title: Clients
 description: What every client does, and what each platform changes
 audit: none
+governs: none # the pages below govern the code
 ---
 
-The CLI is the reference client. The apps share its logic through the SDK and differ only where a platform forces it.
+A client is where Capsule is open: it holds the keys, decrypts the photos and decides what to believe. The CLI is the reference client; the native apps' test jobs are disabled in CI. The apps share its logic through the SDK and are meant to differ only where a platform forces it. They wait for the core, and the pages marked tentative are proposals for them.
 
 <!-- map:start -->
 
 ## Client Standards
-
-**Modules:** `capsule-cli/cache`, `capsule-cli/camera_discovery`, `capsule-cli/camera_import`, `capsule-cli/camera_pairing`, `capsule-cli/cli`, `capsule-cli/client_build_wiring_tests`, `capsule-cli/cull`, `capsule-cli/db`, `capsule-cli/demo`, `capsule-cli/docs`, `capsule-cli/edit`, `capsule-cli/escrow_tests`, `capsule-cli/federation`, `capsule-cli/federation_report_tests`, `capsule-cli/i18n`, `capsule-cli/import_report`, `capsule-cli/import_run`, `capsule-cli/library_info_tests`, `capsule-cli/oidc`, `capsule-cli/oidc_login_tests`, `capsule-cli/peer`, `capsule-cli/peering_state`, `capsule-cli/reannounce`, `capsule-cli/remote`, `capsule-cli/repair`, `capsule-cli/restore`, `capsule-cli/server_info_tests`, `capsule-cli/session`, `capsule-cli/share`, `capsule-cli/show`, `capsule-cli/status`, `capsule-cli/stdin_secret_tests`, `capsule-cli/syncstore`, `capsule-cli/tui`, `capsule-cli/utils`, `capsule-cli/verify`
 
 | Page                                      | Owns                                        |
 | ----------------------------------------- | ------------------------------------------- |

@@ -18,6 +18,7 @@ import {
     releasedVersions,
     resolveRoute,
 } from './docs-version.mjs';
+import { splitLocale, TRANSLATIONS_PUBLISHED } from './locales.mjs';
 
 // Only what a static origin needs for content negotiation and caching: the
 // docs domain's cookies and credentials never leave it.
@@ -159,6 +160,10 @@ async function proxy(request, target, indexable, project, deps) {
 export async function handle({ request, env, next }, deps) {
     const url = new URL(request.url);
     if (url.hostname !== (env.DOCS_HOST || DOCS_HOST)) return next();
+
+    const { locale, path } = splitLocale(url.pathname);
+    if (locale !== undefined && !TRANSLATIONS_PUBLISHED)
+        return redirect(`${path}${url.search}`);
 
     const project = env.PAGES_PROJECT || undefined;
     const recorded = releasedVersions(deps.recorded);

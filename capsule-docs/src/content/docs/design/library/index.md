@@ -2,15 +2,18 @@
 title: Library
 description: "A client’s local state: the catalog, the files on disk, import and recovery"
 audit: none
+governs:
+  - capsule-library/src
+  - ptpip-rs/src
 ---
 
 `capsule-library` holds a client’s local state over the core: the catalog, the library on disk, import, export and organization. `ptpip-rs` reads cameras.
 
+The library is where Capsule meets the user’s own disk, and the photos on it are plaintext by design. Read [](/design/filesystem/client/) first for that layout and what protects it, then [](/design/filesystem/maintenance/) for how it survives a crash, and [](/design/backup-recovery/) for the ways back from a loss.
+
 <!-- map:start -->
 
 ## Local Storage
-
-**Modules:** `capsule-library/account`, `capsule-library/album_store`, `capsule-library/ambient`, `capsule-library/db`, `capsule-library/file_metadata`, `capsule-library/library`, `capsule-library/sidecar_io`, `capsule-library/signers`, `capsule-library/test_heap`, `capsule-library/utils`
 
 | Page                                | Owns                                               |
 | ----------------------------------- | -------------------------------------------------- |
@@ -21,8 +24,6 @@ audit: none
 
 ## Import & Export
 
-**Modules:** `capsule-library/import`, `capsule-library/exif`, `ptpip-rs/codec`, `ptpip-rs/dataset`, `ptpip-rs/error`, `ptpip-rs/packet`, `ptpip-rs/ptp`, `ptpip-rs/session`, `ptpip-rs/tcp`, `ptpip-rs/testkit`, `ptpip-rs/vendor`
-
 | Page                              | Owns                             |
 | --------------------------------- | -------------------------------- |
 | [](/design/import/)               | Overview                         |
@@ -32,15 +33,15 @@ audit: none
 
 ## Organization & Recovery
 
-**Modules:** `capsule-library/lifecycle`
-
 | Page                                          | Owns                                     |
 | --------------------------------------------- | ---------------------------------------- |
 | [](/design/backup-recovery/)                  | Backup container; Escrow; Recovery paths |
-| [](/design/organization/)                     | Stacking; Trash retention                |
+| [](/design/organization/)                     | Stacking                                 |
+| [](/design/organization/deletion/)            | Trash retention                          |
+| [](/design/organization/smart-albums/)        | Smart-album predicate                    |
 | [](/design/search/)                           | Search grammar; Search index             |
 | [](/design/library/lifecycle/search-quality/) | Search success metrics                   |
-| [](/design/places/)                           | Places; Map clustering; Geocoding        |
+| [](/design/places/)                           | Places; Map clustering; Place names      |
 | [](/design/people/)                           | Face clustering; People corrections      |
 | [](/design/memories/)                         | Memory generators; Memory state          |
 

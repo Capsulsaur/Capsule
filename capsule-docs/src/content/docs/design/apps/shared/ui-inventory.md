@@ -3,64 +3,51 @@ title: UI Inventory
 description: Every UI element a complete Capsule client has, what backs it, which platforms carry it and how a client claims parity
 maturity: tentative
 audit: none
+governs:
+  - capsule-docs/src/lib/ui-inventory.mjs
+  - capsule-docs/src/lib/ui-inventory-table.mjs
+  - capsule-cli/cli-surface.json
+  - capsule-sdk/bindings-surface.json
 ---
 
-The list of functions a complete client offers. It fixes what exists, not how it looks.
+A client that silently lacks a function looks complete. One that draws it over mock data looks finished. This inventory is the list of functions a complete client offers, so that parity is counted and not felt. It fixes what exists, not how it looks, and the apps it describes wait for the core.
 
-| Question       | Answer                                                                                                                                                                                                   |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where it lives | `capsule-docs/src/lib/ui-inventory.mjs`; the tables below are generated from it                                                                                                                          |
-| Public surface | `UI_AREAS`, `UI_ELEMENTS`                                                                                                                                                                                |
-| Defers to      | Client duties [](/design/clients/#client-standards), OS surfaces [](/design/platform-integrations/), inspection [](/design/apps/shared/inspection-tools/), devices [](/design/apps/shared/client-floor/) |
-| Validated by   | Unit checks, planned: [](#validation)                                                                                                                                                                    |
+## Failure it answers
 
-## What a Row Means
+A key ceremony, a custody receipt or a quarantine that exists in the core and on no screen protects nobody. The inventory makes such a gap a row.
 
-| Field       | Rule                                                                                                                                                              |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`        | Stable, kebab-case, never reused. Accessibility ids and parity reports use it.                                                                                    |
-| `kind`      | widget, button, panel, page or flow. A platform may use another container when the function is unchanged.                                                         |
-| `backedBy`  | The existing Rust path that owns the logic, or `planned`. A path proves that the module exists, not that the row is complete.                                     |
-| `platforms` | The target per platform: full, subset or none. Never a claim that it ships.                                                                                       |
-| `milestone` | First release that must carry it: `mvp` (CLI and core), `macos`, `v1` (iOS, then Android), `later`. A platform not yet released owes it at its own first release. |
-| `status`    | Across all clients, checked against code; see below.                                                                                                              |
+## Design
 
-| Status    | Test                                                                                                    |
-| --------- | ------------------------------------------------------------------------------------------------------- |
-| `built`   | At least one client performs the row end to end, with no mock behind it                                 |
-| `partial` | Some of it runs, or the module exists with no complete client path, or the screen exists over mock data |
-| `planned` | Neither a client path nor more than supporting code exists                                              |
+The data is `capsule-docs/src/lib/ui-inventory.mjs`, and the tables below are generated from it.
 
-## Claiming Parity
+| Field       | Meaning                                                                                                                                                    |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `backedBy`  | The Rust path that owns the logic, or `planned`. A path shows that the module exists, not that the row is complete                                         |
+| `platforms` | The target per platform: full, subset or none. Never a claim that it ships                                                                                 |
+| `milestone` | The first release that must carry it: `mvp` (CLI and core), `macos`, `v1` (iOS, then Android) or `later`. The order is [](/design/clients/#platform-tiers) |
+| `status`    | `built`: a client performs it end to end with no mock behind it. `partial`: some of it runs. `planned`: no more than supporting code                       |
 
-Release order: core and server, CLI, macOS, iOS, Android.
+:::rules[Rows]{complete}
 
-1. A client claims parity **for a milestone**, with a report naming every row due and the test that drives it.
-2. A `full` row passes the checks of [](/design/clients/#platform-parity). A `subset` row names the functions it carries.
-3. A row backed by mock data is absent from the report.
-4. A row with logic reimplemented outside Rust fails.
-5. The CLI carries a row as a `--json` subcommand where it is a function. `subset` on the CLI means data without drawing. `none` needs a display, pointer or OS surface.
-6. Moving `full` to `subset` or `none` needs the platform's reason in the pull request.
+R1. An id is stable and never reused. Accessibility ids and parity reports use it.
 
-## Subset Rules
+R2. A function that is removed loses its row. A row is not kept for history.
 
-| Client | Carries                                                                        | Never carries                                                               |
-| ------ | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
-| Web    | Viewing, share links, guest drops, sign-in, read-only account facts            | Library writes, device keys, offline mode ([](/design/clients/#web-client)) |
-| tvOS   | Viewing, video, albums, collections, opening a share link, remote-only control | Import, editing, deletion, key management                                   |
+R3. A change that adds a function a user can reach adds a row or names the one it serves, in the same pull request. It is reached from the CLI first.
 
-tvOS has no target in the tree. Its rows are a proposal.
+:::
 
-## Adding a Surface
+:::rules[Claiming parity]{complete planned="#1617"}
 
-A change that adds a user-reachable SDK, library or FFI function MUST, in the same pull request:
+P1. A client claims parity for a milestone, with a report naming every row due and the test that drives it. A row over mock data is absent from the report, and a row whose logic is written again outside Rust fails.
 
-1. add a row, or name the existing row it serves;
-2. set `backedBy` to the path and `status` to what now runs;
-3. reach it from the CLI first ([](/development/testing/));
-4. file the native rows for their milestones.
+P2. A `full` row passes [](/design/clients/#platform-parity), and a `subset` row names what it carries. Lowering a row needs the platform's reason in the pull request.
 
-Removing a function removes its row. A row is never kept for history.
+P3. The CLI carries a row as a `--json` subcommand where it is a function. There, `subset` means data without drawing.
+
+P4. The web never carries library writes, device keys or an offline mode ([](/design/clients/#web-client)). tvOS never carries import, editing, deletion or keys, and opens share links only. It has no target in the tree.
+
+:::
 
 ## Elements
 
@@ -359,13 +346,8 @@ Removing a function removes its row. A row is never kept for history.
 
 ## Validation
 
-- **Data (unit, planned).** Ids are unique, every value is in its closed set, and every `backedBy` path resolves.
-- **Tables (unit, planned).** The tables equal the data.
-- **Surface (unit, planned).** Every exported FFI function and every CLI subcommand is named by a row or an allowlist entry with a reason.
-- **Parity (per client, planned).** The report covers every row due at the milestone.
+`capsule-docs/src/lib/ui-inventory.test.mjs` checks that ids are unique, that every value is in its set, and that the tables equal the data. Nothing checks that a `backedBy` path resolves, that every exported function and subcommand has a row, or a parity report.
 
-## Open Decisions
+## Gaps
 
-- Whether the surface check gates on FFI exports alone or on FFI exports and CLI subcommands.
-- Decided: tvOS opens share links only and holds no device keys.
-- Whether [](/design/clients/#platform-tiers) adopts the release order above.
+Whether the surface check covers FFI exports alone or subcommands too is open ([#1576](https://github.com/Capsulsaurus/Capsule/issues/1576)).

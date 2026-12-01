@@ -1,34 +1,81 @@
 ---
 title: Local Gallery
-description: The owner contract for offline-first native clients — every native app is a complete local gallery with no server
+description: What every native app does with no server, and what protects its photos on the device
 audit: none
+governs:
+  - capsule-library/src/library/auth_gate.rs
+  - capsule-library/src/library
+  - capsule-library/src/lifecycle/open.rs
 ---
 
-Every native app is a **complete local gallery first** and a synced client second. Mechanisms live in [](/design/filesystem/client/) and [](/design/clients/); this page owns the requirements.
+A photo library that stops working when a server does is not the user's. Every native app is a **complete local gallery first** and a synced client second. The layout is [](/design/filesystem/client/) and the app behaviour [](/design/clients/); this page owns the requirements.
+
+## Threat
+
+The library on the device is plaintext, protected by the operating system alone ([](/design/filesystem/client/#threat)). **A rooted or jailbroken device, an unencrypted desktop disk, or another process running as the user defeats that protection.** The gate on Hidden and Recently Deleted stops a person holding an unlocked phone. It is not a cryptographic boundary: the same files are on disk.
 
 ## Functional Requirements
 
-- **FR1** — Browse, search, view locally-held assets and organize with zero connectivity; none has a server dependency.
-- **FR2** — Never signing in is a valid mode: import, organize, search, export.
-- **FR3** — Import ([](/design/import/pipeline/)) is local; streaming import ([](/design/import/pipeline/#import-upload-streaming-mode)) is the one server-requiring exception.
-- **FR4** — An unavailable remote representation degrades along the fetch ladder ([](/design/transfer/download/#tiered-on-demand-fetch)); no offline condition removes an asset, album, or index entry.
-- **FR5** — A damaged index rebuilds from local sidecars ([](/design/filesystem/maintenance/)) without network.
-- **FR6** — An asset's info page is complete with only its thumbnail on the device and no network. Every row comes from the sidecar and the catalog ([](/design/clients/#asset-info-page)).
-- **FR7** — Going offline or onto a metered path never blocks a local action. Network work the path holds waits visibly and resumes by itself ([](/design/networking/#admission-and-priority)), and only work the user started can raise a prompt.
+:::rules[Works without a server]{complete}
+
+FR1. Browsing, viewing locally held assets and organizing need no connectivity and have no server dependency.
+
+FR2 (planned #1381, #1382). Never signing in is a valid mode, with import, organizing, search and export. Import and organizing work today.
+
+FR3. Import is local ([](/design/import/pipeline/)). Streaming import is the one exception, because it releases originals on a server's custody.
+
+FR4. An unavailable remote representation degrades along the fetch ladder ([](/design/transfer/download/#fallback-ladder)). No offline condition removes an asset, an album or an index entry.
+
+FR5. A damaged index rebuilds from local sidecars with no network ([](/design/filesystem/maintenance/#repair)).
+
+FR6 (planned #1446). An asset's info page is complete with only its thumbnail on the device and no network: every row comes from the sidecar and the catalog ([](/design/clients/#asset-info-page)).
+
+FR7 (planned #1458). Going offline or onto a metered path never blocks a local action. Work the path holds waits visibly and resumes by itself, and only work the user started can raise a prompt ([](/design/networking/#admission-and-priority)).
+
+:::
 
 ## Security Requirements
 
-- **SR1** — The Recently Deleted and Hidden views require fresh local authentication (biometric, else credential) with a short per-view grace window. This is UX protection, not a cryptographic boundary.
-- **SR2** — At rest, mobile relies on the app sandbox plus file-based encryption, and desktop on OS user permissions and full-disk encryption only. A rooted device voids the sandbox guarantee.
-- **SR3** — Decoded previews, caches and temp files stay inside the app-private library root ([](/design/filesystem/client/#mobile-clients)); export applies the privacy strip ([](/design/metadata/#privacy-on-export)).
+```mermaid title="Opening a gated view"
+flowchart LR
+    open["Open Hidden or<br/>Recently Deleted"]:::client --> grant{"Fresh grant for<br/>this view?"}:::accent
+    grant -->|yes| show["Show"]:::client
+    grant -->|no| auth["Biometric, else<br/>credential"]:::store
+    auth -->|passes| show
+    auth -->|fails| locked["Stay locked"]:::store
+```
+
+:::rules[On the device]{complete}
+
+SR1. Recently Deleted and Hidden need fresh local authentication, biometric or else the credential, with a short grace window per view. Locking revokes every grant.
+
+SR2. At rest, mobile relies on the app sandbox and file-based encryption, and desktop on user permissions and full-disk encryption only.
+
+SR3. Decoded previews, caches and temporary files stay inside the app's private library root ([](/design/filesystem/client/#mobile-clients)), and an export, once built ([#1382](https://github.com/Capsulsaurus/Capsule/issues/1382)), applies the privacy strip ([](/design/metadata/#privacy-on-export)).
+
+:::
 
 ## Non-Functional Requirements
 
-- **NFR1** — Gallery read paths attempt zero network I/O, tested with a socket-refusing harness.
-- **NFR2** — An airplane-mode, never-enrolled import → browse → search → organize → export run is part of the [E2E surface](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-e2e/src/lib.rs).
-- **NFR3** — Offline cold start takes the online code path, with no blocking connectivity probe.
-- **NFR4** — Every input responds within one frame and local edits apply within 100 ms, per [](/design/clients/#responsiveness).
+:::rules[Offline speed]{complete}
+
+NFR1. Gallery read paths attempt no network I/O. They live in a crate whose dependency graph has no network client, which a test asserts.
+
+NFR2 (planned #1613). An end-to-end case runs import, browse, search, organize and export in airplane mode on a library that never enrolled.
+
+NFR3 (planned #1613). An offline cold start takes the online code path, with no blocking connectivity probe.
+
+NFR4 (planned #1487). Every input responds within one frame and a local edit applies within 100 ms ([](/design/clients/#responsiveness)).
+
+:::
 
 ## Validation
 
-- **V1.** Unit tests cover the gated-view policy and cache placement; smoke tests cover NFR1, FR2, FR5 and FR6 offline.
+- Gate: `capsule-library/src/library/auth_gate/tests.rs::grants_are_per_view_independent`, `capsule-library/src/library/auth_gate/tests.rs::gated_hidden_query_refuses_without_grant_and_serves_with_one`, `capsule-library/src/library/auth_gate/tests.rs::lock_revokes_every_grant`.
+- Rebuild: `capsule-library/src/library/rebuild/tests.rs::signed_rebuild_is_idempotent`.
+- Placement and network: `capsule-library/tests/local_gallery_security.rs::every_paths_module_output_stays_under_the_library_root`, `capsule-library/tests/local_gallery_security.rs::capsule_library_has_no_network_dependency_by_construction`.
+- Not tested: the offline requirements end to end.
+
+## Gaps
+
+Search [#1381](https://github.com/Capsulsaurus/Capsule/issues/1381), export [#1382](https://github.com/Capsulsaurus/Capsule/issues/1382), info projection [#1446](https://github.com/Capsulsaurus/Capsule/issues/1446), admission [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458), responsiveness [#1487](https://github.com/Capsulsaurus/Capsule/issues/1487).

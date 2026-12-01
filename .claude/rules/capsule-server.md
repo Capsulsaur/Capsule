@@ -15,37 +15,12 @@ paths:
 
 ## Docs
 
-Follow, everywhere in the crate:
+Follow:
 
-- [API practices](../../capsule-docs/src/content/docs/development/api-practices.md) — layering and store conventions.
-- [Networking](../../capsule-docs/src/content/docs/design/networking.md) — problem details and retry classes (`problem*`, `openapi/`).
-- [Threat model — Validation](../../capsule-docs/src/content/docs/design/threat-model/validation.md) — server refuse-by-default checklist (`negotiation.rs`, `upload/`, `membership/`).
-
-Follow, by module (`capsule-server/src/…`, with its `routes/` handlers):
-
-| Module | Doc |
-| --- | --- |
-| `upload/`, `limits` | [Transfer](../../capsule-docs/src/content/docs/design/transfer/index.md), [Upload](../../capsule-docs/src/content/docs/design/transfer/upload.md) |
-| `serve/`, `membership/` | [Download](../../capsule-docs/src/content/docs/design/transfer/download.md) |
-| `verify/`, `attestation/` | [Durability](../../capsule-docs/src/content/docs/design/transfer/durability.md) |
-| `blob/`, `store/`, `ledger/`, `index/`, `postgres/`, `gc/`, and the `capsule-server/migration/` crate | [Filesystem — Server](../../capsule-docs/src/content/docs/design/filesystem/server.md) |
-| `scrub/`, `cli.rs` | [Filesystem — Maintenance](../../capsule-docs/src/content/docs/design/filesystem/maintenance.md), [Network resilience — Transport Security](../../capsule-docs/src/content/docs/design/networking.md#transport-security) |
-| `health/` | [Self-hosting — Container image](../../capsule-docs/src/content/docs/guides/self-hosting.md#container-image) |
-| `auth/`, `discovery/`, `config`, routes `auth`, `sessions`, `totp`, `oidc`, `profile`, `well_known` | [Authentication](../../capsule-docs/src/content/docs/design/authentication.md); `discovery/` also [Schema rules](../../capsule-docs/src/content/docs/design/threat-model/schema-rules.md) |
-| `routes/ops.rs` | [Authorization](../../capsule-docs/src/content/docs/design/authorization.md) |
-| `enrollment/` | [Device enrollment](../../capsule-docs/src/content/docs/design/device-enrollment.md) |
-| `counter/` (attempt and rate budgets for auth, share, drop, enrollment and federation pulls) | [Device enrollment](../../capsule-docs/src/content/docs/design/device-enrollment.md), [Federation](../../capsule-docs/src/content/docs/design/federation.md) |
-| `sync/` | [Sync](../../capsule-docs/src/content/docs/design/sync.md) |
-| `federation/`, routes `federation`, `hints`, `subscriptions` | [Federation](../../capsule-docs/src/content/docs/design/federation.md) |
-| `moderation/` | [Moderation](../../capsule-docs/src/content/docs/design/moderation.md) |
-| `activity/` | [Activity log](../../capsule-docs/src/content/docs/design/activity-log.md) |
-| `quota/` | [Quota](../../capsule-docs/src/content/docs/design/quota.md) |
-| `share/` | [Share links](../../capsule-docs/src/content/docs/design/share-links.md) |
-| `drop/` | [Web upload](../../capsule-docs/src/content/docs/design/web-upload.md) |
-| `escrow/` | [Backup and recovery](../../capsule-docs/src/content/docs/design/backup-recovery.md) |
-| `album/` | [Organization](../../capsule-docs/src/content/docs/design/organization.md) |
-| `routes/roster.rs` | [MLS](../../capsule-docs/src/content/docs/design/cryptography/mls.md) |
-| `routes/upgrade.rs` | [Versioning](../../capsule-docs/src/content/docs/design/versioning.md) |
+- The pages `mise run docs-for -- <changed files>` prints. It reads each page's `governs` list, so nothing here repeats it.
+- [API practices](../../capsule-docs/src/content/docs/development/api-practices.md) — layering and store conventions, everywhere in the crate.
+- [Threat model — Validation](../../capsule-docs/src/content/docs/design/threat-model/validation.md) — the server's refuse-by-default checklist.
+- [Self-hosting — Container image](../../capsule-docs/src/content/docs/guides/self-hosting.md#container-image) — `health/` and the image.
 
 Keep current:
 

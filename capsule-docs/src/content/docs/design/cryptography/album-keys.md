@@ -1,0 +1,166 @@
+---
+title: Album Keys
+description: Where an album's keys come from, who holds them, how a member is handed the ones it cannot compute, and how they rotate
+audit: none
+governs:
+  - capsule-core/src/crypto/keys/album.rs
+  - capsule-core/src/crypto/keys/album/**
+  - capsule-core/src/crypto/keys/albumstore.rs
+  - capsule-core/src/crypto/keys/albumstore/**
+  - capsule-core/src/crypto/authority/openmls_authority/messages.rs
+  - capsule-library/src/lifecycle/album.rs
+---
+
+An album is shared by people who join and leave. Each must open the photos they are entitled to, and only some may add photos. A server that carries every message must not be able to read, or to hand a member a key of its choosing.
+
+## Threat
+
+The server delivers messages and may forge, reorder or withhold them. A reader wants to write. A removed member wants the next photo. A current member, who can send messages to the whole group, wants others to adopt a key only it knows. Three limits:
+
+- **Production albums are not MLS groups.** Their owner draws each AMK at random and attests it in a signed ledger. Every rule below marked [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359) is built and tested in the core and used by no client.
+- **In the MLS code, a reader receives the write key** and any member's key delivery is believed ([#1360](https://github.com/Capsulsaurus/Capsule/issues/1360)). MLS albums must not be wired before this is closed.
+- **A removed member keeps what it had.** AMKs are stored for as long as the photos are.
+
+## Album Master Keys (AMKs)
+
+Reading and writing use different material, so that being able to see an album never implies being able to change it.
+
+| Material                                           | Comes from                                                       | Held by      | Used to                     |
+| -------------------------------------------------- | ---------------------------------------------------------------- | ------------ | --------------------------- |
+| **AMK**, 32 bytes per epoch                        | The epoch ([](#where-an-amk-comes-from))                         | Every member | Read                        |
+| **Write-tier key**, a hybrid signing key per epoch | Drawn at random by whoever opens the epoch, public half attested | Writers      | Sign manifests              |
+| **Admin authority**                                | The owner's devices                                              | The owner    | Change membership and roles |
+
+:::rules[Album keys]{complete}
+
+A1. An AMK and a write-tier key belong to one epoch, and opening an epoch makes both at once.
+
+A2. A write-tier private half is random. No group secret yields it, so a member who was not given it can verify and cannot sign.
+
+A3 (planned #1359). An album has one MLS group, whose members are the devices of the users in its roster ([](/design/authorization/#album-membership-on-the-server)). `amk_version` is the MLS epoch plus one.
+
+A4. An album without a group has an **admin-tier key** that signs its epoch ledger. Only the owner's devices and the owner's album escrow hold it.
+
+:::
+
+## Where an AMK Comes From
+
+An album without a group draws each AMK from the system's generator. In a group the AMK comes from MLS itself, so that nobody can hand anybody a different one:
+
+```text
+AMK = MLS-Exporter("capsule amk v1", context = album_id, 32)      # RFC 9420, section 8.5
+```
+
+Every member at an epoch computes the same value from a key schedule they all authenticated. A removed member never sees the secret it comes from. MLS deletes that secret as the group moves on, so the AMK is written down the moment it is computed.
+
+:::rules[Exporting]{complete planned="#1359"}
+
+E1. A member exports an epoch's AMK when it processes the commit that opens the epoch, or joins at it. It never exports or derives it again, and the backup path reads stored AMKs only.
+
+E2. The AMK is in the album keystore and the album escrow ([](/design/backup-recovery/#album-key-escrow)) before any blob is sealed under it.
+
+E3. The album id is the exporter's context, so two albums never export the same key.
+
+:::
+
+## Key Delivery and Who May Send It
+
+A joiner cannot compute an earlier epoch's AMK, and no member can compute a write-tier private half. They travel as MLS application messages, encrypted to the group. MLS proves which member sent a message. It does not say whether that member was entitled to, and any member can send anything. So the receiver checks the sender.
+
+```mermaid title="Delivering keys to a joiner (planned)"
+sequenceDiagram
+    participant C as Committer
+    participant J as Joiner
+    participant M as Another member
+    C->>J: Welcome, whose GroupInfo C signed
+    J->>J: export this epoch's AMK
+    C->>J: earlier AMKs and public write keys
+    J->>J: sender is the signer of my Welcome
+    C->>J: write key, sealed to J's leaf, if J is a writer
+    J->>J: private half derives the attested public half
+    M->>J: history bundle
+    J->>J: sender is not the committer, refuse and show
+```
+
+| Message                 | Accepted only from                                                     | Receiver checks                                                                                                                                     |
+| ----------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AlbumKeyDistribution`  | Any member                                                             | The bytes equal the receiver's own export. It is a receipt and carries no authority                                                                 |
+| `WriteTierDistribution` | The leaf that committed the epoch                                      | The private half derives the public half the commit attested. A joiner takes the attestation from its Welcome, whose GroupInfo the committer signed |
+| `AlbumHistoryBundle`    | The leaf that added the receiver, which signed its Welcome's GroupInfo | Entries are strictly below the receiver's ceiling and within the album's history policy                                                             |
+
+:::rules[Delivery]{complete}
+
+M1 (planned #1360). A receiver checks each delivery's sender leaf against the table. A mismatch is refused and shown.
+
+M2 (planned #1360). The first valid delivery wins. A second one for an epoch already held, with other bytes, is refused and shown as a key divergence, and never overwrites.
+
+M3 (planned #1357). A delivered AMK of an earlier epoch is also checked by the key commitment of the first blob opened under it. A forged one shows as a wrong key and not as a misread.
+
+M4 (planned #1360). A write-tier private half never travels where a member who is not a writer can read it. The committer seals it to each writer device's leaf encryption key.
+
+M5 (planned #1505). The group context commits to the whole key history, and a joiner recomputes it over the bundle it was handed and refuses a mismatch.
+
+:::
+
+The seal of M4 is MLS's own labelled encryption, under the suite's X-Wing HPKE, carried as one application message for all writers of the epoch:
+
+```text
+EncryptWithLabel(leaf_encryption_key, "capsule write-tier v1", album_id || amk_version, write_tier_private)
+```
+
+MLS prefixes the label with `MLS 1.0` and a space and uses it for nothing else, so a sealed write key cannot be replayed as a path secret or a Welcome secret, nor the reverse. Today the private half goes to the whole group in one message, because the code's writer set is every member.
+
+## Who May Commit
+
+Whoever opens an epoch draws its write-tier key, so being allowed to commit is being allowed to write.
+
+:::rules[Committers]{complete planned="#1476"}
+
+C1. Members refuse a commit unless its leaf is bound ([](/design/cryptography/mls/#identity-binding)) to the album's owner, or to a writer whose commit only adds or removes the writer's own leaves or updates its own leaf.
+
+C2. Role changes, and adding or removing another user, are the owner's alone. A reader's change to its own devices is a proposal that an owner or writer commits.
+
+C3. The owner's commits carry the role map in a group-context extension. Members judge a committer by that and never by the server, whose owner-signed roster mirrors it.
+
+:::
+
+## Rotation
+
+:::rules[Rotation]{complete}
+
+R1. A new epoch draws a new write-tier key and a new AMK. Assets of earlier epochs are not sealed again and stay readable under their own AMK.
+
+R2. An AMK already held is never overwritten by a later merge of key material.
+
+R3 (planned #1359). Adding or removing a member, changing a role, and adding or removing a device each open a new epoch.
+
+R4 (planned #1585). An album also rotates on a schedule, 30 days by default.
+
+:::
+
+In an album without a group, the owner's device attests the new epoch under the admin key, and rotation is available to that device alone.
+
+## Failure Handling
+
+| Failure                                             | Outcome                                                                               |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| A delivery disagrees with the receiver's own export | Refused                                                                               |
+| Two devices hold different keys for one epoch       | Neither escrow replaces the other. Both are kept and the divergence is reported       |
+| An escrow was served under another album's id       | Refused by name                                                                       |
+| An escrow does not open                             | Left alone: replacing what cannot be read could destroy epochs this device cannot see |
+| An AMK has not arrived                              | The asset is _pending_ ([](/design/cryptography/write-authorization/#three-outcomes)) |
+
+## Validation
+
+- Exporter: `capsule-core/src/crypto/authority/openmls_authority/tests.rs::amk_export_is_deterministic_and_advances_with_epoch`, `different_albums_export_different_amks`, `removed_member_cannot_obtain_subsequent_amks`.
+- Write key: the same file's `write_tier_signing_requires_explicit_distribution` and `write_tier_distribution_must_match_the_chain_attestation`.
+- Escrow: `capsule-core/src/crypto/keys/albumstore/tests.rs::an_album_key_escrow_refuses_the_wrong_key_the_wrong_kind_and_the_wrong_album`, `merge_amks_adds_missing_epochs_and_never_overwrites_a_held_one`; `capsule-library/src/lifecycle/album/tests.rs::a_device_behind_or_diverged_from_the_escrow_never_shrinks_it`.
+
+Not tested, because unbuilt: the sender checks of M1, a reader in the group (M4), and committer roles.
+
+## Gaps
+
+- [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): albums on MLS.
+- [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360): sender checks and per-writer sealing.
+- [#1476](https://github.com/Capsulsaurus/Capsule/issues/1476): roles in the group context.
+- [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): the key-history commitment ([ADR-0036](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0036-closing-an-epoch-fixes-what-it-admitted.md)).

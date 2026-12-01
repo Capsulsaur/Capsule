@@ -1,18 +1,36 @@
 ---
 title: Import Pipeline
-description: How Capsule scans, plans, and executes a local import on a single device
+description: How a folder, an export or a camera becomes signed assets in a library, and how a small device does it without room for the whole import
 audit: none
+governs:
+  - capsule-library/src/import/mod.rs
+  - capsule-library/src/import/scanner.rs
+  - capsule-library/src/import/planner.rs
+  - capsule-library/src/import/executor.rs
+  - capsule-library/src/import/streaming.rs
+  - capsule-library/src/import/enrichment.rs
+  - capsule-library/src/import/importers
+  - capsule-library/src/lifecycle/import.rs
+  - capsule-library/src/library/space.rs
+  - capsule-core/src/import
+  - capsule-cli/src/import_run.rs
 ---
 
-- **G1.** The import pipeline runs entirely client-side in `capsule-library::import`, over the pure grouping, scope and upload-policy half in `capsule-core::import`.
-- **G2.** No server is contacted until bytes are handed to the upload protocol ([](/design/transfer/upload/)).
-- **G3.** Every import is **deterministic**, **idempotent** and resumable by _import id_. The planner is pure.
+Import takes files someone else arranged, a folder, a card, another service's export, and makes them signed, encrypted assets in one library. It runs entirely on the device. A server is involved only when the bytes are uploaded ([](/design/transfer/upload/)).
 
-```mermaid title="Import pipeline stages"
+## Failure it answers
+
+An import can lose a photo in quiet ways. It can skip a format it does not know, stop half way and not resume, or delete a source it only believed was copied. It can fill the disk. And it can write another service's guess over what the camera recorded.
+
+So planning is separate from execution, a plan can be derived again after any interruption, every file is either imported or reported, and releasing a source is a separate act with its own gate. **Imported files are untrusted input.** They are kept byte for byte, and what decodes them is bounded ([](/design/clients/#sandboxed-decoder)).
+
+## Pipeline Stages
+
+```mermaid title="Import pipeline"
 flowchart TB
     initiate["Initiate"]:::client
-    scan["Scan & Extract"]:::client
-    plan["Plan & Confirm"]:::accent
+    scan["Scan and extract"]:::client
+    plan["Plan and confirm"]:::accent
     execute["Execute"]:::client
     upload["Upload protocol"]:::server
     initiate --> scan
@@ -21,79 +39,117 @@ flowchart TB
     execute -->|hand off blobs| upload
 ```
 
-## Pipeline Stages
-
-### Initiate
-
-- **I1.** Manually, when the user picks files or directories (flat or DCIM-style), or automatically, when a platform watches directories for new media.
-
 ### Scan & Extract
 
-- **S1.** Files are walked and their metadata ([](/design/metadata/)) extracted, and an unsupported format is rejected here, before confirmation.
-- **S2. Motion photos.** A still carrying an embedded clip (the `MotionPhoto`/`MicroVideo` XMP container, or a trailing video after the image's end marker) is imported byte-exact as one original. Its clip is also extracted, as a second asset whose bytes are a pure slice of the original, and the two are stacked as a Live Photo ([](/design/organization/#stack-types)).
-- **S3.** Detection comes from Rawshift through `capsule-core::media`.
-- **S4. Edited copies.** An edited file the platform links to its original, or a `-edited`/`_edited` sibling with the same capture time, is stacked over the original ([](/design/organization/#stack-types)).
-- **S5. Trust.** The server independently enforces a closed `content_type` set at session creation, and received bytes are decoded only in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)).
+:::rules[Scanning]{complete}
+
+S1. A file is walked, grouped with its companions and becomes a candidate whatever its format. Only operating-system folder metadata and version-control directories are left out. Neither an unknown format nor a missing codec keeps it out, and a file that cannot be read is reported, not skipped.
+
+S2. A RAW with the JPEG of the same name forms a stack, and an XMP sidecar travels with the file it describes ([](/design/organization/#stack-types)).
+
+S3 (planned #1299). A motion photo is imported byte for byte as one original. Its clip, a pure slice of the original, becomes a second asset, and the two are stacked as a Live Photo. Detection is Rawshift's.
+
+S4 (planned #1299). An edited file the platform links to its original, or an `-edited` or `_edited` sibling with the same capture time, is stacked over the original.
+
+S5. The server enforces its own closed set of content types. A file outside it uploads as opaque bytes.
+
+S6 (planned #1298). An import can start by itself, when the platform reports new media. Today the user starts every one, on files or directories.
+
+:::
 
 ### Plan & Confirm
 
-- **P1.** The pure planner turns scanned files into an `ImportPlan` (added, skipped, conflicts, total size, import id), shown to the user for confirmation.
-- **P2.** An asset already in the local library is refused.
-- **P3.** An asset that exists remotely under different ciphertext is admitted and resolves as a merge ([](/design/transfer/upload/#deduplication-and-merge)).
-- **P4. Destination.** Each added asset gets a container album ([](/design/organization/#container-albums)): the user's pick, else `resolve_default_album` (scope override, then the default-album pointer; see [](/design/organization/#the-default-album)).
-- **P5.** The context and pointer snapshot are planner inputs, so the resolved `album_id` is recorded in the plan and a later re-point does not retarget a confirmed plan.
-- **P6. Free-space probe.** Outside the pure planner, the client compares `total_size` with `capsule-library::library::available_bytes` and sets `streaming_recommended` when the import is near or over free space.
+:::rules[Planning]{complete}
+
+P1. The planner writes nothing. It turns scanned files into what will be imported, skipped and reported, with the total size, and it is deterministic over the files, the library and the configuration.
+
+P2. A candidate whose primary file is already in the library, by the SHA-256 of its bytes, is skipped as a duplicate.
+
+P3 (planned #1624). Every member of a candidate is compared. Today a new JPEG beside a RAW the library already holds is skipped with it.
+
+P4. A file that exists remotely under different ciphertext is imported and resolves as a merge ([](/design/transfer/upload/#deduplication-and-merge)).
+
+P5. Each import has one container album, resolved as [](/design/organization/#d4) says from inputs captured at planning. A later change of the default does not retarget a confirmed plan.
+
+P6. The free-space probe is outside the planner. It compares the total with the space left and recommends streaming when the import would not comfortably fit.
+
+:::
 
 ### Execute
 
-- **E1.** For each planned file, in the order given by [](#upload-prioritization):
-  1. copy it into its library location;
-  2. encrypt under the destination album's key and sign the manifest ([](/design/cryptography/provenance/#asset-manifest)), the signed path in `capsule-library::lifecycle::Workspace`;
-  3. generate derivatives ([](/design/thumbnails/));
-  4. hand each blob of the bundle to its own upload session.
-- **E2.** Steps 1–3 parallelize across files.
-- **E3.** Execution is cancellable at file boundaries, and re-running re-derives the plan and skips completed work.
-- **E4. Move mode.** An import run in Move mode also releases its sources, each only as [](/design/transfer/durability/#verify-before-destroy) allows. The local commit never deletes one.
+Each file is copied into the library, encrypted under the album's key and signed, given its derivatives, and left for upload as one bundle.
+
+:::rules[Execution]{complete}
+
+E1. A run can be cancelled between files. Planning again finds what was completed as duplicates and skips it, so a crash or a cancel costs only the file in flight.
+
+E2. Each file has its own outcome, and one failure does not stop the others.
+
+E3. The local commit never deletes a source. Move mode releases one only as [](/design/transfer/durability/#w1) allows.
+
+E4. Execution reports progress for each candidate, with its outcome.
+
+E5 (planned #1485). Each stage of a file reports its own typed event: queued, processing, encrypting, uploading, done or failed ([](/development/performance/#m7)).
+
+:::
 
 ## Import-Upload Streaming Mode
 
-- **T1.** For a storage-constrained device, streaming mode (`capsule-library::import::streaming`) bounds peak disk to one in-flight asset instead of the whole import.
-- **T2.** When the plan is `streaming_recommended` and the user confirms, the executor runs a sliding window:
-  1. import the next file onto the signed path, deferring source release;
-  2. upload its bundle;
-  3. pass the release gate ([](/design/transfer/durability/#verify-before-destroy));
-  4. only then release the local original and any Move-mode source (E4);
-  5. advance.
-- **T3.** The plan MUST have headroom for its **largest single asset**; otherwise confirmation fails with a "free _Y_ to import _X_" error.
-- **T4.** On lost connectivity or exhausted quota ([](/design/quota/#enforcement-points)) the window **pauses**, admitting no new source files, and in-flight uploads resume from the server's committed set.
-- **T5.** No original is released for an asset that did not upload.
-- **T6.** Streaming is a large reconciliation under the synchronization criteria ([](/design/sync/#synchronization-criteria)), and is mutually exclusive with a staged upload policy ([](/design/transfer/upload/#upload-tiering-staged-uploads)).
+A phone may not have room for what it is importing. Streaming bounds peak disk to one asset in flight: import it, upload it, pass the release gate, release the local original, go on. The library implements this window and tests it against scripted servers, but **no client calls it yet**.
+
+:::rules[Streaming]{complete}
+
+T1. The window imports one file, uploads its bundle, passes the gate ([](/design/transfer/durability/#verify-before-destroy)), and only then releases the local original and any Move source. It then advances.
+
+T2. The largest single asset must fit, or the run fails before anything is imported and names how much to free.
+
+T3. On lost connectivity or an exhausted quota the window pauses and admits no new file. The upload in flight resumes from what the server has committed.
+
+T4. Streaming and a staged upload policy exclude each other, since staging defers the very upload that release waits for. Both the plan and the executor refuse the pair.
+
+T5 (planned #1625). A client offers streaming when the plan recommends it, and runs it as a large reconciliation ([](/design/transfer/auto-sync/#synchronization-criteria)).
+
+:::
 
 ## Third-Party Importers
 
-- **A1.** An importer is a **source adapter** (`capsule-library::import::importers`) on the filesystem scanner's contract: it yields entries into [](#scan--extract) and adds no stage and no server surface. It folds out-of-band exporter metadata into extraction under one precedence rule: **embedded EXIF wins, except for what the exporter is authoritative for** (album membership, favourites, user-typed descriptions).
-- **A2.** Because the fold happens at extraction, an archive yields the same plan on every run.
-- **A3.** Google Takeout is implemented; iCloud Photos and Immich are planned post-v1. Camera import ([](/design/import/camera-import/)) uses the same seam.
-- **A4.** Fixed Takeout mappings:
+Moving from another service is an import and not a new pipeline. A **source adapter** yields entries into [](#scan--extract) with the metadata the exporter kept outside the file. It adds no stage and no server surface. Google Takeout and cameras ([](/design/import/camera-import/)) are implemented. iCloud Photos and Immich are not, and have no issue of their own beyond their guides ([#886](https://github.com/Capsulsaurus/Capsule/issues/886)).
 
-| Exporter field        | Written as                                   | Why                                                                                                                                           |
-| --------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Favourite             | `rating = 5`                                 | Capsule has no favourite; writing a `cull` pick would fabricate a review decision ([](/design/organization/#culling)).                        |
-| Album membership      | `tags_user` entries                          | An import may not invent container albums ([](/design/organization/#the-default-album)); tags are searchable and rebuildable as smart albums. |
-| Exporter GPS fix      | `GpsSource::Manual`                          | `Exif` would be false inside a signed record.                                                                                                 |
-| Over-long description | truncated on a char boundary, with a warning | Truncation loses less than dropping.                                                                                                          |
+| Takeout field         | Written as                                    | Reason                                                                                              |
+| --------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Favourite             | `rating` 5                                    | There is no favourite flag, and a cull pick would invent a review the user never made               |
+| Album membership      | `tags_user` entries                           | An import does not invent container albums. A tag can be searched and can be saved as a smart album |
+| Exporter GPS fix      | `GpsSource::Manual`                           | `Exif` would be false inside a signed record                                                        |
+| Over-long description | truncated on a character boundary, and logged | Truncating loses less than dropping                                                                 |
 
-- **A5.** At the write site, capture time is the file's EXIF instant, else the adapter's **folded** value, else the import clock. It is never the raw exporter value, which would beat a floating EXIF time the precedence rule says should win.
+:::rules[Source adapters]{complete}
+
+A1. Embedded EXIF wins over the exporter's metadata, except for what the exporter is the authority on: album membership, favourites and descriptions the user typed. The fold happens at extraction, so one archive gives the same plan on every run.
+
+A2. The capture time written is the file's EXIF instant, else the adapter's folded value, else the import clock. The raw exporter value is never used, as it would beat a floating EXIF time that should win.
+
+A3 (planned #1449). A Takeout archive is read in place. Today it must be extracted first.
+
+:::
 
 ## Upload Prioritization
 
-- **O1.** The pipeline decides which assets to **start**: recently modified files first, then shallower directory depth, with file size secondary.
-- **O2.** File type is not a criterion, and sidecars (`.xmp`, paired audio) travel with their parent.
-- **O3.** How started uploads stream is the upload protocol's concern ([](/design/transfer/upload/#adaptive-chunk-sizing)).
+:::rules[Order]{complete}
 
-## Contracts the Pipeline Exposes
+O1. A sidecar file travels with the file it describes.
 
-- **X1.** `ImportPlan` — the planner's deterministic output, each added entry carrying its `album_id`; `streaming_recommended` is attached at confirmation.
-- **X2.** `available_bytes()` — library-volume free space.
-- **X3.** `execute(plan, cancel_token)` — honours cancellation at every file boundary and returns per-file status; in streaming mode it drives the import → upload → verify → release window.
-- **X4.** A progress event stream (queued / processing / encrypting / uploading / done / failed), `capsule-library::import::progress`. The typed per-stage events and the diagnostics snapshot built on it are owned by [](/development/performance/#typed-stage-events-and-the-diagnostics-snapshot).
+O2 (planned #1625). Recently modified files start first, then those in shallower directories, then by size. File type is not a criterion. Today files run in scan order. How a started upload streams belongs to [](/design/transfer/upload-client/#adaptive-chunk-sizing).
+
+:::
+
+## Validation
+
+- Scan and plan: `capsule-library/src/import/scanner/tests.rs::an_unreadable_source_is_a_candidate_not_a_silent_skip`, `capsule-library/src/import/planner/tests.rs::undecodable_stills_are_never_skipped_at_plan_time`, `capsule-library/src/import/planner/tests.rs::plan_records_the_resolved_album_and_the_rule_that_chose_it`.
+- Execute: `capsule-library/src/import/executor/tests.rs::sigkill_after_the_library_write_loses_neither_copy`, `capsule-library/src/import/executor/tests.rs::move_mode_keeps_the_source_until_the_server_holds_it`, `capsule-cli/tests/import_round_trip.rs::an_import_is_reconstructed_by_a_later_process_from_disk_alone`.
+- Streaming: `capsule-library/src/import/streaming/tests.rs::insufficient_headroom_is_a_hard_error_before_import`, `capsule-library/src/import/streaming/tests.rs::streaming_halts_on_disconnect_then_resumes_without_reimport`, `capsule-library/src/import/streaming/tests.rs::streaming_move_source_released_only_on_durable`.
+- Takeout: `capsule-library/src/import/importers/takeout/tests.rs::taken_time_prefers_embedded_exif_over_exporter`, `capsule-library/src/import/enrichment/archive_tests.rs::re_running_the_enriched_import_skips_completed_work`, `capsule-cli/tests/takeout_import.rs::a_takeout_export_imports_through_the_cli_with_its_exporter_metadata`.
+- Not tested: a full disk during execution, and streaming against a real server.
+
+## Gaps
+
+Motion photos and edited copies [#1299](https://github.com/Capsulsaurus/Capsule/issues/1299), automatic import [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), stage events [#1485](https://github.com/Capsulsaurus/Capsule/issues/1485), archives in place [#1449](https://github.com/Capsulsaurus/Capsule/issues/1449), a real Takeout archive [#452](https://github.com/Capsulsaurus/Capsule/issues/452).

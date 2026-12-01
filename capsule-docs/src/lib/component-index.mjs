@@ -1,5 +1,5 @@
-// Renders a component's generated block: its subsystems, their modules and
-// their pages, from the docs map. Links carry no text, so each shows its
+// Renders a component's generated block: its subsystems, and their
+// pages, from the docs map. Links carry no text, so each shows its
 // target's own title (remark-link-titles.mjs).
 import { componentOf } from './docs-graph.mjs';
 
@@ -24,10 +24,8 @@ export function componentBlock({ subsystems, pages }, id) {
                     ({ slug, owns }) =>
                         `| [](/${slug}/) | ${owns.join('; ') || 'Overview'} |`,
                 );
-            const modules = subsystem.modules.map((m) => `\`${m}\``).join(', ');
             return [
                 `## ${subsystem.label}`,
-                ...(modules ? [`**Modules:** ${modules}`] : []),
                 rows.length > 0
                     ? ['| Page | Owns |', '| --- | --- |', ...rows].join('\n')
                     : 'No page yet.',

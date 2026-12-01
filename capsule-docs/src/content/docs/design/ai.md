@@ -1,302 +1,274 @@
 ---
 title: AI/ML Integrations
-description: On-device AI architecture, versioned pipelines, the append-only weight registry, the merged feature map, embedding provenance, and AI/user metadata separation
+description: On-device AI, its separation from user data, the versions and provenance of its outputs, and one canonical embedding per asset
 audit: none
+governs:
+  - capsule-core/src/ml
+  - capsule-core/src/domain/model_identity.rs
+  - capsule-library/src/db/vector.rs
 ---
 
-All ML runs **client-side**, and only after the user opts in. The stable contract is [](#ai-output-containment), [](#pipelines-and-versioning), the [](#weight-registry) and [](#embedding-provenance). The [](#feature-map) and candidate weights are defaults that will move with evaluation. What is built is under [](#implementation-status).
+Search by meaning, people and text in photos need a model to look at every photo. The server cannot, and sending photos elsewhere would end the encryption. So all inference runs on the user's devices, and only after the user opts in. What the models say then syncs, beside things the user wrote, between devices that may run different models.
 
-| Category                | Output                                      |
-| ----------------------- | ------------------------------------------- |
-| [](#semantic-indexing)  | One global embedding per asset              |
-| [](#dense-tagging)      | Local embeddings for objects, faces, scenes |
-| [](#quality-assessment) | Per-asset scores                            |
+## Threat
 
-| Part                                  | Module                                                 |
-| ------------------------------------- | ------------------------------------------------------ |
-| Orchestration, runner seam            | `capsule-core::ml`                                     |
-| Pipeline contracts                    | `capsule-core::ml::pipeline` (**Planned**)             |
-| Fetching and readiness                | `capsule-sdk::ml` (**Planned**)                        |
-| Vector index port; its SQLite adapter | `capsule-core::ml::VectorIndex`; `capsule-library::db` |
+A model is often wrong, and its output must never overwrite what a person wrote or decide anything for them. Vectors of two models, or of two machines that round differently, cannot be compared, and mixing them corrupts results without an error. A weight file is code-like input from the internet, which [](/design/ai-weight-registry/) bounds.
+
+**Limits.** Byte-identical vectors across processors are a hypothesis that no released runtime has tested here; a device that fails the check falls back to its own partition ([](#e6)). The server learns that an asset has one more sealed blob per model, of a size the model fixes. No model ships: what is built runs against a fixture that hashes its input, and no app or command calls it.
 
 ## Scope
 
-- **S1.** The server has **no ML role**. It never runs inference, never hosts weights and ships no model in any image.
-- **S2.** It stores AI outputs only as encrypted sidecar fields and embedding-class `DerivativeManifest`s ([](/design/cryptography/provenance/#derivative-provenance)), checked against the same blob standards as any other upload.
-- **S3.** Server-side content scanning is ruled out by [](/design/moderation/).
+:::rules[Where AI runs]{complete}
+
+S1. The server has no ML role. It runs no inference, hosts no weights and ships no model. It stores AI outputs only as sealed metadata and sealed derivatives, checked like any upload. Scanning content on the server is ruled out ([](/design/moderation/)).
+
+S2 (planned #1276). Nothing runs before the user opts in. Each tier is offered separately, with its disk cost shown before anything is fetched.
+
+:::
 
 ## AI Output Containment
 
-- **O1.** **AI outputs live in a separate namespace from user metadata, structurally, not by policy.** [](/design/metadata/#tag-provenance-and-namespacing) owns the shape (`tags_ai` vs `tags_user`, plus AI-only sidecar fields).
-- **O2.** An AI output can never overwrite a user field. Each AI facet ships in its own AI-namespaced sidecar field ([](/design/metadata/#sidecar-schema-v1)), user corrections write user fields, and AI re-runs leave them alone. The one exception is dismissing the sensitive-content flag (C4).
-- **O3.** Every AI output carries `(model_id, model_version)`. Outputs of a superseded generation (G7) are stale and are excluded from queries until regenerated.
-- **O4.** Promoting an AI tag to a user tag is an explicit, signed lifecycle operation ([](/design/authorization/#the-closed-action-set)), never automatic.
-- **O5.** **AI grouping is a pure function** of `(input asset set, model_id, model_version)`. Inputs are processed in sorted asset-id order and stochastic steps use fixed seeds, so re-running yields byte-identical output, as [](/design/metadata/#grouping-convergence-requirement) requires.
+:::rules[Containment]{complete}
+
+O1. AI outputs live in a namespace of their own, by structure and not by policy ([](/design/metadata/#tag-provenance-and-namespacing)). An AI output never overwrites a user field; a user's correction writes a user field, and a re-run leaves it alone. C3 is the one exception.
+
+O2. Every AI output carries `(model_id, model_version)`. Outputs of a superseded generation are stale and excluded from queries until regenerated.
+
+O3. Promoting an AI tag to a user tag is an explicit, signed lifecycle operation, never automatic ([](/design/authorization/#the-closed-action-set)). It makes a new user entry and leaves the AI entry separate.
+
+O4 (planned #1287, #1289). AI grouping is a pure function of the input assets and the model pair: sorted asset ids, fixed seeds, byte-identical output on every run ([](/design/metadata/#grouping-convergence-requirement)).
+
+:::
 
 ## Runtime
 
-- **R1.** **ONNX is the only exported model format.** Every released weight is one ONNX file at a fixed opset, and every platform runs it through ONNX Runtime, linked from the Rust core behind the default-off `inference` feature of `capsule-core`. One known-answer fixture checks it everywhere.
-- **R2.** The one exception is the platform text recogniser ([](#text-recognition)), which Capsule does not ship and which serves only ephemeral output.
-- **R3.** The execution provider (EP) is chosen by **output class**, not by platform:
+The runtime is chosen by what the output is for, not by platform. **Deterministic** outputs are compared or stored as facts: embeddings, the boxes that feed a grouping, zero-shot tags, the sensitivity flag. **Ephemeral** outputs are read by a person: captions, recognised text, answers, transcripts, boxes for display.
 
-| Output class      | Tasks                                                                                                                                                                                    | EP                                                                                               | Parity contract                                              |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
-| **Deterministic** | Every stored embedding (semantic, face, re-ID), and every output that feeds a grouping, a stored tag or a stored flag: face and person boxes, zero-shot tags, the sensitive-content head | Deterministic CPU EP only: fixed thread count, deterministic kernels, quantized weights          | Byte-identical to the release's known-answer output          |
-| **Ephemeral**     | Captions, OCR text, VLM answers, transcripts, display-only boxes                                                                                                                         | Any native EP the device has (CoreML, NNAPI/QNN, XNNPACK, CUDA/TensorRT, DirectML), CPU fallback | Within the release's declared tolerance of the CPU reference |
+:::rules[Runtime]{planned="#1276" complete}
 
-- **R4.** Anything that stored-embedding comparison or AI grouping consumes runs deterministically. Native accelerators serve only outputs a person reads: text that is stored once by the device that produced it, carries its tuple, and is never recomputed for comparison.
+R1. Every released weight is one ONNX file at a fixed opset, run through ONNX Runtime from the Rust core behind a feature that is off by default. The platform's text recogniser is the only exception, and only for ephemeral output.
+
+R2. Deterministic outputs run only on the CPU path: fixed thread count, deterministic kernels, quantized weights. They match the release's known-answer output byte for byte.
+
+R3. Ephemeral outputs may use any accelerator the device has, within the release's tolerance of the CPU reference. The text is stored once, by the device that produced it, and never recomputed for comparison.
+
+:::
+
+### Model Batching
+
+:::rules[Batching]{complete}
+
+B1. One model stays resident at a time unless all of them fit the device's memory budget. Micro-batches are of 8, 4 or 1, and work pauses at a thermal threshold.
+
+:::
+
+::source{file="capsule-core/src/ml/orchestrator.rs" symbol="BatchMode"}
 
 ## Pipelines and Versioning
 
-**Client builds version pipelines. Weights are versioned separately and never ship in a client build.**
+A client build versions **pipelines**: everything around a model. Weights are versioned apart from it.
 
-- **P1.** A **pipeline** is `(task, pipeline_version)`. It fixes input decoding and preprocessing, the ONNX input/output signature, required operators, postprocessing, output dimension and metric, and output class. It lives in `capsule-core::ml::pipeline`, compiled into every client. Changing any of those is a new `pipeline_version` and needs a client release.
-- **P2.** A **weight release** is any ONNX file that satisfies a pipeline. It is released into the [](#weight-registry) without a client release.
-- **P3.** A client runs the newest non-yanked release, for each lineage it enables, whose `pipeline_version` it implements.
-- **P4.** `model_id` is the weight **lineage**: one line of releases for one task under **one** `pipeline_version`. A new pipeline version starts a new lineage, so the provenance tuple always implies its pipeline and no stored schema gains a field.
-- **P5.** `model_version` is the **release number** within the lineage, monotonic.
-- **P6.** A client enables at most **one lineage per task**, so a task's index has one current generation ([](#generation-cutover)).
+:::rules[Pipelines]{planned="#1276" complete}
+
+P1. A pipeline is `(task, pipeline_version)`. It fixes decoding and preprocessing, the ONNX signature, the operators, postprocessing, the output's dimension and metric, and its class. It is compiled into every client, and changing any of these is a new version and a client release.
+
+P2. `model_id` is a lineage: one line of releases for one task under one pipeline version. A new pipeline version starts a new lineage, so the pair always implies its pipeline. `model_version` is the monotonic release number within it. Today it is a free string.
+
+P3. A client runs the newest release that is not yanked of each lineage it enables and implements, and enables at most one lineage per task.
+
+:::
 
 ### Weight Registry
 
-- **W1.** The registry is a **signed, append-only** list of every weight release Capsule has published, and the only source of truth for which `(model_id, model_version)` tuples exist. It lives in the repository and is published with each registry change. Its records are typed in `capsule-core::ml::weights` (**Planned**).
-- **W2.** Each release record carries:
-
-| Group          | Fields                                                                                                                                                                       |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Identity       | `model_id`, `model_version`, task, `pipeline_version` (fixed for the lineage), `released_at`                                                                                 |
-| Bytes          | SHA-256, size, and one or more source URLs (GitHub Releases, Hugging Face or another public host)                                                                            |
-| Licence        | The weight licence, the training datasets with their licences, and any exception granted under [](/design/licensing/#model-weights-and-datasets)                             |
-| Evaluation     | The evaluation sets, scores, and the comparison that justified releasing it                                                                                                  |
-| Readiness      | A known-answer input, its reference output, and a tolerance (for deterministic pipelines, the bound inside which a mismatching device may still run on a platform partition) |
-| Task constants | The fixed parameters a pipeline's postprocessing reads, such as the face-clustering `min_faces` and `max_distance` ([](/design/people/#clustering))                          |
-| Device floor   | Minimum RAM and the tier ([](#feature-map))                                                                                                                                  |
-
-- **W3.** Corrections and withdrawals are **new records** (`supersede`, `yank`) and never edits.
-- **W4.** The client enforces append-only behaviour: a fetched registry must extend the cached one byte for byte, and one that drops or rewrites a record is refused. This also stops a rollback to an older registry.
-- **W5.** A delegated registry key signs release records. It is named by root-signed `delegate` records in the same log, which also carries root-signed `checkpoint` records for recovery from a fork. Every client compiles in the two root public keys. [](/design/cryptography/keys/#project-release-keys) owns custody, rotation, compromise and fork recovery.
-- **W6.** A client that sees a synced AI output whose tuple its snapshot lacks refreshes the registry first. If the tuple is still unknown it refuses the output and keeps the asset's other data.
+Which releases exist, and who may say so, is [](/design/ai-weight-registry/)'s. Its records carry the licence, the evaluation and the known answer of each release.
 
 ### Distribution and Readiness
 
-- **D1.** Weights are fetched on demand per enabled lineage after opt-in, never bundled in an app-store binary, a server image or an installer.
-- **D2.** The bytes must match the registry record's SHA-256 whatever URL served them. A user or operator may **override the source URL** (a mirror, or an air-gapped copy), but never the hash. A different model needs a registry release.
-- **D3.** A fetched release runs its known-answer input on this device's EP:
+:::rules[Fetching and readiness]{planned="#1276" complete}
 
-| Result                                                         | State                                                         |
-| -------------------------------------------------------------- | ------------------------------------------------------------- |
-| Exact match                                                    | `ready` on the shared index                                   |
-| Deterministic pipeline, mismatch within the record's tolerance | `ready` on a `platform` partition ([](#embedding-provenance)) |
-| Anything else                                                  | Not `ready`; the previous release (if any) keeps serving      |
+D1. Weights are fetched on demand for each enabled lineage, never bundled in an app, a server image or an installer.
 
-- **D4.** Every outcome is logged with the EP, the release and the deviation.
-- **D5.** The client offers each tier ([](#feature-map)) separately, with its disk cost shown before anything is fetched.
+D2. The bytes must match the record's SHA-256 whatever served them. A user or operator may override the URL, never the hash. Another model needs a registry release.
+
+D3. A fetched release first runs its known-answer input on this device. An exact match makes it ready on the shared index; a deterministic pipeline within tolerance makes it ready on this platform's partition ([](#e6)); anything else leaves the previous release serving. The outcome is logged with its provider, release and deviation.
+
+:::
 
 ### Generation Cutover
 
-A new release in a lineage opens a new index **generation**. G2–G5 run in order.
+A new release must not break the index a user already has.
 
-- **G1.** A new release must not break the index a user already has.
-- **G2.** The new release is fetched and passes readiness. Regeneration of a library that already has an index starts only on the user's explicit decision.
-- **G3.** Regeneration runs in the background over originals, asset by asset, writing new-generation rows beside the old ones. Assets imported while it runs are processed by both generations.
-- **G4.** The **previous generation keeps answering queries** until the new one covers every asset the old one covers.
-- **G5.** Cutover is atomic per task (P6). Old-generation rows are deleted only after it, never truncate-and-rebuild ([](/design/threat-model/validation/#client-side-validation-invariants)).
-- **G6.** A single ranking or grouping never mixes generations.
-- **G7.** "Superseded" in O3 means superseded by a completed cutover.
-- **G8.** Smart-album AI terms follow the current generation ([](/design/organization/#system--smart-albums-views)).
+:::rules[Cutover]{planned="#1276" complete}
 
-## Semantic Indexing
+G1. Regenerating a library that has an index starts only on the user's explicit decision, after the new release passes readiness ([](/design/core/media/derivative-versions/#policy)). Today a raised version makes old vectors stale at once.
 
-Image and text queries are embedded and compared by distance; [](#embedding-provenance) governs cross-device comparability.
+G2. Regeneration goes asset by asset over originals and writes new rows beside the old ones. Assets imported meanwhile are processed by both generations.
 
-### Semantic Search
+G3. The previous generation answers queries until the new one covers every asset it covers. Cutover is atomic per task. Old rows go only after it, never by truncating first. "Superseded" in O2 means superseded by a completed cutover, and smart albums follow the current generation.
 
-- **Q1.** The query's free text is embedded with the **semantic embedder** ([](#feature-map)), and its nearest neighbours are taken from the canonical vectors of the current generation ([](#synced-embeddings), [](#generation-cutover)), so stale and unpublished local vectors are excluded structurally. [](/design/search/#semantic-search) owns how the result merges with lexical search.
-- **Q2.** The query embedding and the scan run locally. A device without the embedder's weights runs lexical search only and says so; it never sends a query anywhere to be embedded.
-- **Q3.** Similarity is a ranking, never a stored fact: it is never written to a sidecar, never a smart-album term, and never compared across `(model_id, model_version)` tuples ([](#embedding-provenance)).
-- **Q4.** Structured search terms narrow the candidate set first. When the narrowed set is small, the scan ranks exactly that set rather than taking a global top-_k_ and filtering afterwards.
-- **Q5.** A hit that only semantic search produced is marked as a semantic match in the result.
-
-### Image Categorization & Tagging
-
-- **Q6.** Semantic embeddings are reused for zero-shot tagging; there is no separate scene or object classifier.
-
-## Dense Tagging
-
-Face detection and clustering use the face rows of the [](#feature-map). [](/design/people/) owns the clustering contract and the user's corrections. Everything in this section depends on those rows and is **Blocked** with them.
-
-### Identity Refinement
-
-- **I1.** Known people are the user's **corrections** ([](/design/people/#corrections)): names, merges, splits and "not this person", in the people section of the library-settings document, which only the owner's devices read. They are user input to the clustering view, not the view itself, which stays computed ([](/design/metadata/#grouping-convergence-requirement)).
-- **I2.** A correction is anchored by an asset id and a box rather than by a vector, so a new release re-embeds the faces it names ([](/design/people/#corrections-outlive-models)).
-- **I3.** A model never learns on the device.
-- **I4.** Feedback (confirm, reject, merge, split) writes corrections, never weights. Clustering constants stay per-release, never per-person or per-user ([](/design/people/#clustering)).
-- **I5.** Pseudo-labels from high-confidence matches are AI outputs in the AI namespace, never user labels.
-- **I6.** The review queue orders unassigned faces by their distance to the nearest named person's faces, so the least certain come first.
-- **I7.** A metric-learning refresh is a new weight release like any other, and goes through [](#generation-cutover).
-
-### Sensitive Content
-
-A classifier head over the semantic embedding produces a sensitivity flag.
-
-- **C1.** Clients use the flag to **blur by default**.
-- **C2.** It runs on the provisioning user's client **when a drop arrives**, before it is reviewed, so the review surface ([](/design/web-upload/)) already blurs it, and **at import**.
-- **C3.** A flagged drop raises the `drop_sensitive` local alert ([](/design/notifications/#alert-classes)) to that user, who may be on another device or reviewing later.
-- **C4.** On an adopted asset the flag is the AI-namespaced `sensitivity_ai` sidecar field ([](/design/metadata/#sidecar-schema-v1)). A user who disagrees dismisses it, which writes `flagged: false` with the same `model_id` and `model_version`. Re-runs of that release leave a dismissal alone. A later generation evaluates the asset again.
-- **C5.** The flag is advisory, never a block, and the server never sees it in plaintext.
-
-## Text Recognition
-
-Text in an image is recognised on device. It is the first post-v1 task to ship.
-
-- **X1.** The platform recogniser comes first (Apple Vision, ML Kit on Android), each a lineage of its own in the [](#weight-registry) whose records name the platform framework and its version in place of weight bytes. An offline ONNX recogniser, released like any other weight, gives the CLI and desktop the same output.
-- **X2.** Its output is ephemeral-class ([](#runtime)).
-- **X3.** Recognised text is never a caption or a label. It carries `(model_id, model_version)` (O3) and travels as a model-tagged derivative under the rule in [](#synced-embeddings).
-- **X4.** The text is indexed into the full-text index ([](/design/search/#indexed-axes)), so free text finds it offline, and is part of the smart-album `text` term ([](/design/organization/#smart-album-definition-schema)), which reads only the published derivative.
-- **X5.** Its arrival is a trigger for import rules ([](/design/organization/#import-rules)).
-
-## Quality Assessment
-
-Post-v1, with its sidecar fields reserved under [](#ai-output-containment). Fixed now:
-
-- **A1.** Group-scoped evaluations (best shot within a stack, burst or similarity group) run strictly **after** grouping.
-- **A2.** They are keyed by `(group_id, membership_hash, model_id, model_version)`, where `membership_hash` is the hash of sorted member ids, so a membership change invalidates them by construction.
-- **A3.** Ties break by asset id.
-- **A4.** The only durable outcome is the `role = primary` pointer ([](/design/organization/#asset-stacking)).
-
-## Model Batching
-
-- **B1.** Execution mode is chosen per device from available RAM: **horizontal** (model-by-model, fewer resident models) or **vertical** (all models per asset, less I/O, OOM risk).
-- **B2.** Batching uses micro-batches of 1/4/8, INT8/FP16 quantization and a thermal pause past a threshold (e.g. 40 °C).
-
-## Database Indexing and View Generation
-
-- **V1.** Embeddings live in local **SQLite + `sqlite-vec`** and are **derived state**. A lost index is refilled from the synced embedding derivatives ([](#synced-embeddings)) and, for assets that have none, by re-running inference over originals, the same path a new release takes.
+:::
 
 ## Embedding Provenance
 
-- **E1.** Every stored embedding (local index, backup, or embedding-class `DerivativeManifest`, [](/design/cryptography/provenance/#derivative-provenance)) carries `(model_id, model_version)` naming a [](#weight-registry) record, which also fixes its pipeline.
-- **E2.** Embeddings are never compared across tuples.
-- **E3.** The index MUST **refuse inserts** from a `(model_id, model_version)` absent from the client's registry snapshot. Known-but-superseded releases are admitted stale-flagged (the regeneration queue) and excluded from queries.
-- **E4.** A new release is a new `model_version`, regenerated and cut over under G3–G5.
-- **E5. One canonical vector per asset.** Image embeddings are computed once and shared ([](#synced-embeddings)), so devices compare the _same_ stored vector. Only the text-query encoder runs on every device, and its output is only ever compared against image vectors of the same `(model_id, model_version)`.
-- **E6.** Stored-embedding pipelines run only on the deterministic CPU path ([](#runtime)), and a device must match the release's known-answer output exactly (D3) before it may **publish** a vector.
-- **E7.** Core-tier model size is bounded by the lowest-end supported device.
-- **E8.** A device that is within tolerance but not bit-exact never publishes; its locally computed vectors carry a `platform` discriminator and are **never merged** into the canonical index: the worst case is duplicated regeneration, never wrong results (row #14 of [](/design/threat-model/scenarios/#damage-scenario--invariant-map)).
+Vectors are comparable only if the same model produced them in the same way.
+
+:::rules[Embeddings]{complete}
+
+E1. Every stored embedding carries its `(model_id, model_version)`, and embeddings of two pairs are never compared. A single ranking or grouping never mixes generations.
+
+E2. The index refuses an insert whose model is unknown to it. A known, superseded version is admitted as stale, which is the regeneration queue, and is excluded from queries.
+
+E3 (planned #1276). The refusal covers the whole pair, against the registry snapshot. Today any version of a known model is admitted.
+
+E4. A runner that does not produce the task's current pair is refused before the index is touched.
+
+E5 (planned #1286). A device publishes a vector only after matching the release's known answer exactly. Core-tier models are sized for the weakest supported device.
+
+E6. A device that does not match exactly keeps its vectors under a platform discriminator, and they are never merged into the shared index. The worst case is duplicated work, never wrong results.
+
+:::
+
+::source{file="capsule-core/src/ml/index.rs" symbol="EmbeddingInsert"}
 
 ### Synced Embeddings
 
-- **Y1.** An image embedding is stored as an `embedding`-role derivative ([](/design/cryptography/provenance/#derivative-provenance)) carrying its `(model_id, model_version)`, sealed and chained like every other derivative. It is the asset's canonical vector for that model.
-- **Y2. Fetch before compute.** The indexing queue first fetches the asset's embedding derivative for the current model. It runs inference only when none exists, or when the existing one names a model the device does not know.
-- **Y3. Publish once.** A device that computes a vector, passes the known-answer check and holds the album's write tier publishes it as the first link of the `(asset_id, embedding)` chain.
-- **Y4.** A device that finds a chain head already present for the same `(model_id, model_version)` discards its own vector and adopts the head; it never publishes a competing link.
-- **Y5.** A model bump is a `derivative-replace` naming the new tuple, so both tuples never mix (E2).
-- **Y6. Shared with readers.** Album co-members open the derivative with the album key like any thumbnail, so a reader-tier member never re-indexes an album it can see but cannot write.
-- **Y7. Faces** ([](#dense-tagging)): face boxes and face embeddings are published as derivatives of the same model-tagged form once their role is added to the closed role set, which is a `protocol_version` change ([](/design/threat-model/schema-rules/)).
-- **Y8. Quota.** Embedding derivatives count as derivative bytes against the asset holder ([](/design/quota/#accounting-model)).
-- **Y9. What the server learns.** One more sealed blob per asset per model, of a size fixed by the model; a vector's contents are never visible to it.
+An embedding is computed once per asset and shared, so devices compare the same stored vector. Only the text query is encoded on every device.
+
+:::rules[Synced embeddings]{planned="#1286" complete}
+
+Y1. An image embedding is an `embedding`-role derivative, sealed, chained and charged to quota like any other ([](/design/cryptography/provenance/#derivative-provenance)). It is the asset's canonical vector for that model.
+
+Y2. The indexing queue fetches the asset's embedding for the current model first. It runs inference only when there is none, or when the one there names a model the device does not know.
+
+Y3. A device that computes a vector, satisfies E5 and holds the write tier publishes it as the first link. One that finds a link for the same pair discards its own and adopts that. It never publishes a competing link.
+
+Y4. A new model is a `derivative-replace` naming the new pair.
+
+Y5. Album members open it with the album key, so a reader never re-indexes an album it cannot write.
+
+Y6 (planned #1287). Face boxes and face embeddings are published the same way once their role joins the closed set, which is a `protocol_version` change.
+
+:::
+
+### Database Indexing and View Generation
+
+Embeddings live in the local catalog, through `sqlite-vec`.
+
+:::rules[Index]{complete}
+
+V1. The index is derived state. It is refilled by inference over originals.
+
+V2 (planned #1286). It is refilled from the synced embeddings first.
+
+:::
+
+## Semantic Indexing
+
+### Semantic Search
+
+:::rules[Semantic search]{complete}
+
+Q1. The query is embedded and compared on the device, against vectors of the current generation and partition only. How the result merges with lexical search is [](/design/search/#semantic-search)'s.
+
+Q2 (planned #1276). A device without the embedder's weights runs lexical search only and says so. It never sends a query anywhere to be embedded.
+
+Q3. Similarity is a ranking, never a stored fact: never in a sidecar, never a smart-album term.
+
+Q4 (planned #1276). Structured terms narrow the candidates first, and a small set is ranked exactly rather than filtered after a global top-k. A hit only semantic search produced is marked as one.
+
+:::
+
+### Image Categorization & Tagging
+
+Zero-shot tagging reuses the semantic embeddings. There is no separate scene or object classifier, and no expression model.
+
+## Dense Tagging
+
+Faces and everything built on them are blocked: no face detector or embedder with an admissible licence is known, and the plan is to train both in-project. [](/design/people/) owns clustering and corrections.
+
+### Identity Refinement
+
+:::rules[People and models]{planned="#1287" complete}
+
+I1. A model never learns on the device. Confirming, rejecting, merging and splitting write the user's corrections, never weights, and clustering constants belong to a release, never to a person or user. A better metric is a new release.
+
+I2. A correction is anchored by an asset and a box, not by a vector, so it outlives the model ([](/design/people/#corrections-outlive-models)). Pseudo-labels from confident matches are AI outputs, never user labels.
+
+I3. The review queue orders unassigned faces by distance to the nearest named person's faces.
+
+:::
+
+### Sensitive Content
+
+A small classifier over the semantic embedding flags content a user may not want on screen, above all what a guest just sent.
+
+:::rules[Sensitivity]{planned="#1621" complete}
+
+C1. Clients blur flagged content by default. The flag is advisory and never blocks, and the server never sees it.
+
+C2. It runs at import, and on the provisioning user's client when a drop arrives, before review ([](/design/web-upload/)). A flagged drop raises `drop_sensitive` ([](/design/notifications/#alert-classes)).
+
+C3. On an adopted asset the flag is the AI field `sensitivity_ai`. Dismissing it writes `flagged: false` with the same model pair. Re-runs of that release leave the dismissal alone, and a later generation evaluates the asset again.
+
+:::
+
+## Text Recognition
+
+Recognising text is the first AI feature after v1.
+
+:::rules[Recognised text]{planned="#1288" complete}
+
+X1. The platform recogniser comes first, each a lineage in the registry. An offline ONNX recogniser gives the CLI and desktop the feature. Its output is ephemeral-class.
+
+X2. Recognised text is never a caption or a label. It carries its pair and travels as a model-tagged derivative.
+
+X3. It is indexed for free-text search ([](/design/search/#indexed-axes)). The smart-album `text` term reads only the published derivative, and its arrival triggers import rules ([](/design/organization/#import-rules)).
+
+:::
+
+## Quality Assessment
+
+:::rules[Best shot]{planned="#1289" complete}
+
+A1. Evaluation of a group runs strictly after grouping, keyed by the group, the hash of its sorted member ids and the model pair, so a membership change invalidates it. Ties break by asset id.
+
+A2. Its only durable outcome is the `role = primary` pointer ([](/design/organization/#asset-stacking)).
+
+:::
 
 ## Models and Algorithms
 
 ### Feature Map
 
-- **M1.** One pipeline per task. A backbone is reused across features whenever quality allows.
-- **M2.** Candidate weights are **candidates**: none is final until its registry record carries an evaluation and licences verified against [](/design/licensing/#model-weights-and-datasets). That rule covers the training data too, which is where most candidates are still unverified. A licence named below is the weight licence only.
-- **M3.** Tiers bound what a device downloads. **Core** is sized for the lowest-end supported device. **Optional** is opt-in per feature. **Large** is for desktops and high-RAM devices only. Each tier has a **download ceiling**, counting the weight bytes of the current release of every pipeline in it:
+Core features share one semantic embedder: text and similarity search, scene and object tags, near-duplicates, the sensitivity flag. Object boxes, person re-identification, captions, recognised text and video shots are optional downloads. Image chat and speech captions are large ones. Exact duplicates need no model. The semantic model is chosen by measurement ([#1394](https://github.com/Capsulsaurus/Capsule/issues/1394)), and no candidate is chosen before its record carries an evaluation and verified licences ([](/design/licensing/#w2)).
 
-| Tier     | Ceiling              |
-| -------- | -------------------- |
-| Core     | ≤ 150 MB in total    |
-| Optional | ≤ 500 MB per feature |
-| Large    | ≤ 4 GB per feature   |
+:::rules[Tiers]{planned="#1276" complete}
 
-- **M4.** The publishing gate refuses to sign a release record that would push its tier over its ceiling. Clients do not re-check ceilings.
-- **M5.** A pipeline counts against the tier in its record, and a shared backbone counts once, in the lowest tier that uses it.
-- **M6.** A ceiling changes only by a change to this table, recorded in an ADR.
+M1. Each task has one pipeline, and a backbone is reused wherever quality allows.
 
-| Feature                                    | Pipeline                                                            | Candidate weights                                                                     | Tier                      | Status                                                                                      |
-| ------------------------------------------ | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------- |
-| Text and similarity search, similar photos | Semantic embedder                                                   | SigLIP / OpenCLIP class, INT8 (MobileCLIP weights are research-only, so inadmissible) | Core                      | Planned                                                                                     |
-| Scene and object tags (zero-shot)          | Semantic embedder                                                   | (reused)                                                                              | Core                      | Planned                                                                                     |
-| Near-duplicate detection                   | Semantic embedder + pHash                                           | (reused)                                                                              | Core                      | Planned                                                                                     |
-| Sensitive-content flag                     | Classifier head on the semantic embedding                           | Linear probe trained in-project                                                       | Core                      | Planned                                                                                     |
-| Expression search ("happy faces")          | Semantic embedder over face crops                                   | (reused)                                                                              | Core                      | **Blocked** (needs face boxes)                                                              |
-| Face boxes and landmarks                   | Face detector                                                       | None admissible known; train in-project                                               | Core                      | **Blocked** (licence)                                                                       |
-| Face identity, clustering                  | Face embedder                                                       | None admissible known; train in-project                                               | Core                      | **Blocked** (licence)                                                                       |
-| Object and person boxes, region tags       | Object detector                                                     | RT-DETR / D-FINE class (Apache-2.0)                                                   | Optional                  | Planned                                                                                     |
-| Person re-ID without a face                | Re-ID embedder                                                      | OSNet class                                                                           | Optional                  | Post-v1                                                                                     |
-| Text recognition (OCR)                     | Platform recogniser, else a text recogniser ([](#text-recognition)) | Apple Vision, ML Kit; offline candidate not chosen                                    | Optional                  | Post-v1                                                                                     |
-| Alt-text, captions                         | Captioner                                                           | Florence-2 class                                                                      | Optional                  | Post-v1                                                                                     |
-| Chat about an image and its metadata       | Small VLM                                                           | SmolVLM / Moondream class, quantized                                                  | Large                     | Post-v1                                                                                     |
-| Speech captions for video                  | ASR                                                                 | Whisper class                                                                         | Large (batch on Optional) | Post-v1                                                                                     |
-| Video shot boundaries                      | Shot detector                                                       | TransNet v2 class                                                                     | Optional                  | Post-v1                                                                                     |
-| Exact duplicates                           | None: content hash                                                  | —                                                                                     | —                         | Implemented                                                                                 |
-| Burst detection                            | None: EXIF burst id, capture-time window + pHash                    | —                                                                                     | —                         | Planned, as an extension of stack auto-detection ([](/design/organization/#asset-stacking)) |
+M2. Tiers bound a download, counted over current releases: Core at most 150 MB in total, Optional at most 500 MB per feature, Large at most 4 GB per feature. Core fits the weakest supported device and Large is for desktops and high-memory devices. A ceiling changes only here, with a decision record.
 
-- **M7.** Face rows are Blocked until an in-project release passes its evaluation. The widely used face embedders and the strongest detectors (InsightFace's SCRFD and ArcFace, AdaFace, ElasticFace) ship weights or training sets licensed for non-commercial use only; lighter detectors have permissive weight licences but unverified training data. The planned route is to train the detector and embedder in-project from datasets whose licences pass [](/design/licensing/#model-weights-and-datasets), synthetic sets included.
-- **M8.** There is no expression model: the semantic embedder over face crops answers expression queries.
-- **M9.** There is no content-based orientation model in v1: EXIF orientation only. A rotation classifier is a post-v1 candidate.
-- **M10.** There is no VLM chat or real-time ASR on Core-tier devices. Captions and transcripts are batch jobs on Optional devices and stored as AI outputs, so lower-tier devices still read them once synced.
-- **M11.** There is no on-device fine-tuning (I3).
-- **M12.** There is no dedicated scene or object classifier (Q6). Detection is opt-in.
+M3. Image chat and live speech recognition never run on Core devices. Captions and transcripts are batch jobs whose synced output lower tiers read. Orientation comes from EXIF only in v1.
 
-### Datasets
+M4. A dataset is for evaluation, or for training only where no admissible weight exists. Each one used is named in the release record with its licence.
 
-- **M13.** Datasets are used for **evaluation**, and for **training** only where no acceptable released weight exists (today, faces and the sensitive-content head). Each one a release used is named in its registry record with its licence, under the same rule as weights.
-
-Evaluation candidates, each with its licence still to verify:
-
-| Set                                   | For                                    |
-| ------------------------------------- | -------------------------------------- |
-| **COCO** (captions, detection boxes)  | Captioner, detector                    |
-| **TextCaps**, **TextVQA**             | OCR-aware captioning                   |
-| **VQAv2**                             | VLM question answering                 |
-| **VATEX** (multilingual), **MSR-VTT** | Video captioning and ASR-adjacent work |
-
-### Key Algorithmic Implementations
-
-- **K1. Video as sparse photos.** Detect scene cuts, sample frames at 10/50/90% of each scene, drop frames below a Laplacian-variance blur threshold, and run ASR on the audio track. Keyframes enter the image queue mapped to `(video_id, timestamp)`.
-- **K2. Re-ID pseudo-labelling.** A high-confidence face match labels the person box it overlaps (IoU > 0.7). That box's body embedding then labels the same person facing away within the event by cosine similarity.
-- **K3. Vector search.** `sqlite-vec` `vec0` tables with inner-product distance over normalised embeddings and a brute-force SIMD scan. At millions of rows, escalate to its ANN index or a partitioned scan.
+:::
 
 ### Pipeline Slots
 
-`capsule-core::ml::Registry` currently carries a compiled-in inventory of four slots, which run against the fixture runner: semantic search, object detection, face detection and face recognition. The model ids it names (`mobileclip-b`, `yolov10`, and the face rows) are **fixture placeholders, not release candidates**; several are inadmissible under [](/design/licensing/#model-weights-and-datasets). Once `capsule-core::ml::weights` exists, the slots become pipelines and their weights come from the [](#weight-registry).
-
-## Implementation Status
-
-- **Implemented:** `capsule-core::ml` (registry over the compiled-in inventory, fixture runner, orchestrator, index port, regeneration) and the `sqlite-vec` adapter in `capsule-library::db`.
-- **Implemented against the fixture runner only:** `semantic_search` embeds the query, refuses a non-canonical runner and queries the vector index, end to end in `capsule-library/tests/model_regen_e2e.rs`. The fixture runner hashes its input and so answers nothing meaningful. No app or CLI path calls it yet.
-- **Planned:**
-  - `capsule-core::ml::pipeline`, `capsule-core::ml::weights` and `capsule-sdk::ml`;
-  - the ONNX Runtime runner behind `inference`, post-v1 (the feature exists and links nothing yet); v1 ships the execution path, registry, index and staleness rules against a fixture runner;
-  - release-key delegation ([](/design/cryptography/keys/#project-release-keys)), the tier-ceiling gate, and generation cutover: `capsule-core::ml::Registry` still reads a compiled-in inventory, and `capsule-core::ml::regen` excludes a superseded version as soon as it is known rather than at cutover;
-  - the `sensitivity_ai` sidecar field and the `drop_sensitive` alert class;
-  - text recognition, which has no runner, no derivative role and no index;
-  - synced embeddings ([](#synced-embeddings)): the index is filled only by local inference, and no device publishes or fetches an `embedding`-role derivative.
-
-  Today `model_version` is a free string, not yet the monotonic release number.
-- **Blocked:** the face rows and everything that depends on them ([](#dense-tagging), expression search, [](/design/people/)), until admissible weights exist.
-
-## Known Gaps
-
-- **No freshness bound on the registry head.** W4 refuses a registry that is shorter than, or diverges from, the cached one, and P13 of [](/design/cryptography/keys/#project-release-keys) refuses a fork. Neither refuses an old head that is only withheld from growing: a server that keeps serving the registry from before a `yank` delays that yank for every client that reads it nowhere else, undetected. A bound needs a signed head that expires, and P3 of the same section keeps clocks out of validity, so it waits on an owner decision before the registry is built ([#1276](https://github.com/Capsulsaurus/Capsule/issues/1276)).
+The code has four compiled-in slots that run against the fixture: semantic search, object detection, face detection and face recognition. The model names in them are placeholders, several of which the licence policy refuses. They become pipelines with [#1276](https://github.com/Capsulsaurus/Capsule/issues/1276).
 
 ## Validation
 
-- **T1. Registry (unit).** Each `(model_id, model_version)` maps to one registry record; unknown tuples are refused at insert.
-- **T2. Registry append-only (unit).** A fetched registry that drops, reorders or rewrites a cached record, or fails its signature, is refused, and the cached one stays.
-- **T3. Hash pin (unit).** An overridden URL serving different bytes is refused.
-- **T4. Delegation (unit).** A record is accepted only under the delegation current at its log position ([](/design/cryptography/keys/#validation)).
-- **T5. Tier ceilings (publishing gate).** A record that pushes its tier over its ceiling is refused before signing, and a shared backbone is counted once.
-- **T6. Fork recovery (unit).** A divergent registry is refused without a covering `checkpoint` and superseding `delegate`, and is adopted with both.
-- **T7. Readiness (smoke).** A release failing its known-answer check is never marked `ready`, and the previous release keeps serving.
-- **T8. Generation cutover (unit).** Queries read only the old generation until cutover and only the new one after. Old rows are deleted only after cutover.
-- **T9. Provenance round-trip (unit).** The tuple and `pipeline_version` survive insert and query.
-- **T10. Namespace separation (unit).** Promotion creates a user-scoped entry with a fresh `add_id`; the AI entry stays separate.
-- **T11. Inference parity (smoke, per platform).** Stored-embedding pipelines: the same fixture gives byte-identical vectors, or the platform partition engages. Ephemeral pipelines: every EP is within the release's tolerance of the CPU reference.
-- **T12. Synced embeddings (unit).** A present chain head for the current tuple suppresses inference; a device failing the known-answer check never publishes; a second device's vector for the same tuple is discarded, never chained; an unknown tuple triggers local inference.
-- **T13. Algorithms (smoke).** Expected keyframes and Re-ID labels.
-- **T14. Thermal / batching (smoke).** Pause past threshold, resume after cooldown, no OOM on a low-memory testbed.
+- Containment: `capsule-library/tests/ml_orchestrator.rs::auto_tag_lands_matching_labels_in_the_ai_namespace_only`, `capsule-library/tests/model_regen_e2e.rs::e2e_case_10_stale_ai_tags_are_excluded_until_regenerated`, `capsule-library/src/lifecycle/metadata/tests.rs::promote_ai_tag_applies_the_label_rule`.
+- Provenance: `capsule-library/src/db/vector/tests.rs::insert_refuses_unknown_model`, `capsule-library/src/db/vector/tests.rs::superseded_but_known_version_is_admitted_as_stale`, `capsule-library/src/db/vector/tests.rs::platform_partitions_are_not_merged`, `capsule-library/tests/ml_orchestrator.rs::embed_and_store_refuses_a_non_canonical_runner`.
+- Known answer and batching: `capsule-core/src/ml/orchestrator/tests.rs::a_non_bit_exact_device_falls_back_to_its_own_partition`, `capsule-core/src/ml/orchestrator/tests.rs::thermal_pause_triggers_at_threshold`.
+- Not tested: a real runtime on any platform, cutover, readiness, synced embeddings, sensitivity and recognised text. All are unbuilt.
 
-End-to-end cases are in the [E2E case index](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-e2e/src/lib.rs).
+### Implementation Status
+
+Built, against the fixture runner: the slots, the orchestrator, the vector index, tagging, search and the regeneration loop. Nothing else on this page is.
+
+## Gaps
+
+Pipelines, registry, cutover and runtime [#1276](https://github.com/Capsulsaurus/Capsule/issues/1276), synced embeddings [#1286](https://github.com/Capsulsaurus/Capsule/issues/1286), people [#1287](https://github.com/Capsulsaurus/Capsule/issues/1287), recognised text [#1288](https://github.com/Capsulsaurus/Capsule/issues/1288), near-duplicates [#1289](https://github.com/Capsulsaurus/Capsule/issues/1289), choice of model [#1394](https://github.com/Capsulsaurus/Capsule/issues/1394), decision before regeneration [#1429](https://github.com/Capsulsaurus/Capsule/issues/1429), licence gate [#1453](https://github.com/Capsulsaurus/Capsule/issues/1453).

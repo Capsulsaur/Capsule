@@ -564,3 +564,87 @@ header.header {
 .sl-markdown-content a.lib-badge:focus-visible::after {
     opacity: 1;
 }
+
+/* Terms (src/lib/remark-terms.mjs): a dotted underline and nothing else. */
+.sl-markdown-content a.term {
+    color: inherit;
+    text-decoration: underline dotted;
+    text-decoration-color: var(--sl-color-gray-4);
+    text-underline-offset: 0.2em;
+}
+
+.sl-markdown-content a.term:hover,
+.sl-markdown-content a.term:focus-visible {
+    color: var(--sl-color-text-accent);
+    text-decoration-color: currentColor;
+}
+
+/* Rule blocks (src/lib/remark-rules.mjs). */
+.sl-markdown-content .rules {
+    margin-block: 1.25rem;
+    border: 1px solid var(--sl-color-hairline-light);
+    border-radius: 0.75rem;
+}
+
+.sl-markdown-content .rules > * {
+    margin: 0;
+    padding: 0.6rem 1rem;
+}
+
+.rules .rules-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    justify-content: space-between;
+    font-size: var(--sl-text-sm);
+}
+
+.rules .rules-title {
+    margin: 0;
+    font-weight: 600;
+    color: var(--sl-color-white);
+}
+
+.rules .rules-scope {
+    margin: 0;
+    color: var(--sl-color-gray-3);
+}
+
+.rules .rule {
+    display: grid;
+    grid-template-columns: 3.25rem minmax(0, 1fr);
+    border-block-start: 1px solid var(--sl-color-hairline-light);
+}
+
+.rules .rule[data-depth="2"] {
+    padding-inline-start: 2.25rem;
+}
+
+.rules .rule:target {
+    background: var(--sl-color-accent-low);
+}
+
+.rules a.rule-label {
+    font-family: var(--sl-font-mono);
+    font-size: var(--sl-text-sm);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.rules .rule-body,
+.rules .rule-body > :first-child {
+    margin: 0;
+}
+
+.rules .rule-planned {
+    display: inline-block;
+    padding-inline: 0.45em;
+    border: 1px dashed var(--sl-color-orange);
+    border-radius: var(--capsule-radius-pill);
+    font-size: var(--sl-text-xs);
+}
+
+/* Source embeds (src/lib/remark-source.mjs). */
+.sl-markdown-content details.source-embed summary {
+    font-size: var(--sl-text-sm);
+}

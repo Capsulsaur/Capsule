@@ -13,7 +13,6 @@ import {
     designSidebar,
     mapFindings,
     ownerTable,
-    pagesForFile,
     requiredBy,
 } from './docs-graph.mjs';
 import { PAGES, REDIRECTS, WHY } from './docs-map.mjs';
@@ -22,7 +21,7 @@ const ROOT = resolve(import.meta.dirname, '../../..');
 const CONTENT = resolve(ROOT, 'capsule-docs/src/content/docs');
 
 describe('the docs map', () => {
-    test('matches the pages, modules and crates in the tree', () => {
+    test('matches the pages and crates in the tree', () => {
         expect(treeFindings(ROOT)).toEqual([]);
     });
 
@@ -125,8 +124,8 @@ const row = (slug, subsystem, needs = [], owns = []) => ({
 const SMALL = {
     components: [component('low', 0), component('high', 1)],
     subsystems: [
-        { id: 'low/a', label: 'A', modules: ['x/one'] },
-        { id: 'high/b', label: 'B', modules: [] },
+        { id: 'low/a', label: 'A' },
+        { id: 'high/b', label: 'B' },
     ],
     pages: [
         row('design/a', 'low/a'),
@@ -136,7 +135,6 @@ const SMALL = {
 };
 const TREE = {
     slugs: ['design/a', 'design/b', 'design/c'],
-    modules: ['x/one'],
 };
 const broken = (change, tree = TREE) =>
     mapFindings({ ...SMALL, ...change }, tree).join('\n');
@@ -202,12 +200,6 @@ describe('mapFindings', () => {
     ])('reports %s', (_name, change, message) => {
         expect(broken(change)).toMatch(message);
     });
-
-    test('reports unclaimed and vanished modules', () => {
-        const findings = broken({}, { ...TREE, modules: ['x/two'] });
-        expect(findings).toMatch(/x\/two belongs to no subsystem/);
-        expect(findings).toMatch(/x\/one is claimed but does not exist/);
-    });
 });
 
 test('requiredBy and affectedBy invert needs', () => {
@@ -217,12 +209,6 @@ test('requiredBy and affectedBy invert needs', () => {
         'design/b',
         'design/c',
     ]);
-});
-
-test('pagesForFile finds the pages of a changed module', () => {
-    expect(pagesForFile(SMALL, 'x/src/one/deep.rs')).toEqual(['design/a']);
-    expect(pagesForFile(SMALL, 'x/src/one.rs')).toEqual(['design/a']);
-    expect(pagesForFile(SMALL, 'README.md')).toEqual([]);
 });
 
 test('designSidebar nests subsystems only where a component has several', () => {
@@ -238,10 +224,7 @@ test('designSidebar nests subsystems only where a component has several', () => 
     expect(
         designSidebar({
             ...SMALL,
-            subsystems: [
-                ...SMALL.subsystems,
-                { id: 'high/c', label: 'C', modules: [] },
-            ],
+            subsystems: [...SMALL.subsystems, { id: 'high/c', label: 'C' }],
             pages: [
                 row('design/high', 'high/b'),
                 ...SMALL.pages.slice(0, 2),

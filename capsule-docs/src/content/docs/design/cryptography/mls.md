@@ -1,113 +1,180 @@
 ---
 title: MLS Group Membership
-description: How Capsule binds MLS (RFC 9420) to its identity layer and uses it for album membership
-audit:
-  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
-  date: 2026-12-01
-  digest: sha256:326f610ae0883c2ad88ef77f7bcfb32d65827661a2b74618357cf9c7173ee426
-  basis: sha256:0025a08f7f65cdebdea667dc3cc5cc0f90b1182f5c0ba556265f3ffc3795ba7e
+description: How Capsule uses MLS for album membership, how a leaf is bound to a device, what a joiner receives, and what MLS does not give
+audit: none
+governs:
+  - capsule-core/src/crypto/authority/openmls_authority/mod.rs
+  - capsule-core/src/crypto/authority/openmls_authority/identity.rs
+  - capsule-core/src/crypto/authority/openmls_authority/identity/**
+  - capsule-core/src/crypto/authority/openmls_authority/provider.rs
+  - capsule-core/src/crypto/authority/openmls_authority/tests.rs
 ---
 
-- **B1.** Album membership is MLS (RFC 9420) over OpenMLS with the X-Wing ciphersuite `0x004D` ([](/design/cryptography/primitives/#mls-ciphersuite)).
-- **B2.** `OpenMlsAuthority` (`capsule-core/src/crypto/authority/openmls_authority/`) implements `AlbumAuthority` ([](/design/cryptography/keys/#write-authority-interface)); `ReferenceAuthority` is the deterministic fixture.
-- **B3.** Interop is a non-goal, so the codepoint is private. A ratified suite is a re-pin via the upgrade ceremony ([](/design/versioning/#album-upgrade-ceremony)) and `crypto_suite_id` ([](/design/cryptography/primitives/#versioning-identifiers)).
-- **B4.** ChaCha20-Poly1305 ([](/design/cryptography/primitives/#mls-control-aead)) protects only control traffic. User data uses AES-GCM ([](/design/cryptography/primitives/#bulk-aead)).
-- **B5.** LeafNodes are Ed25519-only, so PQ authentication lives at the identity layer: identity certificates sign the MLS key with **both** halves of the hybrid signature ([](/design/cryptography/primitives/#signature-scheme)). Peers MUST verify both before admitting a leaf. The leaf key itself is a software key ([](/design/cryptography/keys/#device-keys)).
-- **B6.** Blocking a user removes all their devices in one `Commit`, so one epoch bump.
+An album's members change. Every change must give newcomers a key and deny it to those who left, among devices that are offline at different times and through a server that nobody trusts. MLS is the standard protocol for that problem.
+
+In MLS a **group** has a tree of **leaves**, one per device. A **commit** changes the group and opens a new **epoch** with fresh secrets. A newcomer publishes a **KeyPackage** in advance, and whoever adds them sends a **Welcome** that carries the new epoch's secrets and a signed description of the group, the **GroupInfo**. Members can also send **application messages**, encrypted to the epoch. The server orders commits and relays everything.
+
+## Threat
+
+The server may reorder, withhold and replay. A member may send any message the protocol lets a member send. A quantum attacker may later forge an Ed25519 signature. Limits, the important ones first:
+
+- **No production album is an MLS group.** The ceremonies below exist in the core with tests, and no client runs them ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)). The server has no delivery of commits.
+- **A receiving member does not verify a new leaf's hybrid binding**, and neither does a joiner. Only the device that adds a leaf does. Everyone else admits the leaf on Ed25519 alone (B3).
+- **Nothing checks that a committer was entitled to commit** ([](/design/cryptography/album-keys/#who-may-commit)), or that a key delivery came from the committer ([](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it)).
+- **The history policy is told to the joiner, not bound into the group.**
+- **MLS secrecy does not extend to photos** ([](#forward-secrecy--post-compromise-security)).
+
+## Ciphersuite Binding
+
+Albums run the X-Wing suite, because a group key recorded today would otherwise fall to a quantum computer later. Interoperating with other MLS applications is not a goal, so a private codepoint costs nothing. A ratified suite is adopted by the album upgrade ceremony ([](/design/versioning/#album-upgrade-ceremony)).
+
+:::rules[Suite]{complete}
+
+S1. A group runs the suite of [](/design/cryptography/primitives/#mls-ciphersuite) and no other, and an authority over any other suite fails its own check.
+
+:::
+
+## Identity Binding
+
+The suite signs with Ed25519 alone, so MLS by itself says nothing post-quantum about who is in the group. Capsule puts that in the leaf's credential: the device's DSK signs the leaf key with both halves, and the DSK is in the user's directory, which the identity key signs. A forged leaf then needs both algorithms broken.
+
+```mermaid title="From a user's identity to a leaf"
+flowchart LR
+    IK["User IK"]:::accent -->|"hybrid, signs directory"| DSK["Device signing key"]:::client
+    DSK -->|"hybrid, signs the binding"| LEAF["MLS leaf key<br/>Ed25519"]:::client
+    LEAF -->|"Ed25519, signs"| COMMIT["Commits and messages"]:::server
+```
+
+::source{file="capsule-core/src/crypto/authority/openmls_authority/identity.rs" symbol="LeafBindingCore"}
+
+:::rules[Leaf binding]{complete}
+
+B1. A binding names the user, the device and the leaf's own signature key, so it cannot be moved to another leaf.
+
+B2. The device that adds a leaf verifies its binding against the user's directory first: the same key, the same user, a listed device, and both halves of the DSK's signature. Otherwise nothing changes in the group.
+
+B3 (planned #1532). Every member that processes a commit, and every joiner, verifies both halves of the binding of every leaf it has not verified before, and refuses the commit or the Welcome on a failure. The directory it verifies against is verified under the user's identity key, and a device it marks revoked is refused. Today neither path verifies a binding, and the check that exists ignores `revoked_at`.
+
+:::
 
 ## Membership Operations
 
-- **O1.** Every ceremony is idempotent ([](/design/threat-model/validation/#idempotency-invariants)).
-- **O2.** Who may commit which ceremony, and who may send which key delivery, is owned by [](/design/cryptography/keys/#key-delivery-and-who-may-send-it). Members reject a commit that breaks it.
+A commit also carries, in its authenticated data, the public half of the new epoch's write-tier key. Members learn it from the commit itself, under the committer's leaf signature, and so no message can substitute another.
+
+```mermaid title="Adding Bob (planned in production)"
+sequenceDiagram
+    participant O as Owner's device
+    participant S as Server
+    participant M as Other members
+    participant B as Bob's device
+    O->>S: fetch Bob's KeyPackages and directory
+    O->>O: verify Bob's leaf bindings
+    O->>S: Add + Commit, all of his devices, attesting the new write key
+    S->>M: commit
+    M->>M: verify bindings, process, export the AMK
+    S->>B: Welcome
+    B->>B: verify bindings, join, export the AMK
+    O->>B: earlier AMKs the policy allows, and the write key if he writes
+```
+
+:::rules[Every ceremony]{complete planned="#1359"}
+
+O1. A ceremony is idempotent ([](/design/threat-model/validation/#idempotency-invariants)). A replayed commit is refused and changes nothing.
+
+O2. Members refuse a commit whose committer was not entitled to it ([](/design/cryptography/album-keys/#who-may-commit)).
+
+O3. A commit attests the write-tier public key of the epoch it opens, and a commit whose attestation names another epoch is refused.
+
+:::
 
 ### Add user Bob to album
 
-- **A1.** The owner commits it, in order:
-  1. Fetch Bob's KeyPackages from the device directory ([](/design/cryptography/keys/#device-directory)).
-  2. `Add` + `Commit` with all of his devices as leaves.
-  3. Bob exports the new epoch's AMK from his `Welcome`. The committer sends him the older AMKs H4 allows and, if Bob is a writer, the epoch's write-tier key.
+:::rules[Adding a user]{complete planned="#1359"}
+
+U1. The owner adds all of Bob's devices in one commit. Bob exports that epoch's AMK from his Welcome, and the committer sends what [](#history-delivery-for-new-joiners) allows.
+
+:::
 
 ### Remove user Charlie
 
-- **R1.** The owner commits it, in order:
-  1. `Remove` + `Commit` for all of Charlie's devices. The new MLS epoch excludes him.
-  2. Every remaining member exports the new epoch's AMK, which Charlie cannot compute. The committer mints the epoch's write-tier key and seals it to the remaining writers.
-- **R2.** All later uploads use the new epoch.
-- **R3.** Charlie keeps the AMKs he held: past access cannot be undone.
+Removal and blocking are the same commit. Charlie keeps the AMKs he held, so it denies the future and not the past.
+
+:::rules[Removing a user]{complete planned="#1359"}
+
+U2. The owner removes all of Charlie's devices in one commit, so one epoch opens. Every remaining member exports an AMK that Charlie cannot compute, the committer gives the new write key to the remaining writers, and later uploads use the new epoch.
+
+U3. Removing a user who is not a member changes nothing and opens no epoch. A device refuses to block its own user.
+
+:::
 
 ### Add new device for existing member
 
-- **D1.** If Alice is the owner or a writer, one of her existing devices commits the new leaf. If she is a reader, her device proposes it and an owner or writer commits.
-- **D2.** The new device exports the current AMK from its `Welcome`, and the committer's history bundle carries every older AMK Alice is entitled to.
-- **D3.** First-device enrollment: [](/design/device-enrollment/).
+:::rules[Own devices]{complete planned="#1359"}
+
+U4. If Alice is the owner or a writer, one of her devices commits the new leaf. If she is a reader, her device proposes it and an owner or writer commits. The new device receives every AMK Alice is entitled to.
+
+:::
 
 ### Remove lost device
 
-- **L1.** One of the user's remaining devices commits the `Remove` or, for a reader, proposes it for an owner or writer to commit.
-- **L2.** As with a user removal, the epoch MUST advance, because the lost device's keys are presumed compromised.
-- **L3.** A lost device held the account master key, so the account-level response is [](/design/cryptography/keys/#master-key-compromise).
+:::rules[A lost device]{complete planned="#1359"}
+
+U5. One of the user's remaining devices commits the removal, or proposes it if the user is a reader. The epoch must advance, because the device's keys are presumed taken.
+
+:::
+
+A lost device held the master key, so the account has to be rescued as well ([](/design/cryptography/keys/#master-key-compromise)).
 
 ## History Delivery for New Joiners
 
-- **H1.** A member that processed an epoch's commit, or joined at it, exports that epoch's AMK itself ([](/design/cryptography/keys/#where-an-amk-comes-from)).
-- **H2.** Everything else rides four MLS application messages, canonical CBOR, whose sender rules are in [](/design/cryptography/keys/#key-delivery-and-who-may-send-it):
+A joiner exports the epoch it joined at and can compute nothing earlier. What it receives of the past is the album's choice and not the inviter's: a policy per add would make what Bob can read depend on who added him.
 
-| Message                                                  | Carries                                                                                                                |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `AlbumKeyDistribution { amk_version, amk_bytes }`        | A receipt for the current epoch, compared against the receiver's own export                                            |
-| `WriteTierDistribution { amk_version, write_tier_seed }` | The epoch's write-tier private half, sealed to each writer                                                             |
-| `AlbumHistoryBundle`                                     | A joiner's prior epochs, each with its AMK and attested write-tier public key, never a private half                    |
-| A signed upgrade intent                                  | The intent ([](/design/versioning/#album-upgrade-ceremony)), processed by the upgrade path and refused by key delivery |
+Four application messages, in canonical CBOR, carry what a member cannot compute:
 
-- **H3.** Key management owns the AMK ([](/design/cryptography/keys/#album-master-keys-amks)) and encryption consumes it ([](/design/cryptography/encryption/#asset-key-derivation)).
-- **H4.** `history_policy` is fixed per album, not per add, and set at creation, so a user's readable range never depends on who added them:
-  - `Full`: every AMK since v1; the default for shared albums.
-  - `Capped(n)`: only recent epochs; older assets show placeholders.
-- **H5.** Changing the policy requires an album upgrade ceremony ([](/design/versioning/#album-upgrade-ceremony)).
-- **H6. Epoch ceiling on join.** The joiner takes the highest `amk_version` attested by the Welcome's commit chain as its monotonic ceiling and rejects any manifest claiming a higher epoch. It never trusts the server's counter ([](/design/cryptography/keys/#write-authorization)).
+::source{file="capsule-core/src/crypto/authority/openmls_authority/messages.rs" symbol="MlsAppPayload"}
+
+A key receipt and the write key are per epoch. The history bundle is sent at joining and carries earlier epochs' AMKs with their public write keys, and no private half. An upgrade intent goes to the upgrade path ([](/design/versioning/#album-upgrade-ceremony)) and key delivery refuses it. The messages are `AlbumKeyDistribution`, `WriteTierDistribution` and `AlbumHistoryBundle`. Who may send each is [](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it).
+
+:::rules[History]{complete planned="#1359"}
+
+H1. `history_policy` is fixed per album at creation. `Full` is the default and gives every AMK since the first. `Capped(n)` gives the newest _n_ epochs, the joined one included, and older assets show placeholders.
+
+H2. Changing the policy takes an album upgrade.
+
+H3. A joiner takes the epoch it joined at as its ceiling, from the group and not from the server, and refuses any manifest above it.
+
+:::
 
 ## Comments and Reactions
 
-- **C1.** Members of an album may comment on an asset or on the album and react to an asset. Each comment and reaction is end-to-end encrypted, authenticated by MLS and invisible to the server.
-
-```rust
-AlbumActivity {
-  activity_id: UUIDv7,
-  target:      Album | Asset(asset_id),
-  kind:        Comment { text: String /* ≤ 4096 bytes */ } | Reaction { emoji: String /* one grapheme */ },
-  replaces:    Option<activity_id>,   // an edit, by the original author only
-  removes:     Option<activity_id>,   // a delete, by the author or the album owner
-  _unknown:    Map,
-}
-```
-
-- **C2.** It is an MLS application message of the current epoch, so the sender is authenticated by the group and only current members can read it. Any member, reader or writer, may send one.
-- **C3.** The sender also posts the same record sealed under the epoch's AMK, in the metadata-blob format ([](/design/cryptography/encryption/#metadata-blob-wire-format)). A new device or a joiner reads past activity within the album's `history_policy` (H4); a removed member reads none from later epochs.
-- **C4.** Activity is ordered by epoch, then by the sender's sequence within it, then by `activity_id`. Edits and deletes are later records, so replay is idempotent.
-- **C5.** The owner may remove any comment; a removal hides it on every member's device. Reporting to the server operator: [](/design/moderation/).
-- **C6.** A member's device raises a local alert after it syncs new activity ([](/design/notifications/#alert-classes)); no server composes or relays one.
-- **C7.** A share-link viewer has no group membership and can neither read nor write activity.
+Members can comment on photos over the same group messages. The design is unbuilt and has a page of its own: [](/design/cryptography/comments/).
 
 ## Forward Secrecy & Post-Compromise Security
 
-- **F1.** True forward secrecy does not apply to at-rest ciphertext, which persists.
-- **F2.** Each epoch bump guarantees that compromising the current epoch reveals nothing about past epochs and that removed members cannot read future epochs.
-- **F3.** Forward secrecy for data in transit comes from TLS 1.3 ([](/design/networking/#transport-security)).
-- **F4.** Lost commits, divergence and re-keying: [](/design/mls-resilience/).
+MLS gives both for its own secrets. An epoch's secrets are deleted as the group moves on, so taking a member's current MLS state yields no earlier epoch's MLS secrets. A commit with fresh randomness locks out an attacker who had an earlier state.
+
+**Neither carries over to photos.** Each AMK is kept, in the album store, in the escrow and in backups, because the photos under it are kept. Compromising a device reveals every epoch it holds, past ones included. What an epoch change does give is the other direction: a removed member, or an attacker with an old epoch's keys and nothing else, learns nothing about later epochs. Data in transit has TLS's forward secrecy ([](/design/networking/#transport-security)).
+
+Lost commits, divergence and re-keying are [](/design/mls-resilience/).
 
 ## Validation
 
-- **V1. Round trip:** add user, add device, remove user, remove device and AMK rotation, with all members' views agreeing after each commit.
-- **V2. Welcome:** `Full` delivers every prior AMK and decrypts every prior asset; `Capped(n)` leaves exactly the last _n_ epochs readable, the joined epoch, which the joiner exports itself, included.
-- **V3. Policy consistency:** the same user added through different devices or in different orders receives an identical AMK range.
-- **V4. Epoch ceiling:** a manifest claiming an epoch above the chain's attested ceiling is rejected.
-- **V5. Idempotency:** a replayed commit is rejected and leaves state unchanged.
-- **V6. Joiner trust:** a history bundle or write-tier delivery from any leaf other than the Welcome's GroupInfo signer is rejected, even when it arrives first.
-- **V7. Identity binding:** a LeafNode key without an ML-DSA identity signature is rejected.
-- **V8. Concurrent commits (smoke):** parallel proposers converge without splitting the group.
+All in `capsule-core/src/crypto/authority/openmls_authority/tests.rs`:
 
-End-to-end cases are in the [E2E case index](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-e2e/src/lib.rs).
+- Round trip: `four_ceremony_round_trip_converges_all_member_views`.
+- History: `welcome_full_history_delivers_every_prior_amk`, `welcome_capped_history_delivers_only_last_n_epochs`, `history_policy_is_consistent_across_adds`.
+- Ceiling: `joiner_adopts_epoch_ceiling_from_chain_and_rejects_beyond`.
+- Replay: `replaying_a_commit_is_rejected_and_state_is_unchanged`.
+- Binding, at the adder only: `leaf_binding_is_enforced_against_the_device_directory`.
+- Removal: `removed_member_cannot_obtain_subsequent_amks`, `per_user_block_removes_every_device_bumps_the_epoch_and_rotates_the_write_tier`.
+- Concurrency: `concurrent_commits_converge_without_divergence`.
 
-## Known Gaps
+Not tested: a binding that a member or joiner must refuse (B3), a delivery from another leaf, and a commit its sender was not entitled to. None of these is built.
 
-- Album activity is not implemented: no `AlbumActivity` message, record or alert exists.
+## Gaps
+
+- [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359): MLS albums in production.
+- [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360): sender checks and per-writer sealing.
+- [#1476](https://github.com/Capsulsaurus/Capsule/issues/1476): roles.
+- [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): the key history in the group context.
+- [#646](https://github.com/Capsulsaurus/Capsule/issues/646): libcrux advisories.

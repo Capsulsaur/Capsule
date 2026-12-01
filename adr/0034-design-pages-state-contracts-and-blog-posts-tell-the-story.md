@@ -3,7 +3,7 @@
 - **Status:** accepted
 - **Date:** 2026-11-29
 - **Supersedes:** —
-- **Superseded by:** —
+- **Superseded by:** [ADR-0041](0041-pages-argue-then-bind-in-rule-blocks.md), in part: a page gives its reasons
 - **Contract:** [Core Principles § Doc Structure](../capsule-docs/src/content/docs/design/principles.md#doc-structure)
 - **Issues:** #1404
 

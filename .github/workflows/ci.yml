@@ -94,10 +94,6 @@ jobs:
               - 'capsule-android/src/main/res/values*/strings.xml'
               # The `prev-release-compat` job's flow.
               - 'scripts/prev-release-compat.sh'
-              # `translate-readme-check` (also in `check-rust`) gates README.md's
-              # generated language regions and the translations derived from it,
-              # so a README-only edit must still pay the Rust gate.
-              - 'README*.md'
               # `i18n-guard` scans these client sources for hard-coded literals and
               # physical-direction layout, and the `rust` job is the only CI route to
               # it, so a client-only change must pay the Rust gate. Same surfaces as
@@ -148,7 +144,6 @@ jobs:
               - 'capsule-docs/src/content/docs/**'
               - 'capsule-docs/astro.config.mjs'
               - 'capsule-docs/endpoint-census-allowlist.txt'
-              - 'capsule-docs/planned-modules.txt'
               - 'capsule-docs/public/versions.json'
               - 'capsule-docs/src/lib/**'
               - 'capsule-server/openapi.json'

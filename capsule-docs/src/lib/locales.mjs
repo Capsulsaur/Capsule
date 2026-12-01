@@ -58,17 +58,17 @@ export const LOCALE_KEYS = Object.freeze(DOCS_LOCALES.map(({ key }) => key));
 const KEYS = new Set(LOCALE_KEYS);
 
 /**
+ * Whether the translations are part of the site. Not until v1 (ADR-0040): the
+ * locales stay known, so a link to a translation redirects to its English page
+ * (src/lib/docs-router.mjs).
+ */
+export const TRANSLATIONS_PUBLISHED = false;
+
+/**
  * The pages every locale translates, as content paths relative to
  * `src/content/docs/`. Every other page falls back to English.
  */
-export const TRANSLATED_PAGES = Object.freeze([
-    'index.mdx',
-    'support.mdx',
-    'guides/getting-started.md',
-    'guides/user-guide.md',
-    'guides/self-hosting.md',
-    'guides/troubleshooting.md',
-]);
+export const TRANSLATED_PAGES = Object.freeze([]);
 
 /**
  * First path segments the site serves once for every locale, outside
@@ -92,17 +92,20 @@ export const SHARED_ROOTS = Object.freeze([
 const SHARED = new Set(SHARED_ROOTS);
 
 /**
- * Starlight's `locales` option: English at the root, then every locale.
+ * Starlight's `locales` option: English at the root, then every published
+ * locale.
  *
  * @returns {Record<string, { label: string, lang: string, dir?: 'rtl' }>}
  */
 export function starlightLocales() {
     return Object.fromEntries([
         ['root', { label: ROOT_LOCALE.label, lang: ROOT_LOCALE.lang }],
-        ...DOCS_LOCALES.map(({ key, label, lang, dir }) => [
-            key,
-            dir === 'rtl' ? { label, lang, dir } : { label, lang },
-        ]),
+        ...(TRANSLATIONS_PUBLISHED ? DOCS_LOCALES : []).map(
+            ({ key, label, lang, dir }) => [
+                key,
+                dir === 'rtl' ? { label, lang, dir } : { label, lang },
+            ],
+        ),
     ]);
 }
 

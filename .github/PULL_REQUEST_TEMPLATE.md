@@ -2,6 +2,9 @@
 
 ## Description
 
+## Evidence
+<!-- What you ran, what would fail without this change, and what you did not check -->
+
 ## Related Issues
 <!-- e.g., "Closes #123" or "N/A" -->
 
@@ -11,4 +14,4 @@
 - [ ] My code follows the project's style guidelines according to [CONTRIBUTING.md](../CONTRIBUTING.md).
 - [ ] Tests pass
 - [ ] No sensitive info / secrets
-- [ ] Docs updated if needed
+- [ ] The pages `mise run docs-for -- --diff` prints are current

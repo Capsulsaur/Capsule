@@ -1,0 +1,125 @@
+---
+title: Network admission
+description: Connection classes, the path a client reports, and which requests may leave on a metered one
+audit: none
+governs:
+  - capsule-sdk/src/net/path.rs
+  - capsule-sdk/src/net.rs
+  - capsule-sdk/src/staged.rs
+  - capsule-sdk/src/cache_budget.rs
+---
+
+A photo library can spend a month's mobile data in an evening. The client has to know what the current network costs and decide, before a byte leaves, whether this request is worth it. The decision belongs in one place, so that no code path can spend data by forgetting to ask.
+
+## Failure it answers
+
+A client that plans bulk transfer on a metered link costs the user money. A client that refuses everything on one is useless outside the home. **Today the first happens.** A session that has had no report plans as unmetered, and neither native app reports its path, so a phone plans every transfer as if it were on Wi-Fi ([#1379](https://github.com/Capsulsaurus/Capsule/issues/1379)). The per-request layer described below does not exist ([#1458](https://github.com/Capsulsaurus/Capsule/issues/1458)). What exists is the path monitor, the plan and the tier gates of uploads.
+
+## Design
+
+The client never probes the network. A platform shell, or the command line's flags, reports what the operating system says. The SDK stamps the report, derives one **connection class** and computes a **plan**, a pure function of the report, the observed behaviour of the link, the server's advice and compiled bounds.
+
+```mermaid title="From a report to a decision"
+flowchart LR
+    O[OS listeners] --> S[Path snapshot]
+    L[Observed resets and stalls] --> P
+    S --> P[Plan]
+    V[Server advice, can only lower] --> P
+    P --> T[Upload tiers and windows]
+    P -.->|planned| A{Admission per request}
+    A -.-> Send
+    A -.-> Hold
+    A -.-> Ask
+    A -.-> Refuse
+```
+
+## Connection Classes
+
+The set is closed. No operating system reports `adverse`. It is derived from repeated resets and stalls in a sliding window and dropped after a clean run.
+
+::source{file="capsule-sdk/src/net.rs" symbol="ConnectionClass"}
+
+:::rules[Classes]{complete}
+
+C1. The class follows from the report in a fixed order: no path, then data saver, then expensive or not explicitly unmetered, then unmetered. An offline path is never promoted to adverse.
+
+C2 (planned #1458). Every consumer reads the class from the one snapshot. The cache budget samples a source of its own today.
+
+:::
+
+## Path Snapshot
+
+A report carries cost, reachability, interface, power, thermal state and how long the app may run.
+
+:::rules[The snapshot]{complete}
+
+P1. The SDK never probes the network itself.
+
+P2 (planned #1379). Until the first report a session plans as reachable and metered, so a shell that forgets to report loses bulk transfer instead of spending a user's data. Only a desktop shell or the command line may report unmetered without a signal from the system.
+
+P3 (planned #1379). Every native client reports once when a session opens, before any transfer, and again whenever a listener fires.
+
+P4. Each report is stamped with a generation, which advances only when reachability, interface or cost changes. Power, heat and execution change the plan and never the path.
+
+P5. A new generation starts with fresh connections and a reset detector, and an outcome observed on a replaced path is dropped.
+
+P6. A change that narrows the plan stops work the new plan forbids, which re-plans and resumes from what the server holds, so it costs at most the bytes in flight.
+
+:::
+
+:::rules[The plan]{complete}
+
+L1. The plan is a pure function. The server is not in the loop, and its advice can only lower a window.
+
+L2. No path, or a critical thermal state, runs nothing.
+
+L3. Anything but an unmetered and well-behaved link holds the bulk tiers, as do low power, a serious thermal state and a background deadline under a minute. The index tier still runs.
+
+L4. Low power and a serious thermal state narrow a lane to one session.
+
+L5. The user's force-sync lifts a hold on cost or link behaviour, and never one on the path, power or heat.
+
+:::
+
+::source{file="capsule-sdk/src/net/path.rs" symbol="Hold"}
+
+## Admission and Priority
+
+The layer sits at the transport seam, so a hand-written path cannot skip it and a change of backend keeps it. It reads the request's class, the snapshot and the user's policy, and answers send, hold, ask or refuse.
+
+:::rules[Admission]{complete planned="#1458"}
+
+A1. Every request has a class. The SDK maps each generated operation to a default, a test fails on an operation that has none, and an operation that serves several classes defaults to its most restrictive one, which the caller may raise.
+
+A2. Interactive requests are the ones a person waits on: sign-in, a feed page, a control operation, a single metadata record. Bulk requests carry the priority of the transfer scheduler ([](/design/transfer/download/)).
+
+A3. The policy is allow, ask or deny per class and connection class. Unmetered allows everything, adverse holds the bulk classes and offline holds everything, whatever the policy says. The defaults for the two cost classes are the table below.
+
+A4. Ask raises one event per user action or batch, naming the class, the count, the estimated bytes and the connection class. The answers are once, always on this kind of network, and not now. A consent covers that batch on the current path generation and no other.
+
+A5. In the background, ask is hold.
+
+A6. Held and refused work is counted and shown as waiting, never dropped in silence.
+
+A7. Force-sync answers once for every bulk class on the current generation.
+
+A8. Cancellation is per request. When the reason for a request goes, its body stream is dropped at once and a resume reads server truth.
+
+:::
+
+| Class                                         | Metered | Data saver            |
+| --------------------------------------------- | ------- | --------------------- |
+| Interactive, and index-tier records           | allow   | allow                 |
+| Visible and near-view thumbnails and previews | allow   | allow, thumbnail only |
+| Original the user asked for                   | ask     | ask                   |
+| Prefetch, bulk reconciliation, backup         | deny    | deny                  |
+
+## Validation
+
+`path/tests.rs::the_plan_matches_every_golden_row`, `path/tests.rs::the_plan_is_pure`, `path/tests.rs::force_sync_lifts_only_cost_and_adverse_holds`, `path/tests.rs::only_reachability_interface_or_cost_is_a_new_path`, `path/tests.rs::a_new_path_advances_the_generation_and_resets_the_detector`, `path/tests.rs::an_outcome_on_a_replaced_path_is_dropped` and `path/tests.rs::a_new_generation_builds_a_new_client` cover the snapshot and the plan. `net/tests.rs::signals_map_to_the_expected_class` and `net/tests.rs::offline_is_never_promoted_to_adverse` cover the classes.
+
+Nothing tests admission, an unreported path, or a native app's reports.
+
+## Gaps
+
+[#1379](https://github.com/Capsulsaurus/Capsule/issues/1379) and [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458). The reconciliation gate refuses even metadata-only sync off an unmetered link, against the table above, until #1458.

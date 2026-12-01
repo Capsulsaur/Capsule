@@ -1,29 +1,68 @@
 ---
 title: Design Overview
 description: How Capsule's design docs are organized and where to start
-audit:
-  commit: f8a82105b7c9cb43d6f603bc817e4bb5adc1030e
-  date: 2026-11-23
-  digest: sha256:8820e18995f7821ff8a3ee32eb329e260edd965af481a74a55a071499861dad7
+audit: none
+governs:
+  - capsule-docs/src/lib/docs-map.mjs
 ---
 
-Capsule is an end-to-end-encrypted personal photo and media store with optional federation. These design docs are its normative specification. Every primitive, schema and protocol is declared in exactly one **owner doc** and referenced by anchor everywhere else ([](/design/principles/#single-source-of-truth)).
+Capsule is an end-to-end-encrypted personal photo and media store with optional federation. A server keeps the bytes
+and cannot read them; the clients hold every key and do every check that matters. These pages say how that holds
+together, what it depends on, and where it does not hold yet.
 
-## The shape of the system
+They are the normative specification. A rule marked _planned_ is a contract with no code behind it, and links the
+issue that builds it. A page marked tentative or draft is a proposal, not a contract
+([](/design/developer-docs/#page-status)).
 
-The design stacks in layers, each building on the one below. The sidebar groups follow this order.
+## The system in one picture
 
-- **Foundations:** the [](/design/principles/) every component obeys, the [](/design/api-surfaces/) map from server surface to transport, and how those surfaces become published reference ([](/design/developer-docs/)).
-- **Cryptography:** the [](/design/cryptography/primitives/) inventory, the key hierarchy ([](/design/cryptography/keys/)), [](/design/cryptography/mls/) with its resilience contracts ([](/design/mls-resilience/)), [](/design/cryptography/encryption/), and [](/design/cryptography/provenance/). The server holds only opaque ciphertext, never a key.
-- **Identity and access:** [](/design/authentication/), [](/design/authorization/) and [](/design/device-enrollment/).
-- **Storage:** the [](/design/filesystem/server/) and [](/design/filesystem/client/), the [](/design/metadata/) sidecar schema, [](/design/thumbnails/) and [](/design/quota/).
-- **Import and sync:** the [](/design/import/pipeline/), [](/design/export/), the [](/design/transfer/upload/) protocol, [](/design/transfer/download/) and sync, storage verification under [](/design/transfer/durability/), [](/design/backup-recovery/) and [](/design/versioning/).
-- **Sharing and federation:** server-to-server [](/design/federation/), device-to-device [](/design/peering/), [](/design/share-links/), [](/design/web-upload/) for guest drops, and [](/design/moderation/).
-- **Organization and clients:** [](/design/organization/) (albums and stacks), [](/design/search/), [](/design/places/), native client duties ([](/design/clients/)) and the operating systems they plug into ([](/design/platform-integrations/)), how a key-free server reaches a user at all ([](/design/notifications/)), [](/design/i18n/), and on-device [](/design/ai/).
-- **Threat model:** the cross-cutting damage-scenario map ([](/design/threat-model/scenarios/)), the risk register ([](/design/threat-model/risks/)), [](/design/threat-model/validation/), and [](/design/threat-model/schema-rules/), which bound what a faulty or hostile client can do.
+```mermaid title="What each side holds; select a part to open its pages"
+flowchart LR
+  subgraph client [Client]
+    keys[Keys and plaintext]:::client
+    verify[Signature and<br/>freshness checks]:::client
+  end
+  subgraph server [Server]
+    gate[Structural checks<br/>without keys]:::server
+    index[(Signed records and<br/>key-free facts)]:::store
+    blobs[(Sealed blobs)]:::store
+  end
+  keys -- "sealed blobs, signed records" --> gate
+  gate --> index
+  gate --> blobs
+  index --> verify
+  blobs --> verify
+  verify --> keys
+
+  click keys "/design/cryptography/"
+  click verify "/design/threat-model/validation/"
+  click gate "/design/threat-model/validation/"
+  click index "/design/filesystem/server/"
+  click blobs "/design/filesystem/server/"
+```
+
+The server does hold things it can read: accounts and addresses, the signed but unencrypted manifests (ids, sizes,
+hashes, times, album membership) and its own logs. [](/design/filesystem/server/#postgresql-what-the-server-knows)
+lists them. What it never holds is a key, a photo, a thumbnail or a caption in the clear.
 
 ## Where to start
 
-- **New to the project?** Read [](/design/principles/), then the [](/design/cryptography/) overview.
-- **Implementing a feature?** Find the owner doc in the [](/design/principles/#single-source-of-truth) table.
-- **Reviewing security?** Start at the [](/design/threat-model/) and follow each damage scenario to the owner doc that defeats it.
+**To review the security.** Read [](/design/threat-model/) for the goals, the adversaries and what is not defended;
+[](/design/cryptography/) for the constructions and what they rest on; [](/design/cryptography/keys/) for who holds
+which key; [](/design/cryptography/provenance/) for the signed history; then
+[](/design/threat-model/validation/) for the checks and [](/design/threat-model/risks/) for the faults those checks
+cannot see.
+
+**To review how data is kept safe.** Read [](/design/versioning/) for the nine invariants every version must uphold,
+[](/design/transfer/) for what can fail between a device and the server, [](/design/transfer/durability/) for when an
+original may be released, and [](/design/backup-recovery/) for what is left after a loss.
+
+**To change the code.** Run `mise run docs-for -- <path>`, which names the pages that govern a file. Read
+[](/design/principles/) once, and [](/development/components/) for which crate is which.
+
+**To run a server.** Start at [](/guides/self-hosting/).
+
+## The map
+
+The sidebar groups the pages by the part of the system that implements them. The same map, with the owner of each
+subject, is generated into [](/design/principles/#single-source-of-truth).

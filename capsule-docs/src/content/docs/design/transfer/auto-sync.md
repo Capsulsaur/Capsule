@@ -1,0 +1,84 @@
+---
+title: Auto Sync
+description: When a device syncs by itself, on which connections, and what a background transfer must never depend on
+audit: none
+governs:
+  - capsule-sdk/src/net/path.rs
+  - capsule-sdk/src/net.rs
+---
+
+A photo that has not left the phone is one dropped phone away from lost, but a backup that spends the user's data plan gets turned off. Auto sync is the policy between the two: what may run by itself, on which connection, and what a user is told when it has not run for too long. What sync moves is [](/design/sync/).
+
+## Failure it answers
+
+Two opposite failures: bytes spent that the user did not agree to, and a library that quietly stops being backed up. A third belongs to the platform. When an operating system runs a transfer while the app is suspended, the app's keys, tokens and logic are not there, so a request it queued may outlive everything it depended on.
+
+Background transfer is not in v1 ([](/design/clients/#platform-limitations)). Transfers run while the app is in the foreground.
+
+## Design
+
+### Synchronization Criteria
+
+:::rules[What may run by itself]{complete}
+
+A1. Feed pages, metadata and the index tier run on any usable connection, metered and constrained included.
+
+A2. Bulk uploads, original downloads and streaming import run by themselves only on an unmetered connection.
+
+A3 (planned #1458). The per-class admission policy owns these defaults and the user's overrides, including consent to spend metered data ([](/design/networking/#admission-and-priority)).
+
+A4 (planned #1298). Auto sync is offered only where the platform reports what it needs, such as metered detection. When a check fires the client reconciles everything pending while the criteria hold, and re-evaluates if they change mid-transfer.
+
+:::
+
+### Background Execution
+
+```mermaid title="A transfer the operating system runs"
+sequenceDiagram
+    participant R as Rust core
+    participant N as Native code
+    participant O as OS daemon
+    participant S as Server
+    R->>R: seal chunks to files, build complete requests
+    R->>N: URL, method, headers, body file
+    N->>O: queue
+    Note over R: suspended
+    O->>S: send
+    O-->>N: done (not trusted)
+    N->>R: woken
+    R->>S: HEAD: what is committed?
+```
+
+:::rules[Background transfer]{complete planned="#1298"}
+
+B1. A background request is complete in its URL, headers and a body already in a file, so a daemon can run it while the core is suspended.
+
+B2. No queued request depends on an access token. The credential that replaces it is specified with background transfer ([](/design/authentication/)).
+
+B3. Rust builds the request and the operating system ships it. Native code hands over the specification, and never builds a request, holds a key or sees plaintext.
+
+B4. The core reconciles from server truth when it wakes and never trusts the daemon's report.
+
+B5. Every window is preemptible: a kill loses at most the chunks in flight, and nothing must finish.
+
+B6. Each platform uses its own scheduler with explicit network and power constraints, and work the user started shows its progress and can be cancelled. Desktop throttles itself under the maintenance gating rules ([](/design/filesystem/maintenance/#content-validation-expensive-scheduled)).
+
+:::
+
+### Notifications
+
+:::rules[Telling the user]{open="delivery and snoozing are the notifications page's"}
+
+N1 (planned #1604). After two weeks without a completed sync while changes remain, the client offers a one-tap sync that ignores the connection criteria with consent, and signs in again if the session lapsed.
+
+N2. This is the `sync_stale` alert class, pre-armed so it fires on a device the operating system never schedules ([](/design/notifications/#the-pre-arm-rule)).
+
+:::
+
+## Validation
+
+`capsule-sdk/src/cache_budget/tests.rs::upload_policy_stages_exactly_when_bulk_defers` and `capsule-sdk/src/staged/tests.rs::a_new_generation_cancels_forbidden_work_within_one_tick` cover the criteria. Background execution is not built and not tested.
+
+## Gaps
+
+Background transfer [#1298](https://github.com/Capsulsaurus/Capsule/issues/1298), admission and consent [#1458](https://github.com/Capsulsaurus/Capsule/issues/1458), alert adapters [#913](https://github.com/Capsulsaurus/Capsule/issues/913).

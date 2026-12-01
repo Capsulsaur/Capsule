@@ -1,10 +1,7 @@
 ---
 title: SDK
 description: Which Capsule SDK surface each platform builds on
-audit:
-  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
-  date: 2026-12-01
-  digest: sha256:723a8515bf76a08062843f2b25a68d60b9414586a110103d9c70d2fdab0f983b
+audit: none
 ---
 
 Every Capsule client is built on one Rust crate, `capsule-sdk`. The native apps reach it through

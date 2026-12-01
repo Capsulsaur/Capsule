@@ -6,8 +6,25 @@ audit: none
 
 <!-- pre-release-only -->
 
-No release has been cut, so you build the server from source. The server stores only ciphertext and
-never decodes media; clients do all processing and encryption.
+:::caution[For testing only]
+Capsule is closed for internal testing ([](/guides/getting-started/)). Run a server for throwaway data, on a network you
+trust, with registration closed to strangers.
+:::
+
+You build the server from source. It stores only ciphertext and never decodes media.
+
+## What protects a server today, and what does not
+
+Read this before the rest. Each of these is designed and **not built**, and the sections below do not rely on it.
+
+| Not built                           | What that means for you                                       | Issue                                                        |
+| ----------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
+| A quota on new accounts             | Anyone who can register can fill your disk                    | [#1466](https://github.com/Capsulsaurus/Capsule/issues/1466) |
+| A free-space reserve                | A full disk refuses every write, finishing an upload included | [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467) |
+| Sealing of second-factor secrets    | A leaked database or backup discloses them                    | [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373) |
+| A clock check                       | The server neither detects nor reports a wrong clock          | [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480) |
+| A lock on the blob directory        | Nothing stops two servers from sharing one                    | [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243) |
+| Quarantine and repair of lost blobs | `scrub` reports damage, and you act on it                     | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
 
 ## What you need
 
@@ -75,22 +92,14 @@ On Linux, `flock` over NFS is emulated with byte-range locks, which the lock man
 hosts. With locking disabled, `serve` and `purge --apply` on different hosts can interleave their
 appends to a ledger.
 
-- **Run a power-cut drill before trusting the hardware.** A boot check of
-  the filesystem type, atomic rename and lock sharing is planned and not built yet, and no
+- **Run a power-cut drill before trusting the hardware.** No
   software check can see a disk, controller or hypervisor that acknowledges a flush it has not
   made. On the deployed hardware, upload while you
   cut power (not a clean shutdown), then boot and run `capsule-server scrub --deep`: every upload
   the server acknowledged must be intact
   ([](/design/filesystem/server/#blob-root-filesystem-contract)).
-- **Leave free space.** The blob root keeps a free-space reserve, by default the larger of 2% of
-  the volume and 4 GiB. Below it, new uploads are refused with `507` while uploads already on the
-  server finish and deletes still work ([](/design/quota/#enforcement-points)). The reserve is
-  planned and not built yet; until it is, a full disk refuses every write.
-- **Prune quarantine deliberately.** `quarantine/` keeps blobs that failed a re-hash or could not
-  be read until you delete them, except those since repaired. The planned
-  `capsule-server quarantine prune` lists before it removes and removes nothing without `--apply`
-  ([](/design/filesystem/server/#quarantine-retention)). `scrub` reports the quarantine's size, so
-  watch it there.
+- **Leave free space**, and alert on it.
+- **Watch the quarantine.** `scrub` reports its size.
 
 ### Reverse proxy
 
@@ -138,18 +147,6 @@ Start `serve` only once the clock is synchronized. Under systemd, order it after
 `time-sync.target` with `chrony-wait.service` or `systemd-time-wait-sync.service` enabled. A virtual
 machine restored from a snapshot resumes with the snapshot's clock: let NTP step it before `serve`
 starts.
-
-The server checks its clock against the latest instant it has recorded
-([](/design/filesystem/server/#server-clock)). At boot, a clock more than five minutes behind the
-newest receipt or ledger entry makes `serve` refuse to start, naming both instants; at runtime, a
-backward step of more than a second is logged at `ERROR`. If the recorded instant is the wrong one,
-because the clock once jumped forward and a receipt was written before it was corrected, fix the
-clock first, then set `CLOCK_ACKNOWLEDGE_RECORDED` to the exact instant the refusal named and start
-`serve` once. The server logs the acknowledgement, records it, and checks only later instants from
-then on; a value that does not match is refused.
-
-**Planned.** The clock check and `CLOCK_ACKNOWLEDGE_RECORDED` are not built yet: today the server
-does not detect or report clock skew itself, so the systemd ordering above is the only guard.
 
 ## Hardware
 
@@ -293,20 +290,11 @@ naming every missing variable at once, without:
 
 - **Guard the token key above all.** The database holds no bearer secret, so a leaked database
   or backup yields no session on its own; `JWT_ED25519_DER` is what turns such a leak into every
-  live session ([](/design/authentication/#session-token)). Refresh-token reuse detection
-  ([](/design/authentication/#token-lineage-and-reuse)) does not help against it, because a holder
+  live session ([](/design/sessions/#t4)). Refresh-token reuse detection
+  ([](/design/sessions/#token-lineage-and-reuse)) does not help against it, because a holder
   of the key mints tokens rather than replaying them. Keep it in your secret store, never in the
   database or in the backups of it, and rotate it after a suspected leak, which signs every device
   out.
-- **A second-factor sealing key is planned.** The server will seal TOTP secrets at rest under a
-  dedicated key, independent of the token key, so a database or backup leak yields no second
-  factor and rotating the token key strands none
-  ([](/design/authentication/#the-second-factor)). Its setting does not exist yet; when it lands,
-  keep it apart from the database and its backups like the token key.
-- **Open registration needs a default quota** (planned). Once quotas are configurable, `serve`
-  refuses to start with password registration enabled and no default limit, and an operator who
-  wants none sets it to `unlimited` explicitly, which is logged at `WARN` on every start
-  ([](/design/quota/#thresholds-and-states)). Today every deployment runs unlimited.
 
 `SYNC_CURSOR_MAC_KEY` is derived from `JWT_ED25519_DER` when unset, so rotating the token key also
 invalidates outstanding sync cursors unless you set it explicitly. Federation is off unless

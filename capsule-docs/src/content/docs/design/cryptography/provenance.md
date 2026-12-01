@@ -1,164 +1,200 @@
 ---
 title: Signed Manifests and Provenance
-description: Capsule's signed asset manifest, append-only provenance chains, and derivative provenance
-audit:
-  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
-  date: 2026-12-01
-  digest: sha256:b2a3e0c43a4e0562f8eec3f914b2cc974cee961f7447d13a27105a042f4ea507
-  basis: sha256:28a5fdebf96d5ed4f5560a26a5d1f8d3ecd6d41033287be8b4228e7055fd1108
+description: The signed record behind every asset, the chain that makes its history tamper-evident, and what a new reader cannot detect
+audit: none
+governs:
+  - capsule-core/src/crypto/provenance/**
+  - capsule-core/src/client_build.rs
+  - capsule-library/src/lifecycle/provenance.rs
 ---
 
-- **I1.** Every stored asset carries a client-signed **manifest**, and its manifests form an **append-only, hash-chained provenance log** (`capsule-core/src/crypto/provenance/`).
-- **I2.** The log separates legitimate writes from malicious or buggy ones after the fact and defeats stale revival ([](/design/threat-model/scenarios/#damage-scenario--invariant-map)).
-- **I3.** Verification is the `verify_asset` chokepoint ([](/design/cryptography/keys/#write-authorization)). The server-signed counterpart is the custody receipt ([](/design/transfer/durability/#custody-receipts)).
+When a photo goes missing, or changes, someone must be able to say afterwards which device did it and whether it was allowed to. A backup from a faulty client and an attack look alike in a database row. They do not look alike in a chain of signed records.
+
+## Threat
+
+An attacker may hold a device's keys and sign valid records. A server may drop, reorder or re-serve old records, or re-encode one. A buggy client may overwrite good data. The limits:
+
+- **A new reader cannot see that the end is missing.** A chain shows that nothing was removed _before_ its head. A device that has never seen the asset has no head to compare, so a server can serve it a shorter history that verifies. The server's receipts and a device that has seen more are the only remedies.
+- **Authorship is a device, not a photographer.** A signature says which device sealed the file, and not who took the photo or when.
+- **Records are not domain-separated.** The signed bytes carry a version string and no context label of their own ([#1507](https://github.com/Capsulsaurus/Capsule/issues/1507)).
+- **The manifest is readable by the server.** It holds no secret, and shows the owner, album, device, size, action and times.
 
 ## Asset Manifest
 
-- **M1.** The manifest is one signed record, not a Merkle tree: STREAM ([](/design/cryptography/encryption/#stream-construction)) catches chunk tampering, truncation and reordering. Load-bearing fields:
+The manifest is one signed record per change. It is not a Merkle tree: STREAM already detects damage inside a file, and the manifest only has to name the whole.
 
-| Field                                           | Rule                                                                                                                                                                                                       |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `crypto_suite_id`, `protocol_version`           | Signed suite ([](/design/cryptography/primitives/#versioning-identifiers)) and album protocol pin; not downgradable.                                                                                       |
-| `file_id`, `album_id`, `amk_version`            | `amk_version` selects the epoch whose write-tier key verifies `write_sig`.                                                                                                                                 |
-| `ciphertext_hash`                               | Content address of the original blob, header included ([](/design/cryptography/encryption/#content-address)), hashed while streaming.                                                                      |
-| `key_commitment`                                | The original blob's key commitment, mirrored from its header ([](/design/cryptography/encryption/#key-commitment)). Present wherever `ciphertext_hash` is.                                                 |
-| `metadata_blob_hash`, `metadata_key_commitment` | Content address and key commitment of the encrypted metadata blob ([](/design/cryptography/encryption/#metadata-encryption)). Present on `create`, `replace`, `metadata-update` only, and always together. |
-| `plaintext_size`, `chunk_size`, `nonce_prefix`  | STREAM parameters; `nonce_prefix` is random per file and equals the blob header's.                                                                                                                         |
-| `key_mode`, `wrapped_file_key`                  | `derived` (default) or `wrapped` (key sealed under the AMK); M11.                                                                                                                                          |
-| `created_by_user`, `created_by_device`          | The **signer of this record**; the creator is the `create` record's signer.                                                                                                                                |
-| `client_version`                                | Exact build ([](#client-build-identification)); audit-only.                                                                                                                                                |
-| `timestamp`                                     | Self-asserted; audit-only.                                                                                                                                                                                 |
-| `action`                                        | Closed set owned by [](/design/authorization/#the-closed-action-set).                                                                                                                                      |
-| `prior_provenance_hash`                         | SHA-256 of the previous manifest. Null **only** on `create`, else rejected by client and server.                                                                                                           |
-| `retention_until`                               | Set only on `delete` (retention window: [](/design/organization/#retention-window)).                                                                                                                       |
-| `device_sig`, `write_sig`                       | Hybrid Ed25519 + ML-DSA-65 over all fields. **Both, and both halves, must verify.**                                                                                                                        |
+::source{file="capsule-core/src/crypto/provenance/manifest.rs" symbol="ManifestCore"}
 
-- **M2.** `device_sig` proves provenance: it is by the uploading DSK ([](/design/cryptography/keys/#device-keys)), chained to the user IK via the device directory ([](/design/cryptography/keys/#device-directory)).
-- **M3.** `write_sig` proves write authority at `amk_version`: it is by the epoch's write-tier key ([](/design/cryptography/keys/#album-master-keys-amks)).
-- **M4. Physical placement.** The manifest is never embedded in ciphertext. It is the bundle's **envelope object**: server-visible canonical CBOR (no secrets), uploaded under the `provenance` blob role ([](/design/transfer/upload/#what-gets-uploaded)) and stored verbatim, so the index is rebuildable without PostgreSQL ([](/design/filesystem/server/#recovering-the-index-from-blobs-alone)).
-- **M5.** The server also projects the fields it reads into PostgreSQL.
-- **M6.** Other blobs are referenced by hash only.
-- **M7. The signed bytes are the served bytes.** No surface, whether the sync feed ([](/design/sync/#discovering-what-changed)), an index rebuild or [](/design/federation/), may re-encode a manifest from the projection: the projection holds no signature, and signatures cover one exact encoding.
-- **M8. Commitment mirror.** A manifest holder can check its key before fetching a byte, and the server can check each blob's header against the manifest without a key ([](/design/cryptography/encryption/#header-and-manifest-agreement)). It adds no trust: `ciphertext_hash` already covers the header.
-- **M9.** A rewrite re-rolls keys ([](/design/cryptography/encryption/#re-keying-on-rewrite)).
-- **M10.** The signed `metadata_blob_hash` binds server metadata to the client's sidecar ([](/design/metadata/#local-and-server-metadata-equivalence)).
-- **M11.** Wrapped key mode exists only for an adopted web-upload drop ([](/design/web-upload/#why-adopt-in-place)). It is set on the adopting `create`, never on `replace`, and is authorization-neutral ([](/design/cryptography/encryption/#asset-key-derivation)).
+`device_sig` is by the sealing device's DSK, which the user's directory vouches for, and says who made it. `write_sig` is by the epoch's write-tier key and says they were allowed to. Both cover the canonical bytes of the core above, and [](/design/cryptography/write-authorization/) verifies them. The manifest is never inside a ciphertext. It is an object of its own, uploaded under the `provenance` role and stored verbatim, so the server's index can be rebuilt without its database ([](/design/filesystem/server/#recovering-the-index-from-blobs-alone)).
 
-**Wire presence rules (normative).** Present-`null` and absent keys sign differently:
+:::rules[Manifest]{complete}
 
-- **W1.** `prior_provenance_hash` and `retention_until` encode as **present `null`** when unset.
-- **W2.** `metadata_blob_hash`, `metadata_key_commitment`, `key_mode`, `wrapped_file_key`, `upgraded_from`, and the `DerivativeManifest`'s `amk_version` and `protocol_version` encode as **absent keys** when unset.
-- **W3.** Absent `key_mode` means `derived`; writing it explicitly breaks verification.
-- **W4.** A key the reader does not know is kept verbatim, re-emitted canonically beside the known keys, and covered by both signatures (invariant 2 of [](/design/versioning/#system-invariants)).
-- **W5.** A newer writer's manifest that only adds a field verifies on an older reader; stripping the field fails verification.
+M1. A manifest carries a device signature and a write signature, over the same bytes. Both, and both halves of each, must verify.
+
+M2. `ciphertext_hash` is the content address of the original blob. Other blobs are named by hash only.
+
+M3. `metadata_blob_hash` is present on `create`, `replace` and `metadata-update` and on nothing else. It binds the stored metadata to the client's signed sidecar ([](/design/metadata/#local-and-server-metadata-equivalence)).
+
+M4. `created_by_user` and `created_by_device` name the signer of **this** record. The asset's creator is the signer of its `create`.
+
+M5. `prior_provenance_hash` is null on a `create` and on no other action. `retention_until` is set only on a `delete` ([](/design/organization/#retention-window)). Client and server both refuse a violation.
+
+M6. `wrapped_file_key` is present exactly when `key_mode` is `wrapped`, which only an adopting `create` sets ([](/design/web-upload/#why-adopt-in-place)).
+
+M7. The signed bytes are the served bytes. No surface re-encodes a manifest from a projection: the projection has no signature, and a signature covers one encoding.
+
+M8 (planned #1357). The manifest mirrors the key commitment of the original, as `key_commitment`, and of the metadata blob, as `metadata_key_commitment`, the latter wherever `metadata_blob_hash` is. A holder can check its key before it fetches a byte, and the server can check a header without one.
+
+:::
+
+`action` is a closed set ([](/design/authorization/#the-closed-action-set)). `client_version` and `timestamp` are for audit.
+
+A key that is present and null signs differently from one that is absent. The rule for each field is part of the format:
+
+:::rules[Wire presence]{complete}
+
+W1. `prior_provenance_hash` and `retention_until` encode as a present `null` when unset. So do a derivative's `model_id` and `model_version`, and its `prior_provenance_hash`.
+
+W2. `key_mode`, `wrapped_file_key`, `metadata_blob_hash` and `upgraded_from`, and a derivative's `amk_version` and `protocol_version`, encode as an absent key when unset. An absent `key_mode` means `derived`, and writing that out breaks verification.
+
+W3. A key the reader does not know is kept verbatim, re-emitted canonically beside the known ones, and covered by both signatures. A record that only adds a key verifies on an older reader, and stripping the key breaks it ([](/design/versioning/#system-invariants), 2).
+
+:::
 
 ## Client Build Identification
 
-- **B1.** `client_version` and `generated_by_client` pin a write to its exact build:
+A defect in one shipped build should be traceable to every asset it wrote.
 
 ```text
-client_version = client_id "/" semver "+" commit [".dirty"]
-client_id      capsule-ios | capsule-android | capsule-web | capsule-cli | <out-of-repo client id>
-commit         git hash of the client's own tree (full, or a prefix of at least 12 hex chars)
+client_version = client_id "/" semver "+" commit [".dirty"]      e.g. capsule-ios/1.4.2+9f3a1c7d2b4e
 ```
 
-Example: `capsule-ios/1.4.2+9f3a1c7d2b4e`.
+:::rules[Client build]{complete}
 
-- **B2.** It carries nothing else (no OS or model).
-- **B3.** It is audit-only: the server enforces only the size bound ([](/design/threat-model/schema-rules/)). Parser: `capsule-core/src/client_build.rs`.
+B1. A producer writes its exact build in this form, with at least 12 hexadecimal digits of the commit of its own tree, and nothing else: no system and no model. A client that injects no id writes `capsule-core`.
+
+B2. The value is audit-only. Verification accepts any string, and the server enforces only a size bound ([](/design/threat-model/schema-rules/)).
+
+:::
 
 ## Provenance of Library Modifications
 
-- **P1.** Every data or metadata change appends a record anchored by its manifest ([](#asset-manifest)).
+Every change to data or metadata appends a record. The log exists to separate what happened from what is claimed, and to defeat stale revival: an old and perfectly valid manifest served again as if it were new.
 
 ### Chained, Append-Only Structure
 
-```text
-ProvenanceRecord { version, asset_id, manifest, prior_provenance_hash }
+```mermaid title="One asset's chain"
+flowchart LR
+    C["create<br/>prior: null"]:::client -->|"SHA-256 of the record"| U["metadata-update"]:::client
+    U -->|"SHA-256"| D["delete<br/>retention_until"]:::client
+    D -->|"SHA-256"| T["trash-restore<br/>head"]:::accent
 ```
 
-- **C1.** `version` is an integer (currently `1`) that sorts first in canonical CBOR and is decoded before anything else.
-- **C2.** A record of a version the reader does not implement is quarantined and kept, never applied or dropped (invariants 3 and 5 of [](/design/versioning/#system-invariants)).
-- **C3.** The record's `prior_provenance_hash` mirrors the manifest's, so the link is signed. The match is a checked invariant: a record whose copies differ is **rejected**.
-- **C4.** Rewriting any past record breaks the forward walk from `create`.
-- **C5.** Clients cache the verified head. Full walks run on first fetch, restore, or suspected tamper.
-- **C6.** A signed checkpoint record is the designated v2 extension, on which the server's compaction of superseded provenance depends ([](/design/filesystem/server/#uniform-opaque-blobs)). Until it is defined ([](#known-gaps)), a superseded record is released only by a purge.
+::source{file="capsule-core/src/crypto/provenance/record.rs" symbol="ProvenanceRecord"}
+
+:::rules[Chain]{complete}
+
+C1. A record's `version` leads its encoding and is decoded before anything else. A record of a version the reader does not implement, or around a newer manifest, is kept and quarantined, never applied and never dropped.
+
+C2. The record's `prior_provenance_hash` equals the manifest's, so that the link is signed. A record whose two copies differ is refused.
+
+C3. A chain starts with exactly one `create`, and each later record names the hash of the one before it.
+
+C4. Clients keep the verified head. Every record of the chain is verified again on a restore.
+
+C5 (planned #1479). A signed checkpoint lets the server release superseded records ([](/design/filesystem/server/#uniform-opaque-blobs)). Until its form, its signer and its checks are fixed, a superseded record is released only by a purge.
+
+:::
 
 ### What an Attacker With All Current Keys Still Cannot Do
 
-An attacker holding every current DSK, AMK and write-tier key:
+Suppose an attacker holds every **current** device, album and write key. Against a reader that has seen a later head:
 
-- **K1.** **can** append;
-- **K2.** **cannot rewrite** a past record, which needs a hybrid signature by the device that signed it, verifiable via the device directory ([](/design/cryptography/keys/#device-directory)). The attacker is one that holds only the **current** keys. Whoever also holds the past signing keys of those devices can rewrite what they signed: a sponsor holds every key of its sponsorees, past ones included ([](/design/cryptography/keys/#damage-bound-under-sponsor-compromise), S6);
-- **K3.** **cannot remove** one, because successors carry its hash. History is read-only.
+:::rules[What the chain guarantees]{complete}
+
+A1. The attacker can append.
+
+A2. It cannot rewrite a past record, which needs a signature of the device that signed it. Whoever also holds the past keys of those devices can.
+
+A3. It cannot remove a record, because the successors carry its hash.
+
+:::
+
+Against a first-time reader only the first half of A2 stands ([](#threat)).
+
+One weakness is not closed. A record's hash covers its signatures, and a signature by a P-256 device is not unique: whoever relays it can produce a second one that also verifies ([](/design/cryptography/primitives/#signature-scheme)). The result is the same statement with another hash. A server could give different devices different heads this way and make their next records conflict. It cannot change what any record says.
 
 ### Legacy Inherited-Device Records
 
-Stored libraries hold continuations whose `created_by_*` was copied from the chain head while the current device signed. Such records from a second device of the account never verify.
+Early development builds wrote continuations that named the head's device while the current device signed. They never verify. They are not repaired and not accepted: the chain stalls at them, with a signal that distinguishes the defect from a forgery.
 
-- **L1.** They are quarantined in place, with a distinct signal. They are never re-signed and never accepted with a gap; there is no migration.
-- **L2.** The chain stalls: later records fail as `ForgedChain` and the asset stays at its last verified state.
-- **L3.** A `BadDeviceSig` becomes `LegacyInheritedDevice { named_device, signing_device, record_hash }` only when **all** of these hold, which is unreachable without an account device key:
-  1. the record is a continuation;
-  2. `device_sig` verifies under a **different** device of the same directory, listed in the directory version the record is checked against; no `timestamp` is compared with `added_at` (invariant 7 of [](/design/threat-model/validation/#server-side-validation-invariants));
-  3. every other check passes (epoch attested, `write_sig`, chain link).
-- **L4.** `record_hash` lets later `ForgedChain` verdicts be filed under the stall rather than as an attack. Reporting changes; acceptance does not.
-- **L5.** A shared-album member's write cannot meet condition 2 and stays `Rejected(BadDeviceSig)`.
+:::rules[Legacy records]{complete}
+
+L1. Such a record is quarantined in place. It is never signed again, there is no migration, and later records on it fail as `ForgedChain`.
+
+L2. A bad device signature is reported as this defect only if the record is a continuation, the signature verifies under another device of the same directory, and every other check passes. No one without an account's device key can produce that. Reporting changes and acceptance does not. A write by a shared album's member cannot meet it, and stays a bad signature.
+
+:::
 
 ### Physical Storage
 
-- **S1. Client:** append-only `media/{YYYY}/{YYYY-MM}/{uuid}.provenance.cbor`, kept as a tombstone after hard-delete. It is a **non-authoritative cache**, rebuilt from the server on mismatch.
-- **S2. Server:** the append-only envelope sequence, served unchanged.
-- **S3.** The server reads `prior_provenance_hash`, `action` and `retention_until` to enforce chain advance and the purge floor keylessly ([](/design/threat-model/validation/#server-side-validation-invariants)).
-- **S4.** No API overwrites or deletes an entry: the action set ([](/design/authorization/#the-closed-action-set)) has no such action and invariant 17 ([](/design/threat-model/validation/#in-the-index-critical-section-every-manifest-write-upload-or-lifecycle)) refuses non-advancing writes.
+:::rules[Storage]{complete}
+
+S1. A client's copy, beside the asset and kept after a hard delete as a tombstone, is a cache. The server's sequence is served unchanged and rebuilds it.
+
+S2. The server reads the prior hash, the action and the retention time, to enforce the chain's advance and the purge floor without a key ([](/design/threat-model/validation/#server-side-validation-invariants)).
+
+S3. No interface overwrites or deletes a record. The action set has no such action, and a write that does not advance the chain is refused.
+
+:::
 
 ## Derivative Provenance
 
-- **D1.** Derivatives are signed so no client can silently overwrite another's.
-- **D2.** `DerivativeManifest` differs from `AssetManifest` in:
-  - `source_asset_id`;
-  - `role`, a closed set: `thumbnail | preview | embedding` (LQIP lives in the signed sidecar instead);
-  - `format`, closed, where the sentinel `original` means the tier is the original (no blob), is local, and is never shipped or accepted from a peer ([](/design/thumbnails/#derivative-provenance));
-  - `generated_by_*`, `generated_at`, and `model_id`/`model_version` (embeddings);
-  - `amk_version` and `protocol_version`, **required on every real write** (absent only in legacy fixtures);
-  - `key_commitment` of the derivative blob, present exactly when the tier has a blob;
-  - `prior_provenance_hash`, chained per `(asset_id, role)`;
-  - `device_sig` and `write_sig`, under the same rules as the asset manifest.
-- **D3.** It travels as the `derivative_manifest` blob, served verbatim. Only it carries the `nonce_prefix` and `amk_version` that open the derivative.
-- **D4.** An overwrite is a `derivative-replace` on the role's chain.
-- **D5.** `verify_derivative` checks both signatures, `source_asset_id` and the chain link.
-- **D6.** The receiver walks each role's chain from its start. A refused or forked link stops the walk: the prefix is accepted and the rest quarantined and surfaced, never applied.
+A thumbnail is what people look at, so replacing one is as good as replacing the photo. Derivatives are signed, and no client can silently overwrite another's.
+
+::source{file="capsule-core/src/crypto/provenance/manifest.rs" symbol="DerivativeCore"}
+
+:::rules[Derivatives]{complete}
+
+D1. A derivative manifest is signed like an asset manifest, with both signatures, and names the source asset and the role. A valid one for another asset is refused.
+
+D2 (planned #1499). `role` is `thumbnail`, `preview` or `embedding`, and `format` is a closed set. The format `original` means that the tier is the original itself. It is local, has no blob, and is never sent and never accepted from a peer ([](/design/thumbnails/#derivative-provenance)). The role set is enforced today, and the refusal of `original` is not.
+
+D3. Every real write carries `amk_version` and `protocol_version`. They are absent only in fixtures older than the fields.
+
+D4. Each `(asset, role)` has a chain of its own, and a change is a `derivative-replace` on it.
+
+D5. A receiver walks a role's chain from its start. A refused or forked link stops the walk: what came before is kept, and the rest is quarantined and shown and never applied.
+
+D6. The manifest travels as a blob of its own, served verbatim. Only it has the prefix and epoch that open the derivative.
+
+D7 (planned #1363). The server verifies a derivative manifest's device signature at finalize, as it does an asset's.
+
+:::
 
 ## Failure Modes
 
-| Failure                                          | Detected / contained by                                                                                           | Recovery                                              |
-| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Stale revival (an old, valid manifest re-served) | `prior_provenance_hash` chain, client and server ([](/design/threat-model/validation/))                           | Quarantine; chain advance refused                     |
-| Suite downgrade                                  | Both signatures cover `crypto_suite_id` and `protocol_version`                                                    | Quarantine                                            |
-| Derivative poisoning                             | `DerivativeManifest` chain ([](#derivative-provenance))                                                           | Unsigned overwrite rejected; existing derivative kept |
-| Blob header disagrees with its manifest          | Keyless header check at finalize and on read ([](/design/cryptography/encryption/#header-and-manifest-agreement)) | Refused at upload; _sealed bad at source_ on read     |
+| Failure                                     | Contained by                                                                | Outcome                                  |
+| ------------------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------- |
+| An old, valid manifest is served again      | The chain, at client and server                                             | Quarantine                               |
+| A suite is downgraded                       | Both signatures                                                             | Quarantine                               |
+| A derivative is poisoned                    | Its chain and signatures                                                    | Refused. The existing derivative is kept |
+| A blob's header disagrees with its manifest | [](/design/cryptography/encryption/#header-and-manifest-agreement), planned | Refused at upload                        |
 
 ## Validation
 
-Negative cases map to [](/design/threat-model/scenarios/#damage-scenario--invariant-map).
+- Manifest structure: `capsule-core/src/crypto/provenance/manifest/tests.rs::structural_rules_prior_hash_and_retention`, `structural_rule_wrapped_file_key_present_iff_wrapped`, `structural_rule_metadata_blob_hash_present_iff_action_binds`, `default_new_fields_are_wire_absent`.
+- Chain: `provenance/record/tests.rs::rewriting_a_past_record_is_detected_by_the_walk`, `dropping_a_record_is_detected`, `manifest_prior_must_mirror_record_prior`, `a_newer_version_is_unsupported_on_every_decode_path`.
+- Unknown keys: `capsule-core/tests/provenance_forward_compat.rs::a_record_from_a_future_writer_verifies_and_round_trips_byte_identically`.
+- Derivatives: `capsule-sdk/src/fetch/tests.rs::a_poisoned_replace_is_quarantined_and_the_existing_derivative_preserved` and `a_fork_quarantines_both_branches_and_keeps_the_prefix`.
+- Legacy: `verify_asset/tests.rs::a_forged_device_sig_is_not_diagnosed_as_legacy`.
+- The server refuses another encoding: `capsule-server/src/upload/signer/tests.rs::a_re_encoding_that_decodes_to_the_same_manifest_is_refused`.
 
-- **V1. `verify_asset`:** fixed positive vectors, and one negative fixture each for reader-signed, retired epoch, wrong epoch, forged cert chain (an unknown device, or one not yet listed in the directory version in force at receipt, whatever its `timestamp`), replay and suite downgrade.
-- **V2. Wrapped key:** tampering with `key_mode` or `wrapped_file_key` fails verification; a valid wrapped key unwraps and decrypts.
-- **V3. Commitment mirror:** a manifest whose `key_commitment` or `metadata_key_commitment` differs from the blob header is refused by the server and classified by the client; `metadata_key_commitment` without `metadata_blob_hash` fails verification.
-- **V4. Chain advance:** a wrong `prior_provenance_hash` is rejected by both client and server.
-- **V5. Append-only:** dropped or rewritten records break the walk, the server refuses overwrite and delete, and a tampered cache is rebuilt.
-- **V6. Derivative poisoning:** a `derivative-replace` that does not chain to the `(asset_id, role)` head is rejected and the existing derivative is kept.
-- **V7. Client build:** producers emit the grammar with a real commit; arbitrary strings still verify.
-- **V8. Byte-identical serving (smoke):** every serving surface returns uploaded bytes; a server re-encode fails the signature.
-- **V9. All current keys:** rewriting a past record is detected.
+Not tested: a truncated history shown to a first-time reader, which cannot be detected, and a second valid signature on a record.
 
-The cross-module upload→verify path is in the [E2E case index](https://github.com/Capsulsaurus/Capsule/blob/master/capsule-e2e/src/lib.rs).
+## Gaps
 
-## Known Gaps
-
-- **Client ids outside the grammar.** A producer that injects no id emits `capsule-core` (`CORE_CLIENT_ID` in `capsule-core/src/client_build.rs`), and that file's comments also name `capsule-desktop`; B1 lists neither.
-- **The checkpoint record has no format.** [](/design/filesystem/server/#uniform-opaque-blobs) releases superseded records against it, so until these are fixed no superseded record is compacted ([#1479](https://github.com/Capsulsaurus/Capsule/issues/1479)):
-  - **Form.** Whether it is a new `action` in the closed set ([](/design/authorization/#the-closed-action-set)) or a new `ProvenanceRecord` `version`, and how a reader that does not implement it keeps it quarantined without stalling the chain ([#1479](https://github.com/Capsulsaurus/Capsule/issues/1479)).
-  - **What it attests.** The hash and chain position of the record it covers, plus the state a device that first sees the asset needs without the walk: the `create` record's signer and `timestamp`, the newest `metadata_blob_hash` and `metadata_key_commitment`, the original's `ciphertext_hash` and `key_commitment`, and any open `retention_until` ([#1479](https://github.com/Capsulsaurus/Capsule/issues/1479)).
-  - **Signer.** Which devices may sign it (any authorized writer, or only the asset owner's devices), and the `amk_version` whose write-tier key signs `write_sig`. This bounds the one new power it grants: an attacker holding current keys could otherwise make the server release history that [](#what-an-attacker-with-all-current-keys-still-cannot-do) says it cannot remove ([#1479](https://github.com/Capsulsaurus/Capsule/issues/1479)).
-  - **Checks.** The rule a reader applies in place of the walk, and the server's keyless checks (the covered record is in the chain, and no `delete` at or before it has an open retention window), which [](/design/threat-model/validation/) must state as an invariant ([#1479](https://github.com/Capsulsaurus/Capsule/issues/1479)).
+- [#1479](https://github.com/Capsulsaurus/Capsule/issues/1479): the checkpoint record's form, what it attests, who signs it and what a reader and the server check. It would let a holder of current keys ask the server to release history, so its signer bounds the power of A3.
+- [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): commitments in the manifest.
+- [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363): the server's check of derivative signers.
+- [#1507](https://github.com/Capsulsaurus/Capsule/issues/1507): signature contexts.

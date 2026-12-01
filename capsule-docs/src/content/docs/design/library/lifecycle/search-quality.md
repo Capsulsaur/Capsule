@@ -3,16 +3,14 @@ title: Search Quality
 description: How search is measured across languages, with metrics, query sets, judgments, regression gates and the experiment log
 maturity: tentative
 audit: none
+governs: none # nothing is built; the harness will be an xtask
 ---
 
-A search model or ranking change is chosen by these measurements. No model is chosen here and nothing has been measured ([#1394](https://github.com/Capsulsaurus/Capsule/issues/1394)).
+**Nothing on this page is built, no model is chosen, and nothing has been measured** ([#1394](https://github.com/Capsulsaurus/Capsule/issues/1394)). A search model or ranking change is chosen by these measurements, so they are fixed before the first run. Search itself is [](/design/search/), the runtime and weights are [](/design/ai/).
 
-| Question       | Answer                                                                                                                                                                                                                                                                                       |
-| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where it lives | An evaluation harness run by `xtask` (planned); measured code in `capsule-core::ml`, and `capsule-core::search` and `capsule-library::search` (both planned)                                                                                                                                 |
-| Public surface | The query-set, judgment and experiment-log formats below                                                                                                                                                                                                                                     |
-| Defers to      | Search behaviour [](/design/search/), runtime and weights [](/design/ai/), licences [](/design/licensing/#model-weights-and-datasets), speed targets [](/design/search/#budgets), A/B policy [](/development/performance/#measurement-policy), devices [](/design/apps/shared/client-floor/) |
-| Validated by   | [](#validation)                                                                                                                                                                                                                                                                              |
+## Failure it answers
+
+A multilingual search can look good on average and be useless in one language. A public caption set flatters a model that real, short queries defeat. And tuning against one set until it passes measures nothing. Every language is therefore measured apart, with native queries, a held-out set and a log that keeps the runs that lost. No user's query or photo is ever collected for it.
 
 ## Metrics
 
@@ -33,10 +31,15 @@ Every quality metric is reported for **lexical**, **semantic** and **hybrid** ru
 | Thermal            | Thermal state over 30 minutes of indexing, and throughput lost to throttling              | series     |
 | Approximate recall | Share of the exact top k that an approximate index returns                                | 10, 100    |
 
-- Means are per query, then per language, then over languages with **equal weight per language**. A pooled mean is never the headline.
-- The 95% interval is a paired bootstrap over queries, 10,000 resamples, recorded seed.
-- Ties break by asset id. A query with no relevant asset enters only the false-result rate.
-- Device metrics come from the real devices at hand, each named in the run. An emulator supplies none.
+:::rules[Reporting]{complete planned="#1394"}
+
+M1. A mean is taken per query, then per language, then over languages with equal weight. A pooled mean is never the headline.
+
+M2. The 95% interval is a paired bootstrap over queries, 10,000 resamples, with a recorded seed. Ties break by asset id, and a query with no relevant asset enters only the false-result rate.
+
+M3. Device metrics come from real devices, each named in the run. An emulator supplies none.
+
+:::
 
 ## Languages
 
@@ -61,7 +64,7 @@ The required set is `supportedLocales` in `locales/config.json`. Adding a locale
 | Mixed          | Two languages in one query, such as a name in Latin script inside a Chinese sentence.                    |
 | Transliterated | Latin-script spelling of hi, ar, ja, zh and ru words. Reported, not gated.                               |
 
-Default word boundaries are not adequate for Chinese and Japanese and need a dictionary ([UAX #29](https://unicode.org/reports/tr29/)). FTS5 trigram matches nothing under three characters ([SQLite](https://www.sqlite.org/fts5.html)), which is why [](/design/search/#full-text-fts5-trigram) scans short fragments.
+Default word boundaries (UAX #29) are not adequate for Chinese and Japanese and need a dictionary. FTS5 trigram matches nothing under three characters, which is why [](/design/search/#full-text-fts5-trigram) scans short fragments.
 
 ### Candidate Strategies
 
@@ -98,12 +101,17 @@ A strategy that changes index bytes or folding must keep suggestions and smart-a
 4. Agreement is reported as weighted kappa per locale. Below 0.6, the guideline is revised and the set is re-judged.
 5. An unjudged result counts as 0, and the share of unjudged results in the top 10 is reported. Above 5%, the pool is extended first.
 
-**Privacy.**
+:::rules[Privacy]{complete planned="#1394"}
 
-- No user query, photo, embedding or result is ever collected. There is no online experiment and no click data ([](/development/performance/#on-device-metrics-no-telemetry)).
-- A contributor gives written consent that names the use and the licence, and may withdraw. Withdrawal removes the asset from later set versions.
-- People in contributed photos consent. Location and device identity are stripped before the photo enters the set.
-- A user may run the harness over their own library. Its results stay on that device.
+P1. No user query, photo, embedding or result is ever collected. There is no online experiment and no click data, and the harness opens no network connection.
+
+P2. A contributor consents in writing to a named use and licence, as does every person in a contributed photo. Withdrawal removes the asset from later set versions.
+
+P3. Location and device identity are stripped before a photo enters a set.
+
+P4. A user may run the harness over their own library, and its results stay on that device.
+
+:::
 
 **Datasets.** Admission follows [](/design/licensing/#model-weights-and-datasets). Candidates:
 
@@ -134,14 +142,22 @@ Crossmodal-3600 has no zh-Hant set and one undivided Portuguese set. Neither loc
 | Model   | Before a weight release ([](/design/ai/#weight-registry)) | Any locale lacks results, fails the ranking gate, or a device metric exceeds its budget on a measured device |
 | Device  | Manual, on the bench                                      | p95 exceeds the recorded baseline beyond its run-to-run spread                                               |
 
-An average gain never buys a loss in one locale. An accepted loss is an ADR. Baselines change only in a pull request that shows old and new numbers.
+:::rules[Gates]{complete planned="#1394"}
+
+G1. An average gain never buys a loss in one locale. An accepted loss is an ADR.
+
+G2. A baseline changes only in a pull request that shows the old and new numbers.
+
+G3. Transliterated queries are reported and not gated.
+
+:::
 
 ## Brute Force to Approximate
 
 Exact scan is the default. An approximate index is admitted for a device class only when **all** hold:
 
 1. Exact-scan p95 misses the first-page budget of [](/design/search/#budgets) at a library size that class supports, after vector quantisation was tried.
-2. The approximate index meets that budget with approximate recall@10 ≥ 0.99 and recall@100 ≥ 0.98 in **every** locale.
+2. The approximate index meets that budget with approximate recall@10 ≥ 0.99 and recall@100 ≥ 0.98 in **every** locale. Both floors are proposals until something is measured.
 3. Filtered queries still rank the exact narrowed set below the crossover size, recorded from the same run ([](/design/ai/#semantic-search)).
 4. Build time, size, memory and energy are reported and within budget.
 5. Rebuilding is deterministic for the same input order.
@@ -170,14 +186,15 @@ A run that failed or lost is kept. A run on the held-out set names the decision 
 
 ## Validation
 
-- **Metrics (unit).** Each formula matches hand-computed fixtures, ties and empty sets included.
-- **Protocol (unit).** The harness refuses a missing locale, an unpinned set, an unlicensed set or a device mismatch.
-- **Replay (smoke).** The same run on the same inputs gives identical rankings and metrics; only timing may differ.
-- **Privacy (unit).** The harness opens no network connection.
+Nothing is tested. The tests to write: each formula against hand-computed fixtures, with ties and empty sets; a refusal of a missing locale, an unpinned or unlicensed set or a device mismatch; and a replay that gives identical rankings and metrics, timing apart.
 
 ## Open Decisions
 
-- Query count and judge count per locale.
-- Decided: transliterated queries are reported, not gated.
-- Decided: the approximate-recall floors are 0.99 at 10 and 0.98 at 100, in every locale. They are proposals until measured.
-- Whether a minimum nDCG@10 per locale blocks semantic search from that locale.
+Both are decided in [#1394](https://github.com/Capsulsaurus/Capsule/issues/1394):
+
+1. The query count and judge count per locale.
+2. Whether a minimum nDCG@10 per locale blocks semantic search from that locale.
+
+## Gaps
+
+The harness and its first baseline [#1394](https://github.com/Capsulsaurus/Capsule/issues/1394), promotion of this page [#1571](https://github.com/Capsulsaurus/Capsule/issues/1571).

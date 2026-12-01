@@ -1,112 +1,143 @@
 ---
 title: Key Envelopes
-description: Every key wrap and small AEAD use, with its key, nonce, associated data and what binds it to its place
+description: Every wrapped key, with what seals it, what ties it to its place, and what does not yet
 maturity: tentative
 audit: none
+governs:
+  - capsule-core/src/crypto/keys/master.rs
+  - capsule-core/src/crypto/pwkdf.rs
+  - capsule-core/src/crypto/encryption/keywrap.rs
+  - capsule-core/src/drop/**
+  - capsule-core/src/sharing/**
+  - capsule-library/src/lifecycle/drops.rs
 ---
 
-An envelope seals a key, or a record of keys, inside another record. [](/design/cryptography/encryption/#key-envelopes) owns what an envelope is and the selector rule. This page owns the **inventory** and each envelope's binding.
+An envelope seals a key, or a record of keys, inside another record. Photos are never sealed this way, and everything that opens a photo is. This page lists every envelope and what stops it from being used in the wrong place.
 
-## Where It Lives
+## Threat
 
-| Envelope family               | Module                                                         |
-| ----------------------------- | -------------------------------------------------------------- |
-| File-key wrap                 | `capsule-core::crypto::encryption::keywrap`                    |
-| Drop key wrap                 | `capsule-core::drop`, KEM in `capsule-core::crypto::keys::kem` |
-| Share scope                   | `capsule-core::sharing`                                        |
-| Master-key seal               | `capsule-core::crypto::keys::master`                           |
-| Sealed identity, account file | `capsule-core::crypto::keys::keystore`                         |
-| Album store, album escrow     | `capsule-core::crypto::keys::albumstore`                       |
-| Hardware signer's seed        | `capsule-library::account`                                     |
-| Drop Key seed                 | `capsule-library::lifecycle::drops`                            |
-| Password wrap                 | `capsule-core::crypto::pwkdf`                                  |
-| Backup ledger                 | `capsule-core::backup::artifact`                               |
+A server stores most envelopes and can serve one where another belongs: one album's escrow for another, an old one for a new one, a link's scope under another link. A sealed key that opens anywhere is a key in the wrong hands or a silent rollback. So for each envelope the question is what **binds** it. Four do not answer it fully today:
 
-- **I1.** Primitives are [](/design/cryptography/primitives/#bulk-aead)'s. Rows marked proposed or planned are not in code.
+- the drop wrap (2) is bound to nothing but its KEM ciphertext ([#1511](https://github.com/Capsulsaurus/Capsule/issues/1511));
+- password wraps (4, 13) bind neither their purpose nor their owner ([#1512](https://github.com/Capsulsaurus/Capsule/issues/1512));
+- the drop and share-scope wraps carry a suite id that is not authenticated ([#1410](https://github.com/Capsulsaurus/Capsule/issues/1410));
+- no envelope says that it is the newest: an older escrow of the same album opens ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)).
 
 ## Inventory
 
-Every nonce is 96 random bits, drawn per seal. "Binding" is what ties the envelope to its place.
+Every nonce is 12 random bytes drawn for that seal, and the list is closed: a new envelope adds a row.
 
-| #   | Envelope                                         | Key                                                             | Binding                                                       |
-| --- | ------------------------------------------------ | --------------------------------------------------------------- | ------------------------------------------------------------- |
-| 1   | File key of an adopted drop                      | [](/design/cryptography/encryption/#asset-key-derivation), K2   | `file_id` and nonce in the salt; both manifest signatures     |
-| 2   | Drop: `K` to the Drop Key                        | X-Wing shared secret                                            | The KEM ciphertext                                            |
-| 3   | Share scope                                      | HKDF of the link secret, `share-scope-wrap/v1`                  | Opaque id in the salt                                         |
-| 4   | Share passphrase layer                           | Argon2id of the passphrase                                      | Seals row 3                                                   |
-| 5   | Sealed identity                                  | Master-key seal, `identity-escrow`                              | `user_id`                                                     |
-| 6   | Album key escrow                                 | Master-key seal, `album-escrow`                                 | `album_id`                                                    |
-| 7   | Hardware signer's ML-DSA seed                    | Master-key seal, `device-signer-seed`                           | `device_id`                                                   |
-| 8   | Account file: IK seeds                           | Master-key seal, `account-identity`                             | `user_id`                                                     |
-| 9   | Account file: software DSK seeds                 | Master-key seal, `device-signing`                               | `device_id`                                                   |
-| 10  | Account file: software DEK seed                  | Master-key seal, `device-encryption`                            | `device_id`                                                   |
-| 11  | Album store                                      | Master-key seal, `album-store`                                  | `device_id`                                                   |
-| 12  | Drop Key seed                                    | Master-key seal, `drop-key`                                     | `link_id`                                                     |
-| 13  | Master-key escrow; the account file's master key | Argon2id of the recovery secret or passphrase                   | The secret, salt and parameters                               |
-| 14  | Backup AMK ledger                                | Ledger key ([](#backup-ledger))                                 | Entry hash under the MANIFEST; the artifact's salt in the key |
-| 15  | Write-tier private half (planned)                | [](/design/cryptography/keys/#key-delivery-and-who-may-send-it) | Specified there                                               |
+| #   | Envelope                                       | Key                                                                                           | Bound by                                                    |
+| --- | ---------------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| 1   | File key of an adopted drop                    | AMK ([](/design/cryptography/encryption/#asset-key-derivation))                               | File id and nonce in the salt, and both manifest signatures |
+| 2   | A drop's `K`, to the Drop Key                  | The X-Wing shared secret, used directly: its combiner is the only KDF                         | The KEM ciphertext                                          |
+| 3   | Share scope                                    | Link secret, `share-scope-wrap/v1`                                                            | The link's opaque id in the salt                            |
+| 4   | Share passphrase layer                         | Argon2id of the passphrase                                                                    | It contains row 3                                           |
+| 5   | Sealed identity                                | Master key, `identity-escrow`                                                                 | `user_id`                                                   |
+| 6   | Album key escrow                               | Master key, `album-escrow`                                                                    | `album_id`                                                  |
+| 7   | ML-DSA seed of a hardware device               | Master key, `device-signer-seed`                                                              | `device_id`                                                 |
+| 8   | Identity seeds in the account file             | Master key, `account-identity`                                                                | `user_id`                                                   |
+| 9   | Software DSK seeds                             | Master key, `device-signing`                                                                  | `device_id`                                                 |
+| 10  | Software DEK seed                              | Master key, `device-encryption`                                                               | `device_id`                                                 |
+| 11  | Album store                                    | Master key, `album-store`                                                                     | `device_id`                                                 |
+| 12  | Drop Key seed                                  | Master key, `drop-key`                                                                        | `link_id`                                                   |
+| 13  | Master key, in the escrow and the account file | Argon2id of the recovery secret, or of the library passphrase                                 | The secret, and salt and parameters                         |
+| 14  | Backup's AMK ledger                            | The backup's ledger key ([](/design/backup-recovery/#container-format))                       | Its hash in the backup's manifest, and the backup's salt    |
+| 15  | Write-tier private half (planned)              | The writer's leaf key ([](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it)) | Album, epoch and MLS label                                  |
+| 16  | The enrollment channel (planned)               | Not specified ([#1514](https://github.com/Capsulsaurus/Capsule/issues/1514))                  | Not specified                                               |
 
-- **I2.** Rows 4 and 13 share `WrappedSecret`, which carries the Argon2id parameters, the salt and the nonce.
-- **I3.** The Drop Key's private half is under the master key only: the OGK wrap is deferred ([](/design/core/crypto/owner-group-key/)).
-- **I4.** Row 3 is in the share record only when the link has no passphrase. With one, it is served separately, inside row 4 ([](/design/share-links/#the-share-metadata-record), M4).
-- **I5.** The library-settings document (proposed) is **not** an envelope: it is a single-shot blob ([](/design/core/crypto/single-shot-encryption/#payloads)).
+```mermaid title="Who can open what"
+flowchart LR
+    RS["Recovery secret"]:::accent -->|13| MK["Master key"]:::accent
+    PW["Library passphrase"]:::accent -->|13| MK
+    MK -->|"5, 8"| IK["Identity key"]:::client
+    MK -->|"7, 9, 10"| DK["Device keys"]:::client
+    MK -->|"6, 11"| AK["Album keys"]:::client
+    MK -->|12| DR["Drop Key"]:::client
+    AK -->|1| FK["Drop file key"]:::client
+    DR -->|2| FK
+    LS["Link secret"]:::accent -->|3| SK["Shared keys"]:::client
+    BP["Backup passphrase"]:::accent -->|14| AK
+```
 
-## Master-Key Seals
-
-[](/design/cryptography/primitives/#key-derivation) (K3) owns the formula and the labels of rows 5 to 12.
-
-- **S1.** `MasterKey::seal` and `open` take a `SealPurpose`. No seal without a purpose and an id exists, so a seal opens only as its kind and for its id.
-- **S2.** A new sealed secret takes a new purpose and label, never an existing one. `ogk` is reserved ([](/design/core/crypto/owner-group-key/#reserved-format-space)).
-- **S3.** Row 6 carries the 16 bytes of its album id in front of the seal. The opener authenticates that id, and refuses an escrow whose id, sealed or inner, is not the one it was served under.
-- **S4.** Row 11 is bound to the device, because a library's account id is replaced once, when the library is bound to a server account. That change re-seals row 8 under the new id.
-- **S5.** The master key's other derivations are `default-album-id/v1`, an identifier, and `capsule-recovery-verify/v1`, a comparison tag. Neither is a key.
-
-## Password Wrap
-
-- **W1.** Read the parameters, salt and nonce; check the parameters against [](/design/cryptography/primitives/#password-based-kdf) **before** running Argon2id; then derive and open. Out of bounds is its own error, never "wrong passphrase".
-- **W2.** The upload-link passphrase verifier is an authenticator, not an envelope. Its proof is [](/design/web-upload/#security-contract)'s (C13).
-
-## Backup Ledger
-
-[](/design/backup-recovery/#container-format) (C2, C6.1) owns the derivation.
-
-- **B1.** The passphrase-derived wrap key is expanded, never used directly: the ledger key only seals, and the MANIFEST key only authenticates.
-- **B2.** The ledger is stored as `nonce(12) || ciphertext || tag(16)`, with a nonce drawn per seal.
-- **B3.** Every export draws a fresh salt. An entry point taking a chosen salt or cost exists only under `cfg(test)` or the `test-support` feature.
+A link without a passphrase carries row 3 in its share record. One with a passphrase serves it apart, inside row 4 ([](/design/share-links/#the-share-metadata-record)). A library-settings operation is a blob and not an envelope ([](/design/core/crypto/payloads/#payloads)).
 
 ## Rules
 
-- **R1.** One key, one purpose: a key that seals data never also authenticates or derives an identifier. The master key and the wrap key are only expanded.
-- **R2.** A nonce is random, or derived under a key used for exactly one plaintext.
-- **R3.** Rows 1, 3 and 5 to 12 name their scope in the salt or the AAD, so one moved to another record does not open.
-- **R4.** An opened key is checked for exact length before use and is never logged.
-- **R5.** An envelope that does not open is kept, and is overwritten only when the owner explicitly replaces it.
+:::rules[Every envelope]{complete}
 
-## Defers To
+R1. One key has one purpose. A key that seals never also authenticates or derives an identifier. The master key and a backup's wrap key are only expanded.
 
-- Memory hygiene and its limits: [](/design/cryptography/#invariants), 2.
-- Escrow slots and their write rules: [](/design/backup-recovery/#album-key-escrow).
-- Album links and their scope: [](/design/share-links/#security-contract).
+R2. A nonce is random, or the key is used for one plaintext.
+
+R3. An opened key is checked for its exact length and is never logged.
+
+R4. An envelope that does not open is kept. It is overwritten only when its owner explicitly replaces it.
+
+R5. Rows 1, 3 and 5 to 12 name what they belong to in the salt or the associated data, so one moved to another record does not open.
+
+R6 (planned #1511). The drop wrap's KDF takes the link and the descriptor.
+
+R7 (planned #1512). A password wrap binds what it is for and its parameters.
+
+:::
+
+### Master-Key Seals
+
+The formula is [](/design/cryptography/primitives/#key-derivation). A seal needs a purpose and an id, and there is no way to make one without them.
+
+::source{file="capsule-core/src/crypto/keys/master.rs" symbol="SealPurpose"}
+
+:::rules[Master-key seals]{complete}
+
+S1. A seal opens only for the purpose and the id it was made for.
+
+S2. A new sealed secret takes a new purpose, never an existing one.
+
+S3. An album escrow carries its album id in front of the seal. The opener authenticates that id and refuses an escrow whose id, outside or inside, is not the one it was served under.
+
+S4. The album store is bound to the device and not the account, because a library's account id is replaced once, when it is bound to a server account. That change seals the account identity again under the new id.
+
+:::
+
+### Password Wrap
+
+:::rules[Password wraps]{complete}
+
+W1 (planned #1478). Opening checks the parameters against [](/design/cryptography/primitives/#password-based-kdf) before it runs Argon2id. Out of bounds is its own error.
+
+W2 (planned #1473). An upload link's passphrase is proved to the server and never sent. The verifier authenticates and is not an envelope ([](/design/web-upload/#security-contract)).
+
+:::
+
+::source{file="capsule-core/src/crypto/pwkdf.rs" symbol="WrappedSecret"}
+
+### Backup Ledger
+
+:::rules[Backup ledger]{complete}
+
+B1. The passphrase-derived key is only expanded: one subkey seals the ledger and another authenticates the manifest.
+
+B2. Every export draws a fresh salt and every ledger seal a fresh nonce. An entry point that takes a chosen salt or cost exists only in tests and behind the `test-support` feature.
+
+:::
 
 ## Validation
 
-- **V1.** Unit: round trip, wrong key and tamper of each wrap function.
-- **V2.** Unit: a wrapped file key is refused under another `file_id`.
-- **V3.** Unit: share vectors opened by the browser (`cargo xtask share-kat`).
-- **V4.** Unit: a seal opens only for its own purpose and id, over every pair of purposes; exchanged account-file seals do not unlock.
-- **V5.** Unit: an escrow of another album, a store of another device and a Drop Key of another link are refused.
-- **V6.** Unit: the ledger and MANIFEST keys differ, every ledger seal draws its own nonce, and a truncated ledger is refused.
-- **V7.** Unit, planned: Argon2id parameters outside the bounds are refused before any work.
+- Seals: `capsule-core/src/crypto/keys/master/tests.rs::a_seal_opens_only_for_its_own_purpose_and_context`, `the_associated_data_authenticates_the_purpose_and_context`.
+- Account file: `keys/keystore/tests.rs::exchanged_identity_and_device_seals_do_not_unlock`.
+- Album store and escrow: `keys/albumstore/tests.rs::album_store_rejects_another_device`, `an_album_key_escrow_refuses_the_wrong_key_the_wrong_kind_and_the_wrong_album`.
+- File-key wrap: `encryption/keywrap/tests.rs::wrong_amk_or_file_id_rejects`.
+- Share scope: `capsule-core/src/sharing/tests.rs::link_only_round_trip_is_bound_to_opaque_id`. The browser opens the same vectors (`cargo xtask share-kat`).
+- Password wrap: `pwkdf/tests.rs::wrong_passphrase_is_rejected`, `tampered_ciphertext_is_rejected`.
 
-## Known Gaps
+Not tested: the Argon2id bounds, which are unbuilt, and an old escrow served as the newest, which nothing detects.
 
-- The write-tier private half is not yet sealed per writer ([#1360](https://github.com/Capsulsaurus/Capsule/issues/1360)).
-- Album share scopes hold one key per epoch instead of one per asset ([#1365](https://github.com/Capsulsaurus/Capsule/issues/1365)).
-- The suite id of rows 2 and 3 is not bound as AAD ([#1410](https://github.com/Capsulsaurus/Capsule/issues/1410)).
-- Escrow writes carry no signature, generation or time lock ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)).
-- The upload-link proof of W2 is not implemented ([#1473](https://github.com/Capsulsaurus/Capsule/issues/1473)).
-- The parameter check of W1 is not implemented ([#1478](https://github.com/Capsulsaurus/Capsule/issues/1478)).
-- The drop wrap does not bind the link and descriptor ([#1511](https://github.com/Capsulsaurus/Capsule/issues/1511)).
-- Password wraps do not bind their context ([#1512](https://github.com/Capsulsaurus/Capsule/issues/1512)).
-- Passphrase verifiers use a 16-byte salt ([#1513](https://github.com/Capsulsaurus/Capsule/issues/1513)).
-- The enrollment channel's key agreement and seal are not specified ([#1514](https://github.com/Capsulsaurus/Capsule/issues/1514)).
+## Gaps
+
+- [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360): the write-tier private half is not sealed per writer.
+- [#1365](https://github.com/Capsulsaurus/Capsule/issues/1365): an album link's scope holds one key per epoch, not one per asset.
+- [#1410](https://github.com/Capsulsaurus/Capsule/issues/1410), [#1511](https://github.com/Capsulsaurus/Capsule/issues/1511), [#1512](https://github.com/Capsulsaurus/Capsule/issues/1512): missing bindings.
+- [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444): escrow writes carry no signature, generation or time lock.
+- [#1473](https://github.com/Capsulsaurus/Capsule/issues/1473), [#1478](https://github.com/Capsulsaurus/Capsule/issues/1478), [#1513](https://github.com/Capsulsaurus/Capsule/issues/1513): passphrase handling.
+- [#1514](https://github.com/Capsulsaurus/Capsule/issues/1514): the enrollment channel.

@@ -47,6 +47,8 @@ const SKIP_DIRS = new Set([
  * Build output that lands inside a scanned tree, so a basename rule cannot express it.
  */
 const SKIP_PREFIXES = [
+    // Checkouts agents make inside the repository: other branches' files.
+    '.claude/worktrees/',
     'capsule-docs/src/content/docs/reference/cli/',
     'capsule-docs/src/content/docs/reference/api/',
 ];

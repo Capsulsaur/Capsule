@@ -1,10 +1,7 @@
 ---
 title: REST API
 description: How Capsule's REST reference is organized, and what to read before an endpoint
-audit:
-  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
-  date: 2026-12-01
-  digest: sha256:81bc85413a45362e9fc76643bedb4c63af50b5bb2758ec3bb85a4ba470be71e3
+audit: none
 ---
 
 Capsule's server surface is REST over HTTP, described by one OpenAPI 3.2 document `capsule-server`

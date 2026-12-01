@@ -14,7 +14,7 @@ server:
 
 - The binaries link glibc and `libgcc_s` (Rust's unwinder; panics unwind) and nothing else.
 - The server uses the system allocator. The allocator policy keeps it until a measured A/B shows a
-  win ([performance — Allocator](../capsule-docs/src/content/docs/development/performance.md#allocator)).
+  win ([performance](../capsule-docs/src/content/docs/development/performance.md)).
 - It never terminates TLS. The TLS it speaks outward (OpenID Connect providers, federated peers,
   PostgreSQL) is rustls with roots compiled in, so it needs no TLS library and no certificate store.
 - It looks up no time zone, has no home directory, and writes only under `BLOB_ROOT`.

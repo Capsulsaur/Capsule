@@ -41,6 +41,14 @@ describe('handle', () => {
         expect(deps.fetch).not.toHaveBeenCalled();
     });
 
+    it('sends a translated route to its English page, keeping the query', async () => {
+        const { get, deps } = setup([]);
+        const response = await get('/pt-br/guides/x/?a=1');
+        expect(response.status).toBe(302);
+        expect(response.headers.get('location')).toBe('/guides/x/?a=1');
+        expect(deps.fetch).not.toHaveBeenCalled();
+    });
+
     it('sends a version URL to master before a release, keeping the query', async () => {
         const response = await setup([]).get('/v/0.1.0/guides/x/?a=1');
         expect(response.status).toBe(302);

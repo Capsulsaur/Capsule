@@ -1,105 +1,138 @@
 ---
 title: Signature Coverage
-description: What every signature in Capsule covers, who signs it and who verifies it
+description: Every signed object, who signs it, what the signature covers, who checks it, and which checks are missing
 maturity: tentative
 audit: none
+governs:
+  - capsule-core/src/crypto/revoke.rs
+  - capsule-core/src/crypto/revoke/**
+  - capsule-core/src/crypto/receipts.rs
+  - capsule-core/src/crypto/storage_attestation.rs
+  - capsule-core/src/crypto/upgrade.rs
+  - capsule-server/src/upload/signer.rs
+  - capsule-server/src/attestation/**
 ---
 
-One row per signed object: the signer, the signed bytes and the verifiers. The scheme is [](/design/cryptography/primitives/#signature-scheme)'s; asset acceptance is [](/design/cryptography/keys/#write-authorization)'s.
+A signature protects only what someone checks, over exactly the bytes they act on. Systems rarely fail because a signature can be forged. They fail because a field was outside it, because the right bytes were checked against the wrong signer, or because nobody checked. This page is the list on which those mistakes show.
 
-## Where It Lives
+## Threat
 
-| Part                     | Module                                    |
-| ------------------------ | ----------------------------------------- |
-| Scheme and `Signer` seam | `capsule-core::crypto::keys`              |
-| Manifest acceptance      | `capsule-core::crypto::verify_asset`      |
-| Derivative acceptance    | `capsule-core::crypto::verify_derivative` |
-| Upgrade intents          | `capsule-core::crypto::upgrade`           |
-| Server signer check      | `capsule-server::upload::signer`          |
-| Server attestation       | `capsule-server::attestation`             |
+An attacker who cannot forge looks for a valid signature to reuse: on another object, in another album, under another account, or later. A verifier that decodes and encodes again may check bytes other than the ones it received. The checks that are missing today, in order of consequence:
 
-- **I1.** A "core" below is the canonical CBOR of the named structure without its signatures. DSK, IK and write-tier keys are [](/design/cryptography/keys/)'s.
+- **MLS leaf bindings are checked by the device that adds a leaf and by no other** ([](/design/cryptography/mls/#b3)).
+- **Most objects do not state their kind** in what is signed ([#1507](https://github.com/Capsulsaurus/Capsule/issues/1507)). Two kinds are kept apart by having different fields, which nothing enforces for the next kind.
+- **Clients compare a signed directory time with a time the signer chose** ([](/design/cryptography/devices/#j2)).
+- **The server does not check a derivative manifest's signer** ([#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)).
+- **Share records, escrow writes and registration are not signed** ([#1364](https://github.com/Capsulsaurus/Capsule/issues/1364), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)).
+- **A signature shows no freshness.** An older album document verifies as well as the newest ([#1515](https://github.com/Capsulsaurus/Capsule/issues/1515)).
+
+## Rules
+
+:::rules[What a signature means]{complete}
+
+N1. A hybrid signature is valid only if both halves verify.
+
+N2. A verifier checks the canonical encoding of everything it received, unknown keys included, and not of the fields it knows.
+
+N3. The records listed in [](/design/versioning/#validation) keep the keys a newer writer added, in nested records too, and verify only with them.
+
+N4. An unset optional has one encoding. Where that is an absent key, a present null is another message.
+
+N5. A value that a structure takes from its surroundings is signed and refused if it is stored. An assertion's album id is one, and an epoch-ledger entry's another.
+
+N6. The server never signs a client's object, and no one signs for another party.
+
+N7 (planned #1507). Every signed object states its kind and version in what is signed.
+
+:::
+
+:::rules[How signatures connect]{complete}
+
+C1. A blob is signed through its address. The manifest signs the addresses of the original and the metadata blob, and a derivative manifest its own. A valid blob is one whose address a valid manifest names.
+
+C2 (planned #1357). An address fixes the header under it, so a manifest holder checks both without a key ([](/design/cryptography/encryption/#header-and-manifest-agreement)).
+
+C3. The signer is the device that sealed. Under delegation the uploader is another device of the account ([](/design/peering/#delegation)). Every verifier resolves the device the manifest names, and the server requires it to be in the uploader's own directory.
+
+C4 (planned #1483, #1533). No timestamp authorizes. The server judges a device by the directory in force at receipt, and a client compares no time that the signer wrote. Both do today ([](/design/cryptography/devices/#what-a-directory-says-about-a-manifest)).
+
+C5. The signed `version` is judged before another field is relied on. A newer asset manifest is held verbatim, an older or malformed one is refused, and a derivative manifest of any other version is refused.
+
+C6. Write-tier signatures are verified by clients only. The server does not authorize.
+
+C7. A guest drop has no signature until it is adopted. The adopter's manifest is the first, and is made only after the check of [](/design/web-upload/#4-review-and-adopt-in-place-native-client-provisioning-user).
+
+C8 (planned #1363). At finalize a derivative manifest's signer is checked as an asset manifest's is, and its `source_asset_id` is the session's asset.
+
+C9 (planned #1505). A create is judged by the epoch that admitted it, and a joiner checks its key history against the group context ([](/design/cryptography/write-authorization/#closing-an-epoch)).
+
+C10 (planned #1364). The issuing device signs the share record and its scope, inside the sealed record.
+
+:::
 
 ## Client-Signed Objects
 
-| Object                                | Signer                                                     | Signed bytes                                                              | Client verifies                                             | Server verifies                |
-| ------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------ |
-| Asset manifest                        | Sealing device's DSK **and** the epoch's write-tier key    | Core                                                                      | Both, in `verify_asset`                                     | DSK, at finalize               |
-| Provenance record                     | By its manifest                                            | The link is mirrored in the manifest                                      | Mirror and chain                                            | Mirror and chain advance       |
-| Derivative manifest                   | Generating device's DSK **and** the epoch's write-tier key | Core                                                                      | Both, in `verify_derivative`                                | DSK, at finalize (planned, C7) |
-| Sidecar                               | User IK                                                    | Map without `signature`                                                   | IK, then the manifest's hash                                | — (sealed)                     |
-| Album and stack documents             | User IK                                                    | Map without `signature`                                                   | IK                                                          | — (sealed)                     |
-| Album-group assertion                 | User IK                                                    | Map without `signature`, with the id of the album that carries it         | IK of the album's writer, at the open and at the merge      | — (sealed)                     |
-| Device directory                      | User IK                                                    | Core                                                                      | IK, version floor                                           | IK anchor, version advance     |
-| Revoke-all proof                      | User IK                                                    | `capsule/revoke-all/v1` and the challenge                                 | —                                                           | IK anchor                      |
-| Album roster                          | Owner device's DSK                                         | `AlbumRoster`                                                             | DSK, unrevoked                                              | DSK, unrevoked, version step   |
-| Upgrade intent                        | Proposing device's DSK                                     | `UpgradeIntent`, `album_id` included                                      | DSK, unrevoked, this album, sent by the proposer's own leaf | DSK, unrevoked, this album     |
-| MLS leaf binding                      | Device's DSK                                               | User, device and MLS leaf key                                             | At admission                                                | —                              |
-| Epoch attestation                     | Album admin key                                            | Album, epoch and write-tier public key                                    | `admin_chain_verifies`                                      | —                              |
-| Backup MANIFEST                       | Exporting device                                           | Core, under the HMAC of [](/design/backup-recovery/#container-format) too | On restore                                                  | —                              |
-| Peering hello                         | Device's DSK                                               | `capsule-peering-hello-v1/`, role and TLS exporter                        | Both peers                                                  | —                              |
-| Library-settings operation (proposed) | Device                                                     | [](/design/metadata/#the-library-settings-document)                       | Specified there                                             | — (sealed)                     |
+"Core" is the canonical CBOR of the structure without its signatures. "Built" means that the signature is made and that the checks named are in code. The table is closed: a new signed kind adds a row.
 
-- **I2.** The upgrade intent's checks are [](/design/versioning/#album-upgrade-ceremony)'s (step 1), and the assertion's are [](/design/federation/)'s (AA4). The album id of an assertion is signed but not stored: the reader supplies the album it read it from.
-- **I3.** A merge that changes an assertion drops its signature, and whoever emits it signs it again.
+| Object                                 | Signer                                    | Signed bytes                                                             | Client checks                                          | Server checks                        | Status                                                                                     |
+| -------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------ | ------------------------------------ | ------------------------------------------------------------------------------------------ |
+| Asset manifest                         | Sealing device **and** epoch write key    | Core                                                                     | Both                                                   | Device, at finalize, canonical bytes | Built                                                                                      |
+| Provenance record                      | Its manifest                              | The link, mirrored in the manifest                                       | Mirror and chain                                       | Mirror and advance                   | Built                                                                                      |
+| Derivative manifest                    | Generating device **and** epoch write key | Core                                                                     | Both                                                   | None (C8)                            | Built on clients                                                                           |
+| Sidecar                                | User IK                                   | Map without `signature`                                                  | IK, then the manifest's hash                           | Sealed                               | Built                                                                                      |
+| Album and stack documents              | User IK                                   | Map without `signature`                                                  | Own IK                                                 | Sealed                               | Built                                                                                      |
+| Album-group assertion                  | User IK                                   | Map without `signature`, with the carrying album's id                    | IK the caller supplies, at the open and at the merge   | Sealed                               | Nothing resolves the author ([#1516](https://github.com/Capsulsaurus/Capsule/issues/1516)) |
+| Device directory                       | User IK                                   | Core                                                                     | IK. Version floor in peering only                      | IK anchor, version advance           | Built in part                                                                              |
+| Revoke-all proof                       | User IK                                   | `capsule/revoke-all/v1` and the challenge                                |                                                        | IK anchor                            | Built                                                                                      |
+| Album roster                           | An owner's device                         | `AlbumRoster`                                                            | None                                                   | Device, unrevoked, version step      | Built on the server                                                                        |
+| Upgrade intent                         | Proposing device                          | `UpgradeIntent`, `album_id` included                                     | Device, unrevoked, this album, the proposer's own leaf | Device, unrevoked, this album        | Built in core                                                                              |
+| MLS leaf binding                       | Device                                    | User, device and leaf key                                                | By the adding device only                              |                                      | Missing for others                                                                         |
+| MLS commits, messages, GroupInfo       | Leaf key, Ed25519                         | As MLS defines                                                           | OpenMLS                                                |                                      | Built in core                                                                              |
+| Epoch attestation                      | Album admin key                           | Album, epoch and write-tier public key                                   | Whole ledger, on load and on each verification         |                                      | Built                                                                                      |
+| Backup manifest                        | Exporting device                          | Core, also under an HMAC ([](/design/backup-recovery/#container-format)) | On restore, with a key the caller supplies             |                                      | [#1443](https://github.com/Capsulsaurus/Capsule/issues/1443)                               |
+| Peering hello                          | Device                                    | `capsule-peering-hello-v1/`, role and TLS exporter                       | Both peers                                             |                                      | Built                                                                                      |
+| Delegation hand-off                    | None of its own                           | The sealed bundle's manifests                                            | Every member against the signed manifest               | As the manifest                      | Built                                                                                      |
+| Registration proof                     | User IK                                   |                                                                          |                                                        | Proof of possession                  | Planned [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441)                       |
+| Identity rotation, recovery-key change | Recovery key, or IK with a lock           | [](/design/cryptography/keys/#identity-rotation)                         | Pinned recovery key                                    | Pinned recovery key                  | Planned [#1361](https://github.com/Capsulsaurus/Capsule/issues/1361)                       |
+| Account revocation certificate         | User IK                                   |                                                                          |                                                        |                                      | Planned, unfiled                                                                           |
+| Escrow write                           | Account                                   | With a generation                                                        |                                                        | Generation and time lock             | Planned [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)                       |
+| Admission of a late create             | Current writer                            | Asset id and create hash                                                 | Current epoch's write key                              |                                      | Planned [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505)                       |
+| Share record and scope                 | Issuing device                            | Inside the sealed record                                                 | Not in the browser's power to resolve yet              | Sealed                               | Planned [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364)                       |
+| Album activity                         | Leaf key                                  | The MLS message                                                          | The group                                              |                                      | Planned [#1295](https://github.com/Capsulsaurus/Capsule/issues/1295)                       |
+| Library-settings operation             | Device                                    | [](/design/metadata/#the-library-settings-document)                      |                                                        | Sealed                               | Planned [#1454](https://github.com/Capsulsaurus/Capsule/issues/1454)                       |
+| Weight-registry records                | Project keys, held by no user             | [](/design/ai-weight-registry/)                                          |                                                        |                                      | Planned [#1276](https://github.com/Capsulsaurus/Capsule/issues/1276)                       |
+
+A merge that changes an assertion drops its signature, and whoever emits the merged one signs it again.
 
 ## Server-Signed Objects
 
-| Object                        | Signer                 | Signed bytes                              | Verifier               |
-| ----------------------------- | ---------------------- | ----------------------------------------- | ---------------------- |
-| Custody receipt               | Server attestation key | Core                                      | Client, pinned key     |
-| Storage attestation           | Server attestation key | Core, the client's nonce included         | Client, pinned key     |
-| Owner-ledger entry            | Server attestation key | Core                                      | Server, scrub, rebuild |
-| Federation requests and hints | Server operational key | Context and claim map                     | Peer server            |
-| Federation report             | Server operational key | `ReportClaim`                             | Peer server            |
-| Access token                  | Server token key       | Token claims; its `device_id` is advisory | Server                 |
+A server's signature proves what the server said. No client acts on one as authority over content.
 
-## Coverage Rules
-
-- **C1. Blobs are signed through their address.** The manifest signs `ciphertext_hash` and `metadata_blob_hash`, and a derivative manifest signs its own. A valid blob is one whose address a valid manifest names.
-- **C2.** An address fixes the header under it, so a manifest holder can check both keylessly ([](/design/cryptography/encryption/#header-and-manifest-agreement)).
-- **C3.** Bytes are attributed to a signer by the whole-blob address, or by a signed cut (proposed), and by nothing else ([](/design/core/crypto/streaming-encryption/#releasing-plaintext)).
-- **C4. The signer is the sealing device.** Under delegation the uploader is another device of the account ([](/design/peering/#delegation)). Every verifier resolves the device the manifest names, and the server requires both to belong to one account.
-- **C5. No timestamp authorizes.** The server judges a device by the directory in force at receipt ([](/design/threat-model/validation/#server-side-validation-invariants), 7).
-- **C6. Manifest schema.** The signed `version` is judged before any other field is relied on. The schema this build implements is judged, a newer asset-manifest schema is **held** verbatim until the update, and an older or malformed one is refused ([](/design/cryptography/keys/#write-authorization), W9). A derivative manifest of any other version is refused.
-- **C7.** At finalize, the derivative-manifest role runs the same signer check as the provenance role, and its `source_asset_id` is the session's asset (planned).
-- **C8.** A create is judged by the epoch that admitted it, and a joiner checks its key history against the group context. Proposed: ADR-0036.
-- **C9.** A guest drop has no signature until adoption. The adopter's manifest is the first, made only after the check of [](/design/web-upload/#4-review-and-adopt-in-place-native-client-provisioning-user).
-- **C10.** Write-tier signatures are verified by clients only. The server does not authorize.
-- **C11.** Proposed: the issuing device signs the share record and its scope, inside the sealed record.
-
-## Invariants
-
-- **N1.** Both hybrid halves verify, or the signature is invalid.
-- **N2.** A verifier checks the canonical encoding of everything it received, unknown keys included, never of the fields it knows alone.
-- **N3.** The signed records [](/design/versioning/#validation) (V9) lists keep the keys a newer writer added, nested records included, and verify only with them. A key a structure supplies from its surroundings, such as an assertion's album id, is refused when stored.
-- **N4.** An unset optional has one encoding: an absent key. `revoked_at` and `dek_public` in the directory follow it ([](/design/cryptography/keys/#device-directory), Y5).
-- **N5.** Nothing signs for a third party: the server never re-signs a client object.
+| Object                                 | Signer                   | Signed bytes                        | Verifier           | Status                                                                                   |
+| -------------------------------------- | ------------------------ | ----------------------------------- | ------------------ | ---------------------------------------------------------------------------------------- |
+| Custody receipt (`custody-receipt/v1`) | Attestation key, hybrid  | Core                                | Client, pinned key | Built. Per-owner chains are [#1242](https://github.com/Capsulsaurus/Capsule/issues/1242) |
+| Storage attestation                    | Attestation key, hybrid  | Core, with the client's nonce       | Client, pinned key | Built                                                                                    |
+| Owner-ledger entry                     | Attestation key, hybrid  | Core, every entry                   | Server             | Built                                                                                    |
+| Attestation-key succession             | Attestation key          |                                     | Client             | Planned [#1376](https://github.com/Capsulsaurus/Capsule/issues/1376)                     |
+| Federation requests, hints and reports | Operational key, Ed25519 | Context and claims                  | Peer server        | Built, off by default                                                                    |
+| Federation capability                  | Operational key, Ed25519 | Claims                              | Server             | Built, off by default                                                                    |
+| Access token                           | Token key, Ed25519       | Claims. Its `device_id` is advisory | Server             | Built                                                                                    |
+| Moderation record                      | Server                   |                                     |                    | Planned [#1456](https://github.com/Capsulsaurus/Capsule/issues/1456)                     |
 
 ## Validation
 
-- **V1.** Unit: negative fixtures for manifests and derivatives.
-- **V2.** Unit: each record of N3 keeps unknown keys under its signature.
-- **V3.** Unit: only the current manifest schema is judged, and sync holds a newer one unapplied; the server refuses both newer and older.
-- **V4.** Unit and integration: an upgrade intent for another album, or by a revoked device, is refused by member and server; one from another leaf is refused by a member.
-- **V5.** Unit: an unset `revoked_at` is wire-absent.
-- **V6.** Unit: an assertion verifies only for the album that carries it.
-- **V7.** Conformance: the server refuses an altered, foreign or revoked manifest signer.
-- **V8.** E2E: a delegated upload verifies against its origin.
-- **V9.** Smoke, planned: the server refuses a derivative manifest no device signed (C7).
+- Manifests and derivatives: one negative test per step ([](/design/cryptography/write-authorization/#validation)).
+- Unknown keys under the signature: `capsule-core/tests/provenance_forward_compat.rs::unknown_keys_round_trip_canonically_under_the_signature`, `capsule-core/src/crypto/membership/tests.rs::a_roster_keeps_unknown_keys_under_the_signature`, `keys/directory/tests.rs::a_directory_from_a_newer_writer_keeps_its_unknown_keys_under_the_signature`, `capsule-core/src/federation/tests.rs::an_assertion_keeps_unknown_keys_under_the_signature`.
+- Upgrade intents: `authority/openmls_authority/tests.rs::an_upgrade_intent_is_bound_to_its_album`, `a_revoked_device_may_not_propose_an_upgrade`, `an_upgrade_intent_is_accepted_only_from_its_proposers_leaf`.
+- Assertions: `capsule-library/src/lifecycle/groups/tests.rs::a_group_operation_must_be_signed_by_the_albums_writer`, `an_assertion_merged_into_is_signed_again_when_emitted`.
+- The server's signer check: `capsule-server/src/upload/signer/tests.rs`, all of it. Delegation end to end: `capsule-e2e/tests/case_15_upload_delegation.rs`.
+- One cross-kind test exists: `storage_attestation/tests.rs::a_custody_receipt_signature_does_not_verify_as_an_attestation`.
 
-## Known Gaps
+Not tested: that no two kinds can share bytes, a leaf binding a receiver must refuse, and a derivative manifest no device signed (C8).
 
-- Header and manifest agreement is not implemented ([#1357](https://github.com/Capsulsaurus/Capsule/issues/1357)).
-- OpenMLS albums are not wired into the library ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
-- Key deliveries are not bound to the sender leaf ([#1360](https://github.com/Capsulsaurus/Capsule/issues/1360)).
-- The server check of C7 is not implemented ([#1363](https://github.com/Capsulsaurus/Capsule/issues/1363)).
-- Share records and scopes are not signed ([#1364](https://github.com/Capsulsaurus/Capsule/issues/1364)).
-- Restore takes the exporter's key from its caller ([#1443](https://github.com/Capsulsaurus/Capsule/issues/1443)).
-- Escrow writes are not signed ([#1444](https://github.com/Capsulsaurus/Capsule/issues/1444)).
-- The group context carries no role map, so commits are not checked against roles ([#1476](https://github.com/Capsulsaurus/Capsule/issues/1476)).
-- The directory version in force at receipt is not used for C5 ([#1483](https://github.com/Capsulsaurus/Capsule/issues/1483)).
-- C8 is not implemented ([#1505](https://github.com/Capsulsaurus/Capsule/issues/1505)).
-- Signed objects do not all state their kind ([#1507](https://github.com/Capsulsaurus/Capsule/issues/1507)).
-- A document carries nothing that shows it is stale ([#1515](https://github.com/Capsulsaurus/Capsule/issues/1515)).
-- Nothing in production resolves a group assertion's author ([#1516](https://github.com/Capsulsaurus/Capsule/issues/1516)).
+## Gaps
+
+- [#1507](https://github.com/Capsulsaurus/Capsule/issues/1507), [#1515](https://github.com/Capsulsaurus/Capsule/issues/1515), [#1516](https://github.com/Capsulsaurus/Capsule/issues/1516): kind, freshness and author.
+- [#1357](https://github.com/Capsulsaurus/Capsule/issues/1357): header and manifest agreement.
+- [#1359](https://github.com/Capsulsaurus/Capsule/issues/1359), [#1360](https://github.com/Capsulsaurus/Capsule/issues/1360), [#1476](https://github.com/Capsulsaurus/Capsule/issues/1476): MLS.
+- [#1363](https://github.com/Capsulsaurus/Capsule/issues/1363), [#1364](https://github.com/Capsulsaurus/Capsule/issues/1364), [#1443](https://github.com/Capsulsaurus/Capsule/issues/1443), [#1444](https://github.com/Capsulsaurus/Capsule/issues/1444), [#1441](https://github.com/Capsulsaurus/Capsule/issues/1441), [#1483](https://github.com/Capsulsaurus/Capsule/issues/1483), [#1505](https://github.com/Capsulsaurus/Capsule/issues/1505): missing checks.

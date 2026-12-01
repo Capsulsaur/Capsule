@@ -1,111 +1,182 @@
 ---
 title: Durability
-description: Storage verification, deep re-hash, custody receipts, proof of loss, and the gate a client passes before releasing a local original
+description: The gate a client passes before releasing a local original, and the verdict, receipt and proof of loss behind it
 audit: none
+governs:
+  - capsule-library/src/library/storage_verify.rs
+  - capsule-library/src/library/key_pins.rs
+  - capsule-library/src/library/receipts.rs
+  - capsule-library/src/library/attestations.rs
+  - capsule-sdk/src/verify.rs
+  - capsule-core/src/crypto/receipts.rs
+  - capsule-core/src/crypto/storage_attestation.rs
+  - capsule-server/src/verify
+  - capsule-server/src/attestation
+  - capsule-server/src/routes/storage.rs
 ---
 
-The re-checkable durability verdict, the signed custody receipt, and the rule every client follows before destroying local data: invariants I6 and I7 of the [](/design/transfer/#invariants). Finalization's `Completed` is a one-time acknowledgement, and `verify_asset` ([](/design/cryptography/keys/#write-authorization)) proves cryptographic validity, never that the server still holds the bytes. Server: `capsule-server::verify`, `capsule-server::attestation`; client gate: `capsule-library::library::ReleaseGate`, driven by `capsule-sdk::verify`.
+A phone with a full disk must be able to delete an original once it is safely stored elsewhere. That delete cannot be undone, and the server it trusts cannot see what it is storing. Finalization's `Completed` is one acknowledgement at one moment, and a valid signature says nothing about whether bytes are still on a disk. This page is the rule a client follows before it destroys anything.
 
-## What "Safely Stored" Means
+## Threat
 
-`durable` is the conjunction, over **every hash the client declared** for the asset, of three key-free facts:
+The bytes can be wrong before they leave: sealed under a bad key, so that every hash and signature passes over a photo nobody can open. They can be lost afterwards: the server crashed, rotted, or was restored from an old backup. And the server may lie, to save space or to drop one photo quietly.
 
-| #   | Fact            | Holds when                                                                                                                                                                                                                                 |
-| --- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| D1  | **indexed**     | A live asset row of the caller's references the address.                                                                                                                                                                                   |
-| D2  | **stored**      | The bytes are present at the content address in the blob store and the address is not recorded as lost ([](/design/transfer/#repairing-a-lost-or-corrupt-blob)). Presence is a `stat`, which a file whose blocks have rotted still passes. |
-| D3  | **retrievable** | D1 ∧ D2 ∧ nothing withholds it: not marked by GC ([](/design/filesystem/server/#deletion-and-garbage-collection)), not quarantined, not under a moderation hold.                                                                           |
-
-- **D4.** `durable` attests **this home server's** storage only, not replicas, peers or backups ([](/design/backup-recovery/)).
-
-## Endpoint
-
-- **E1.** `POST /v1/storage/verify` takes a list of assets, each with the exact blob hashes the client relies on, and returns one verdict per asset with a per-blob breakdown and the server's `checked_at`. It is an idempotent read; shape: [](/reference/api/storage/).
-- **E2. Fail closed.** An unknown asset is not durable, and a collaborator that cannot answer is an error, never an optimistic verdict. An empty declaration is `400`, not a vacuous `durable: true`.
-- **E3. Owner-scoped.** Another account's asset is indistinguishable from a non-existent one.
-- **E4. No existence oracle.** `indexed` is checked first: a hash the asset does not reference reports `stored = false, indexed = false` even if the store holds those bytes. Every declared hash appears in the response, in order.
-- **E5. `deep`** re-reads and re-hashes the declared blobs, reporting `intact`, `corrupt` or `rate_limited` per blob. The re-read bypasses the page cache (the server drops the file's cached pages first).
-- **E6.** `deep` spends the account's deep-verify budget ([](/design/authorization/#rate-limits)), which counts bytes re-read rather than requests; a throttled blob still returns the structural verdict.
-- **E7.** `deep` is **absent** when no scan ran, which a client MUST distinguish from `intact`. Results are not coalesced.
-- **E8. A `corrupt` result is acted on**: the server quarantines the blob and records the loss before it answers, so the same response already carries `stored = false` ([](/design/transfer/#repairing-a-lost-or-corrupt-blob)).
-
-## Custody Receipts
-
-A **custody receipt** (`capsule-core::crypto::receipts::CustodyReceipt`, shared by client and server) proves the server _accepted_ the bytes; a verdict says they are serveable _now_.
-
-- **R1. Contents.** Server identity and signing-key id, the **owner** whose chain it extends, that owner's `receipt_seq` and `prior_receipt_hash`, the upload and asset ids, the blob role, the **server-recomputed** `ciphertext_hash` and size, the uploader, and `received_at` from the server clock. `envelope_hash` (SHA-256 over the signed manifest bytes) is present only on the `provenance` blob's receipt; the manifest already commits to the other blobs.
-- **R2. Version** is `custody-receipt/v2`. A `custody-receipt/v1` receipt, chained server-wide with no owner, still verifies under the key history and is kept as evidence.
-- **R3. Signed** under the server attestation key, a long-lived hybrid Ed25519 + ML-DSA-65 key distinct from the operational key ([](/design/federation/#server-identity-and-key-rotation)), with an append-only key history so old receipts verify forever. A client extends its pin of that history only through cross-signed succession, and a receipt under a key it could not pin is reported unverified, never accepted.
-- **R4. Issued with custody**, in the same transaction as the index record ([](/design/transfer/upload/#finalization-and-integrity)). There is no receipt without custody and no indexed blob without a receipt.
-- **R5. Hash-chained per owner and append-only.** Each owner's receipts form one chain: `receipt_seq` counts from 1 per owner and `prior_receipt_hash` names that owner's previous receipt. No API path overwrites or deletes an entry. Position allocation and signing happen under a lock on **that owner's** chain head, so the chain cannot fork, and finalizations for different owners never wait for each other.
-- **R6. Stored once.** The owner ledger holds the receipt's bytes ([](/design/filesystem/server/#the-owner-ledger)); PostgreSQL indexes it by owner, position, upload and asset, with its ledger position. The transaction that issues a receipt carries its bytes until the ledger entry holding them is durable, and only then does the index drop them: boot and the scrub append any receipt whose bytes the index still holds and the ledger lacks. A receipt fetch reads the bytes from the ledger.
-- **R7. Retained** for as long as its asset is. The index rows of a purged asset's receipts go with its purge; its receipts stay in the ledger, which is never rewritten. The index holds one row per blob finalization of the owner's unpurged assets, and its hot query, an asset's receipts in order, is one index range on `(owner, asset, position)`.
-- **R8. Fetched** via `GET /v1/upload/{id}/receipt` within the session window and `GET /v1/assets/{asset_id}/receipts` durably. The durable fetch is **owner-only**: a non-owner gets the unknown-asset `404`.
-- **R9. Verified by the client**: the signature under the pinned key; that `ciphertext_hash`, `size` and `envelope_hash` match what it sent; and a gross clock-drift bound on `received_at`.
-- **R10. Kept by the client** beside the provenance chain and in the backup artifact. The client copy is evidence, not cache.
-
-## Signed Storage Attestation
-
-The verdict MAY be requested in a signed form. The type is `StorageAttestation` in `capsule-core::crypto::storage_attestation`, shared by client and server.
-
-- **S1. Requested** by sending `attestation_nonce`, 32 bytes the client draws fresh per request as lowercase hex, on `POST /v1/storage/verify`. The response then also carries `attestation`, the canonical-CBOR attestation in base64.
-- **S2. Contents**, signed under the attestation key: server identity and signing-key id, the account the verdicts were computed for, the client's nonce, the server's `checked_at`, and the same per-asset, per-blob verdicts the unsigned response carries, `deep` included when a scan ran. The `storage-attestation/v1` version and field set keep it from being mistaken for a custody receipt, which the same key signs.
-- **S3. Priced like `deep`.** Signing spends the account's deep-verify budget ([](/design/authorization/#rate-limits)). A throttled signed request is refused whole with `429` and `Retry-After`, never downgraded to an unsigned answer.
-- **S4. Verified by the client.** The signature verifies under the pinned attestation key, the nonce is the one the client sent, and the verdicts answer exactly the assets and declared hashes asked about, in order. The client acts on the verdicts read from the signed core.
-- **S5. Kept by the client.** Only a verified attestation is kept, exactly as received: appended to the log of every asset it answers for, beside that asset's custody receipts, and carried in the backup artifact.
-- **S6.** The log is append-only and idempotent on the nonce: a retried request never duplicates an entry, and a later attestation reporting a blob lost never displaces an earlier one reporting it held. The client copy is evidence, not cache: a library rebuild never reads or rewrites it, and a restore returns it byte for byte.
-- **S7.** `capsule verify --signed` asks for one, declaring each asset's original and metadata blob.
-
-## Proof of Loss
-
-A client proves loss with:
-
-- **L1.** a receipt for hash `H`;
-- **L2.** later non-holding: a signed attestation reporting `H` not stored, or a failed content-addressed fetch, which is self-verifying;
-- **L3.** the absence of an authorized purge.
-
-Then:
-
-- **L4.** The server's rebuttal is a device-signed `delete` with an elapsed retention window ([](/design/organization/#retention-window)).
-- **L5.** A custody claim with no valid receipt is unbacked, and a receipt from another server fails on its server binding.
-- **L6.** Accepted v1 limitation: a server can show different log views to different auditors; gossiped signed log heads are the planned extension.
+The gate below answers the first two. Against a lying server it can only make the lie provable, and even that has a limit: a server can show different chains to different auditors, and nothing yet compares them. `durable` also speaks for **this home server's** storage only, never its replicas, peers or backups ([](/design/backup-recovery/)).
 
 ## Verify Before Destroy
 
-Before any post-write local cleanup that drops irreplaceable bytes, a client MUST hold all four:
+Four independent checks stand between a local copy and its deletion. Each covers what the others cannot: the first is the only one over plaintext, the second is evidence that survives a dispute, the third says the bytes are readable now, and the fourth that the record naming them is valid.
 
-- **V1.** a passed open-after-seal check ([](/design/cryptography/encryption/#encryption-workflow)) for the exact bytes whose address the receipt names: after sealing and before signing, the writer decrypted every chunk it sealed and matched the source;
-- **V2.** a verified custody receipt for the write ([](#custody-receipts));
-- **V3.** `durable = true` from `/storage/verify` for every declared blob, with `deep = intact` for the **original**, from a verify made after the receipt was issued;
-- **V4.** `verify_asset` acceptance.
+```mermaid title="Releasing an original"
+flowchart TB
+    seal["Seal, then decrypt and compare<br/>before signing"]:::client
+    up["Upload; server re-hashes,<br/>commits and signs a receipt"]:::server
+    receipt{"Receipt verifies<br/>under the pinned key?"}:::client
+    verdict{"durable, and the original<br/>re-read as intact?"}:::server
+    asset{"verify_asset accepts?"}:::client
+    release["Release the local copy"]:::accent
+    keep["Keep the bytes"]:::store
+    seal --> up --> receipt
+    receipt -->|yes| verdict
+    verdict -->|yes| asset
+    asset -->|yes| release
+    receipt -->|no| keep
+    verdict -->|no| keep
+    asset -->|no| keep
+```
 
-V1 is the only one over plaintext; V2–V4 are over ciphertext identity and signatures, which bytes sealed under the wrong key, AAD or nonce pass ([](/design/threat-model/risks/)).
+:::rules[The gate]{complete}
 
-| #   | Condition                                                                   | Client                                                                                                            |
-| --- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| V5  | An original with no V1 record, such as one written before the check existed | Retains it                                                                                                        |
-| V6  | `deep` is `rate_limited` or absent                                          | Retains the original and retries later                                                                            |
-| V7  | `deep` is `corrupt`                                                         | Retains the original and re-uploads ([](/design/transfer/#repairing-a-lost-or-corrupt-blob))                      |
-| V8  | Transport failure on any check                                              | Retains the bytes                                                                                                 |
-| V9  | Non-durable verdict                                                         | Never takes a destructive action: retains the copy, retries with backoff, and shows "not yet confirmed on server" |
+V1 (planned #1358). The writer opened what it sealed: after sealing and before signing it decrypted every chunk and matched the source, for the exact bytes whose address the receipt names ([](/design/cryptography/encryption/#encryption-workflow)). Bytes sealed under a wrong key, associated data or nonce pass every later check. An original without this record is retained.
 
-- **V10.** A server that withholds receipts therefore never becomes the sole holder of an only copy.
+V2. A custody receipt covering every declared blob is held and verifies ([](#custody-receipts)).
 
-The gate applies to:
+V3. `/v1/storage/verify` answers `durable` for every declared blob, and each per-blob fact agrees.
 
-- **V11.** releasing or evicting a **device-owned original** ([](/design/filesystem/client/#space-recovery));
-- **V12.** **Move-mode** source deletion after import: the local commit never deletes a source, which is deleted only once both it and the library copy read back as the signed original and the gate passes. With no server to ask, every source is kept;
-- **V13.** **streaming import** release ([](/design/import/pipeline/#import-upload-streaming-mode));
-- **V14.** discarding local working state tied to a write (staged temporaries, the pre-edit copy across a `replace`);
-- **V15.** releasing an original handed to a delegate ([](/design/peering/#delegation)): the origin fetches the receipt from the server and checks it against the hash it computed, never relayed by the delegate.
+V4 (planned #1369). The verdict of V3 also carries `deep = intact` for the original, from a check made after the receipt was issued. A missing or throttled deep result retains the original.
 
-Scope and timing:
+V5. `verify_asset` accepts the asset ([](/design/cryptography/keys/#write-authorization)).
 
-- **V16.** The gate does not apply to intentional deletes (governed by the retention window), rebuildable derivative cache, or re-fetchable server-origin blobs. The SQLite catalog is **not** rebuildable cache: it migrates in place ([](/design/versioning/#client-catalog-migration)), and evicting it is a repair action.
-- **V17.** The verdict is point-in-time: the client re-verifies if a bounded interval passes before release, and on the server a blob that just answered `durable` cannot be deleted faster than the GC grace window. Together these make the gate sound without a lease.
+V6. Every other outcome retains the bytes: a transport failure, a non-durable verdict, an unverified receipt. The client retries with backoff, so a server that withholds receipts never becomes the sole holder of an only copy.
 
-## Known Gaps
+V7 (planned #1370). A `corrupt` deep result also re-uploads the original ([](/design/transfer/#repairing-a-lost-or-corrupt-blob)).
 
-- **One receipt chain per server.** `receipt_seq` counts the server's whole chain (`capsule-server/src/attestation/mod.rs:279`), position allocation holds `LOCK TABLE custody_receipts` for every finalization (`capsule-server/src/attestation/postgres.rs:127`), and `CustodyReceiptCore` carries no owner (`capsule-core/src/crypto/receipts.rs`).
-- **The release gate does not require `deep`.** `ReleaseGate::may_release` (`capsule-library/src/library/storage_verify.rs:167`) asks for the structural verdict and a receipt, never `deep = intact`, and it checks no open-after-seal record ([](/design/cryptography/encryption/#known-gaps)).
-- **The deep-verify budget counts requests** ([](/design/authorization/#known-gaps)) ([#1442](https://github.com/Capsulsaurus/Capsule/issues/1442)).
+V8. A verdict is point-in-time. The client asks again when a bounded interval passes before release, and the collector cannot delete a blob that just answered `durable` sooner than its grace window. Together these make the gate sound without a lease.
+
+:::
+
+:::rules[Where the gate applies]{complete}
+
+W1. Deleting a Move-mode import source. The local commit never deletes it: source and library copy must both read back as the signed original, then the gate must pass. With no server to ask, every source is kept.
+
+W2. Each release of a streaming import's window ([](/design/import/pipeline/#import-upload-streaming-mode)).
+
+W3 (planned #1297). Releasing a device-owned original to reclaim space ([](/design/filesystem/client/#space-recovery)). The gated release exists; no command or app calls it.
+
+W4. Releasing an original handed to a delegate ([](/design/peering/#delegation)). The origin fetches the receipt from the server itself, never from the delegate.
+
+W5 (planned #1603). Discarding irreplaceable working state tied to a write, such as the pre-edit copy across a `replace`. No code path consults the gate for it.
+
+W6. The gate does not apply to a deliberate delete, which the retention window governs, to rebuildable derivative cache, or to re-fetchable server-origin blobs. The SQLite catalog is not rebuildable cache and is never evicted as one ([](/design/versioning/#client-catalog-migration)).
+
+:::
+
+## Verdict
+
+`durable` is the conjunction, over every hash the client declared, of three facts the server can decide without a key: **indexed** (a live row of the caller's names the address), **stored** (a file is at the address), and **retrievable** (both, and nothing withholds it). Stored is a `stat`, which a file with rotted blocks still passes. That is why the gate also asks for a `deep` check, which re-reads and re-hashes.
+
+:::rules[Storage verification]{complete}
+
+E1. The verdict covers exactly the hashes the client declared, in order, with one result per blob. An empty declaration is refused, not vacuously durable.
+
+E2. It fails closed: an unknown asset is not durable, and a collaborator that cannot answer is an error, never an optimistic verdict.
+
+E3. It is owner-scoped: another account's asset is indistinguishable from one that does not exist.
+
+E4. It is not an existence oracle: `indexed` is decided first, and a hash the asset does not reference reports not stored even if the store holds those bytes.
+
+E5. A blob the collector has marked, or one under a moderation hold, is stored but not retrievable, and so not durable.
+
+E6. `deep` is absent when no scan ran, which a client distinguishes from `intact`. A throttled blob reports `rate_limited` and still gets its structural verdict.
+
+E7 (planned #1442). A deep check spends the account's budget by bytes re-read ([](/design/authorization/#rate-limits)). Today it counts requests.
+
+E8 (planned #1598). A deep re-read drops the file's cached pages first, so it checks the disk rather than memory.
+
+E9 (planned #1370). A `corrupt` result quarantines the blob and records the loss before the server answers, so the same response already reports it not stored. Today `corrupt` does not make an asset non-durable.
+
+:::
+
+## Custody Receipts
+
+A verdict says the bytes are serveable now; a receipt proves the server once accepted them. It names the server-recomputed hash, the size, the role, the uploader and the server's clock, and is signed by the attestation key, a long-lived hybrid Ed25519 and ML-DSA-65 key that signs no tokens ([](/design/federation/#server-identity-and-key-rotation)).
+
+::source{file="capsule-core/src/crypto/receipts.rs" symbol="CustodyReceiptCore"}
+
+:::rules[Receipts]{complete}
+
+R1. A receipt is issued in the transaction that indexes the blob. There is no receipt without custody and no indexed blob without a receipt.
+
+R2. Receipts are hash-chained and append-only: each names its predecessor's hash, and no API path overwrites or deletes one. Today one chain spans the server under one table lock.
+
+R3 (planned #1242). Each owner's receipts form their own chain, numbered from 1 and allocated under that owner's lock, in version `custody-receipt/v2`, which names the owner. A server-wide position discloses how much other accounts upload. Version 1 receipts, the only ones issued today, still verify and stay evidence.
+
+R4. `envelope_hash`, the SHA-256 of the signed manifest bytes, is present only on the manifest blob's own receipt. The manifest already commits to the other blobs.
+
+R5. The client verifies the signature under a key it pinned for that server, that hash, size, role and `envelope_hash` match what it sent, and a gross drift bound on the server's clock. A receipt under an unpinned key is unverified, never accepted.
+
+R6. The attestation key history is append-only, so old receipts verify forever. A client pins it on first contact and refuses a history that drops a pinned key.
+
+R7 (planned #1376). A pin is extended only by a key that an already pinned key signs. Today any added key is accepted, so whoever can alter the published record can forge receipts that satisfy the gate.
+
+R8 (planned #1602). The owner ledger holds the only copy of a receipt's bytes; PostgreSQL drops its own once the ledger entry is durable, and boot and the scrub append what the ledger lacks ([](/design/filesystem/ledger/)).
+
+R9. Receipts are fetched for a session, or durably for an asset by its owner alone; anyone else gets the unknown-asset `404`.
+
+R10. The client keeps its receipts beside the provenance chain and in the backup artifact, as evidence rather than cache. The server's ledger keeps them after a purge.
+
+:::
+
+## Signed Storage Attestation
+
+A verdict can be requested signed, so the answer "I no longer hold this" becomes something the server cannot take back.
+
+::source{file="capsule-core/src/crypto/storage_attestation.rs" symbol="StorageAttestationCore"}
+
+:::rules[Signed verdicts]{complete}
+
+S1. The client draws a fresh 32-byte nonce per request. The signature covers it, so an attestation proves the server looked after being asked.
+
+S2. The attestation's version and fields keep it from being mistaken for a receipt, which the same key signs.
+
+S3. Signing spends the deep-verify budget once. A throttled signed request is refused whole with `429`, never downgraded to an unsigned answer.
+
+S4. The client accepts it only if the signature verifies under a pinned key, the nonce is its own, and the verdicts answer exactly the assets and hashes asked about, in order. It acts on the verdicts inside the signed core.
+
+S5. Only a verified attestation is kept, byte for byte, in the log of every asset it names and in the backup artifact. The log is append-only and idempotent on the nonce, and a later loss never displaces an earlier holding.
+
+:::
+
+## Proof of Loss
+
+:::rules[Proving a loss]{complete}
+
+L1. A client proves loss with a receipt for a hash, a later non-holding of it (a signed attestation, or a failed content-addressed fetch), and the absence of an authorized purge.
+
+L2. The server's only rebuttal is a device-signed `delete` whose retention window has elapsed ([](/design/organization/#retention-window)).
+
+L3. A custody claim with no valid receipt is unbacked. A receipt binds to one server through its identity and its pinned key.
+
+:::
+
+## Validation
+
+- The gate: `capsule-library/src/library/storage_verify/tests.rs::destructive_paths_gate_on_release_is_safe`, `capsule-sdk/src/verify/tests.rs::receipt_gated_release_smoke`, `capsule-sdk/src/verify/tests.rs::unpinned_receipt_key_refuses_release`, `capsule-sdk/src/verify/tests.rs::a_real_move_import_releases_its_source_through_the_resolved_verifier`.
+- The verdict: `capsule-server/tests/storage.rs::an_unassociated_hash_is_not_stored_even_when_the_bytes_are_there`, `capsule-server/tests/storage.rs::another_owners_asset_is_not_verifiable`, `capsule-server/tests/storage.rs::a_blob_awaiting_collection_is_stored_but_not_retrievable`, `capsule-server/tests/storage.rs::a_deep_scan_catches_corruption_a_structural_check_calls_stored`.
+- Receipts: `capsule-server/tests/receipts.rs::successive_receipts_chain`, `capsule-server/tests/receipts.rs::the_receipt_names_the_bytes_the_server_hashed`, `capsule-library/src/library/key_pins/tests.rs::a_dropped_key_refuses_even_when_another_is_added`.
+- Attestations: `capsule-sdk/src/verify/tests.rs::a_replayed_attestation_is_rejected`, `capsule-library/src/library/attestations/tests.rs::appending_is_idempotent_on_the_nonce_and_keeps_arrival_order`.
+- Not tested: the whole gate against a server that loses bytes between the verdict and the release.
+
+## Gaps
+
+Open after seal [#1358](https://github.com/Capsulsaurus/Capsule/issues/1358), deep verdict in the gate [#1369](https://github.com/Capsulsaurus/Capsule/issues/1369), loss record [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370), per-owner chains [#1242](https://github.com/Capsulsaurus/Capsule/issues/1242), key succession [#1376](https://github.com/Capsulsaurus/Capsule/issues/1376), byte-priced verify [#1442](https://github.com/Capsulsaurus/Capsule/issues/1442), space recovery [#1297](https://github.com/Capsulsaurus/Capsule/issues/1297).

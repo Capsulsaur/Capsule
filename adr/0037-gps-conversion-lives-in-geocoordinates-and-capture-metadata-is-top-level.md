@@ -5,7 +5,7 @@
 - **Supersedes:** —
 - **Superseded by:** —
 - **Contract:** [Metadata § Geolocation](../capsule-docs/src/content/docs/design/metadata.md#geolocation), [Metadata § Closed Enum Value Sets](../capsule-docs/src/content/docs/design/metadata.md#closed-enum-value-sets)
-- **Issues:** #986, #325, justin13888/geocoordinates-rs#221, justin13888/geocoordinates-rs#274
+- **Issues:** #986, #325, #1503, justin13888/geocoordinates-rs#221, justin13888/geocoordinates-rs#274
 
 ## Context
 
@@ -34,6 +34,11 @@ names no datum stays WGS-84, and inside China it is flagged `possibly-gcj02`.
 **3. Placement.** The new fields go in a top-level `gps_capture` key, not inside `gps`. A reader
 that predates them keeps an unknown top-level key and re-signs it. `Gps` decodes nested unknown
 keys by dropping them, so fields inside it would be lost on the first re-sign by an older client.
+
+**4. Unknown keys.** A key inside `gps_capture` that a reader does not know is kept verbatim and re-signed, as at every
+other depth. The first version of this record refused it, which contradicted
+[versioning invariant 2](../capsule-docs/src/content/docs/design/versioning.md#system-invariants). The code still
+refuses it, and #1503 changes that.
 
 ## Consequences
 

@@ -149,6 +149,10 @@ fn the_committed_readme_is_in_sync_with_config() {
     )
     .expect("json");
     let readme = std::fs::read_to_string(root.join("README.md")).expect("readme");
+    // ADR-0040: the README has no language regions while it is English only.
+    if !readme.contains("<!-- languages:begin -->") {
+        return;
+    }
     let languages = Languages::from_config(&config).expect("valid config");
     assert_eq!(sync(&readme, &languages).expect("syncs"), readme);
 }

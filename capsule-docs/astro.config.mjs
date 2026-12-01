@@ -40,6 +40,9 @@ import rehypeNoTranslate from './src/lib/rehype-notranslate.mjs';
 import remarkLibraryLinks from './src/lib/remark-library-links.mjs';
 import remarkLinkTitles from './src/lib/remark-link-titles.mjs';
 import remarkMermaid from './src/lib/remark-mermaid.mjs';
+import remarkRules from './src/lib/remark-rules.mjs';
+import remarkSource from './src/lib/remark-source.mjs';
+import remarkTerms from './src/lib/remark-terms.mjs';
 
 // A production build includes the blog (routes, header link, RSS, sitemap,
 // footer link) only once a post is published, so no reader lands on an empty
@@ -114,8 +117,17 @@ export default defineConfig({
                         ),
                     },
                 ],
-                // The first mention of each library links its source repo.
+                // ::source{…} shows an item from the code itself.
+                [
+                    remarkSource,
+                    { root: fileURLToPath(new URL('..', import.meta.url)) },
+                ],
+                // The first mention of each library links its source repo,
+                // and of each standard the document that defines it.
                 remarkLibraryLinks,
+                remarkTerms,
+                // :::rules blocks. Last: it reads labels the others leave alone.
+                remarkRules,
             ],
             // Opts technical terms out of browser/machine auto-translation.
             rehypePlugins: [rehypeNoTranslate],
@@ -200,11 +212,6 @@ export default defineConfig({
                         { slug: 'guides/google-photos-migration' },
                         { slug: 'guides/troubleshooting' },
                     ],
-                },
-                {
-                    label: 'Features',
-                    translations: sidebarTranslations('Features'),
-                    items: [{ autogenerate: { directory: 'features' } }],
                 },
                 {
                     label: 'Design',
