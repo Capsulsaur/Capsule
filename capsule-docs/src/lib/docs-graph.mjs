@@ -48,11 +48,10 @@ export function findCycle(pages) {
 }
 
 /**
- * Every way the map contradicts itself, the pages that exist, or the modules
- * that exist. Empty when it is sound.
+ * Every way the map contradicts itself, or the pages that exist. Empty when it is sound.
  *
  * @param {DocsMap} map
- * @param {{ slugs: string[], modules: string[] }} tree What the repository has.
+ * @param {{ slugs: string[] }} tree What the repository has.
  * @returns {string[]}
  */
 export function mapFindings({ components, subsystems, pages }, tree) {
@@ -116,15 +115,6 @@ export function mapFindings({ components, subsystems, pages }, tree) {
     const cycle = findCycle(pages);
     if (cycle) findings.push(`needs form a cycle: ${cycle.join(' → ')}`);
 
-    const claimed = subsystems.flatMap(({ modules }) => modules);
-    for (const module of duplicates(claimed, (m) => m))
-        findings.push(`module ${module} is claimed by two subsystems`);
-    for (const module of tree.modules)
-        if (!claimed.includes(module))
-            findings.push(`module ${module} belongs to no subsystem`);
-    for (const module of claimed)
-        if (!tree.modules.includes(module))
-            findings.push(`module ${module} is claimed but does not exist`);
     return findings;
 }
 
@@ -157,23 +147,6 @@ export function affectedBy(pages, slugs) {
         for (const dependent of dependents.get(slug) ?? [])
             result.add(dependent);
     return result;
-}
-
-/**
- * The pages that own the modules a changed file lies in.
- *
- * @param {DocsMap} map
- * @param {string} file Repository-relative path.
- * @returns {string[]}
- */
-export function pagesForFile({ subsystems, pages }, file) {
-    const match = /^([^/]+)\/src\/([^/]+?)(?:\.rs|\/|$)/.exec(file);
-    if (!match) return [];
-    const module = `${match[1]}/${match[2]}`;
-    const owner = subsystems.find(({ modules }) => modules.includes(module));
-    return pages
-        .filter(({ subsystem }) => subsystem === owner?.id)
-        .map(({ slug }) => slug);
 }
 
 /**

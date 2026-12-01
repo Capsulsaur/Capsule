@@ -10,8 +10,6 @@ audit: none
 
 ## Local Storage
 
-**Modules:** `capsule-library/account`, `capsule-library/album_store`, `capsule-library/ambient`, `capsule-library/db`, `capsule-library/file_metadata`, `capsule-library/library`, `capsule-library/sidecar_io`, `capsule-library/signers`, `capsule-library/test_heap`, `capsule-library/utils`
-
 | Page                                | Owns                                               |
 | ----------------------------------- | -------------------------------------------------- |
 | [](/design/filesystem/)             | Overview                                           |
@@ -21,8 +19,6 @@ audit: none
 
 ## Import & Export
 
-**Modules:** `capsule-library/import`, `capsule-library/exif`, `ptpip-rs/codec`, `ptpip-rs/dataset`, `ptpip-rs/error`, `ptpip-rs/packet`, `ptpip-rs/ptp`, `ptpip-rs/session`, `ptpip-rs/tcp`, `ptpip-rs/testkit`, `ptpip-rs/vendor`
-
 | Page                              | Owns                             |
 | --------------------------------- | -------------------------------- |
 | [](/design/import/)               | Overview                         |
@@ -31,8 +27,6 @@ audit: none
 | [](/design/export/)               | Plaintext export; Archive format |
 
 ## Organization & Recovery
-
-**Modules:** `capsule-library/lifecycle`
 
 | Page                                          | Owns                                     |
 | --------------------------------------------- | ---------------------------------------- |

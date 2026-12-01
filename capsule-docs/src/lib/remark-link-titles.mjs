@@ -41,6 +41,7 @@ import {
     contentFileForRoute,
     servingFileForRoute,
 } from '../../scripts/lib/routes.mjs';
+import { ruleAnchor, rulesOf } from '../../scripts/lib/rules.mjs';
 import { localizePath, splitLocale } from './locales.mjs';
 
 /** Separates a page title from a heading on another page. */
@@ -90,6 +91,18 @@ export function headingsOf(tree) {
 }
 
 /**
+ * `headings` with the page's rules added, each labelled by its own name.
+ *
+ * @param {Map<string, string>} headings
+ * @param {string} source
+ */
+function withRules(headings, source) {
+    for (const { label } of rulesOf(source))
+        headings.set(ruleAnchor(label), label);
+    return headings;
+}
+
+/**
  * Each heading's depth (2 for `##`), in document order.
  *
  * @param {import('mdast').Root} tree
@@ -113,7 +126,7 @@ export function outlineOf(source) {
     const tree = fromMarkdown(stripFrontmatter(source));
     return {
         title: frontmatterTitle(source) ?? '',
-        headings: headingsOf(tree),
+        headings: withRules(headingsOf(tree), source),
         depths: headingDepths(tree),
     };
 }
@@ -341,7 +354,7 @@ export default function remarkLinkTitles({ contentDir }) {
                     file.data?.astro?.frontmatter?.title ??
                     frontmatterTitle(String(file.value ?? '')) ??
                     '',
-                headings: headingsOf(tree),
+                headings: withRules(headingsOf(tree), String(file.value ?? '')),
                 depths: headingDepths(tree),
             };
             original ??=

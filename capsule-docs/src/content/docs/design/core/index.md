@@ -13,8 +13,6 @@ audit:
 
 ## Cryptography
 
-**Modules:** `capsule-core/crypto`, `capsule-core/cbor`, `capsule-core/ambient`, `capsule-core/constants`, `capsule-core/enrollment`, `capsule-core/cohort`, `capsule-core/drop`, `capsule-core/sharing`, `capsule-core/federation`, `capsule-core/backup`
-
 | Page                                            | Owns                                                         |
 | ----------------------------------------------- | ------------------------------------------------------------ |
 | [](/design/cryptography/)                       | Overview                                                     |
@@ -32,15 +30,11 @@ audit:
 
 ## Metadata
 
-**Modules:** `capsule-core/metadata`, `capsule-core/sidecar`, `capsule-core/domain`, `capsule-core/exif`, `capsule-core/culling`, `capsule-core/validation`, `capsule-core/import`, `capsule-core/client_build`
-
 | Page                  | Owns                                            |
 | --------------------- | ----------------------------------------------- |
 | [](/design/metadata/) | CRDTs; Identifiers; Geolocation; Sidecar schema |
 
 ## Media
-
-**Modules:** `capsule-core/media`, `capsule-core/lqip`, `capsule-core/derivative_format`, `capsule-core/content_type`
 
 | Page                                          | Owns                                                  |
 | --------------------------------------------- | ----------------------------------------------------- |
@@ -49,8 +43,6 @@ audit:
 | [](/design/core/media/jxl-archival-research/) | Overview                                              |
 
 ## Intelligence & Alerts
-
-**Modules:** `capsule-core/ml`, `capsule-core/notify`
 
 | Page                       | Owns                                                                  |
 | -------------------------- | --------------------------------------------------------------------- |
