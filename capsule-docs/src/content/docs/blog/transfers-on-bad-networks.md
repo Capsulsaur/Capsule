@@ -4,8 +4,8 @@ description: How an upload survives lost answers, dropped connections and slow l
 date: 2026-11-29
 authors: justin
 tags:
-    - engineering
-    - transfer
+  - engineering
+  - transfer
 audit: none
 # Unpublished: Starlight excludes `draft: true` pages from production builds.
 draft: true
