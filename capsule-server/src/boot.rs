@@ -107,6 +107,7 @@ use crate::federation::{
 use crate::gc::memory::InMemoryCollection;
 use crate::gc::postgres::PostgresCollection;
 use crate::gc::{CollectionContext, CollectionStore, HeldBlobs};
+use crate::health::{BlobRootReady, DatabaseReady, HealthContext, ReadinessCheck};
 use crate::index::AssetIndex;
 use crate::index::authority::InMemoryFacts;
 use crate::index::memory::InMemoryAssetIndex;
@@ -975,6 +976,8 @@ struct Ports {
     oidc_authorizations: Arc<dyn OidcAuthorizationStore>,
     /// The pending OIDC device authorizations (issue #635), on the same terms.
     oidc_devices: Arc<dyn OidcDeviceStore>,
+    /// What must hold for the server to be ready, beyond the blob root both arms have.
+    readiness: Vec<Arc<dyn ReadinessCheck>>,
 }
 
 /// The credential verifier, built once.
@@ -1024,6 +1027,7 @@ fn memory_ports(
         pull_jobs: Arc::new(InMemoryPullJobs::new()),
         oidc_authorizations: Arc::new(InMemoryOidcAuthorizations::with_default_ttl(clock.clone())),
         oidc_devices: Arc::new(InMemoryOidcDevices::with_default_ttl(clock.clone())),
+        readiness: Vec::new(),
     })
 }
 
@@ -1065,6 +1069,7 @@ fn durable_ports(
         pull_jobs: Arc::new(PostgresPullJobs::new(db())),
         oidc_authorizations: state.oidc_authorizations(),
         oidc_devices: state.oidc_devices(),
+        readiness: vec![Arc::new(DatabaseReady::new(db()))],
     })
 }
 
@@ -1143,7 +1148,9 @@ fn compose(
         pull_jobs,
         oidc_authorizations,
         oidc_devices,
+        mut readiness,
     } = ports;
+    readiness.push(Arc::new(BlobRootReady::new(root.clone())));
     // One context for the request budgets and the pull worker's per-peer budgets: one store.
     let counters = CounterContext::new(counters, clock.clone());
     // The window the operator configured, not the crate default: this policy is what the
@@ -1366,6 +1373,7 @@ fn compose(
         drops: DropContext::new(drops, uploads.clone(), blobs.clone(), clock.clone()),
         counters,
         activity: ActivityContext::new(activity, clock.clone()),
+        health: HealthContext::new(readiness),
     });
 
     tracing::info!(

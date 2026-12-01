@@ -11,6 +11,7 @@ pub mod drop;
 pub mod enroll;
 pub mod escrow;
 pub mod federation;
+pub mod health;
 pub mod hints;
 pub mod moderation;
 pub mod oidc;

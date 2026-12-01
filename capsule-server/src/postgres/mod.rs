@@ -304,6 +304,31 @@ pub async fn connect(database_url: &str) -> Result<DatabaseConnection, PostgresE
 /// absent, and [`PostgresError::SchemaDrift`] if an applied ordinal's checksum is not the
 /// expected one.
 pub async fn assert_schema_current(connection: &DatabaseConnection) -> Result<(), PostgresError> {
+    let found = verify_schema(connection).await?;
+    tracing::info!(
+        applied = found.applied,
+        expected = EXPECTED_MIGRATIONS.len(),
+        checksums = found.checksums,
+        "the database schema is current"
+    );
+    Ok(())
+}
+
+/// What [`verify_schema`] read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchemaFound {
+    /// How many migrations the database records as applied.
+    pub applied: usize,
+    /// How many of them it holds a checksum row for.
+    pub checksums: usize,
+}
+
+/// [`assert_schema_current`] without its log line, for the readiness probe that asks repeatedly.
+///
+/// # Errors
+///
+/// As [`assert_schema_current`].
+pub async fn verify_schema(connection: &DatabaseConnection) -> Result<SchemaFound, PostgresError> {
     let applied = read_ledger(
         connection,
         "SELECT version FROM seaql_migrations",
@@ -324,13 +349,10 @@ pub async fn assert_schema_current(connection: &DatabaseConnection) -> Result<()
     .await?;
     check_checksums(EXPECTED_MIGRATIONS, &recorded)?;
 
-    tracing::info!(
-        applied = applied.len(),
-        expected = EXPECTED_MIGRATIONS.len(),
-        checksums = recorded.len(),
-        "the database schema is current"
-    );
-    Ok(())
+    Ok(SchemaFound {
+        applied: applied.len(),
+        checksums: recorded.len(),
+    })
 }
 
 /// Read `(version, checksum)` rows from one ledger; `checksum` is `None` where the query does

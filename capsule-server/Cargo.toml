@@ -167,6 +167,15 @@ sea-orm = { workspace = true }
 # `gen-openapi` and the operator commands keep a parseable stdout.
 tracing-subscriber = { workspace = true }
 
+# `access(2)`, which the standard library does not expose: the readiness check asks whether the
+# blob root is writable without writing in it. Already in the lock file through `tempfile`.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["fs"] }
+
+# `geteuid`, so the read-only blob root case can say it proves nothing when run as root.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1", features = ["process"] }
+
 [build-dependencies]
 # The server's own copy of the generated calls a federated pull makes (#1116): `build.rs` lowers
 # the committed `openapi.json`, narrowed to the three operations a pull presents a capability

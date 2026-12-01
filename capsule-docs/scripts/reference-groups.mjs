@@ -89,6 +89,13 @@ export const API_GROUPS = [
         pathPrefixes: ['/v1/version'],
     },
     {
+        slug: 'health',
+        label: 'Health',
+        description:
+            'The liveness and readiness probes an orchestrator asks, outside the versioned API.',
+        pathPrefixes: ['/livez', '/readyz'],
+    },
+    {
         slug: 'well-known',
         label: 'Server discovery',
         description:
