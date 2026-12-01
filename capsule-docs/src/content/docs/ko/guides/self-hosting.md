@@ -206,13 +206,14 @@ cargo build --release -p capsule-server -p capsule-server-migration
 
 ## 컨테이너 이미지
 
+<!-- pre-release-only -->
+
 :::caution
-아직 게시된 이미지가 없으며, `/livez`와 `/readyz` 경로와 `healthcheck` 하위 명령도 아직 구현되지
-않았습니다. 이 섹션은 이미지가 따르는 계약입니다.
+아직 게시된 이미지가 없습니다. 첫 이미지는 첫 릴리스와 함께 게시됩니다.
 :::
 
-- **베이스:** 다이제스트로 고정한 `gcr.io/distroless/cc-debian12:nonroot`. glibc, GCC 런타임,
-  CA 인증서, 시간대 데이터를 포함하며 셸과 패키지 관리자는 없습니다.
+- **베이스:** OpenSSL이 없는 가장 작은 distroless glibc 이미지(`gcr.io/distroless/base-nossl`,
+  태그 `nonroot`)를 다이제스트로 고정하고 `libgcc_s`를 더한 것. 셸과 패키지 관리자는 없습니다.
 - **아키텍처:** `linux/amd64`와 `linux/arm64`용 멀티 아키텍처 이미지 하나이며, 각각 해당 glibc
   타깃에서 네이티브로 빌드됩니다. 빌드는 특정 CPU에 맞춰 조정되지 않으며, 해시는 실행 시점에
   SHA-NI 또는 Armv8 암호화 확장을 선택합니다.

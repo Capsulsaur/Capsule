@@ -20,15 +20,15 @@ Every metric Capsule defines. **Where it lives:** server metrics in `capsule-ser
 
 ## Endpoint
 
-| Property | Contract                                                                                                                                       |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Format   | [OpenMetrics 1.0](https://github.com/prometheus/OpenMetrics/blob/main/specification/OpenMetrics.md) text                                       |
-| Listener | Separate: `METRICS_ADDR`, unset by default (no listener); never on the public listener or under `/v1`                                          |
-| Auth     | Loopback or Unix socket: none. Any other address **requires** `METRICS_TOKEN_FILE` (bearer, constant-time compare) or `serve` refuses to start |
-| TLS      | The operator's proxy                                                                                                                           |
-| Cost     | No query per scrape: gauges are sampled on a timer (60 s; blob-root totals from the last scrub). Scrape budget 50 ms, to measure               |
-| Jobs     | `gc`, `purge`, `scrub` and `rebuild` write their results to a job table that `serve` reads, so no gateway is needed                            |
-| Health   | `/livez` and `/readyz` ([](/guides/self-hosting/#container-image)), not metrics                                                                |
+| Property | Contract                                                                                                                                  |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Format   | [OpenMetrics 1.0](https://github.com/prometheus/OpenMetrics/blob/main/specification/OpenMetrics.md) text                                  |
+| Listener | Separate: `METRICS_ADDR`, unset by default (no listener); never on the public listener or under `/v1`                                     |
+| Auth     | Loopback or Unix socket: none. Any other address **requires** `METRICS_TOKEN` (bearer, constant-time compare) or `serve` refuses to start |
+| TLS      | The operator's proxy                                                                                                                      |
+| Cost     | No query per scrape: gauges are sampled on a timer (60 s; blob-root totals from the last scrub). Scrape budget 50 ms, to measure          |
+| Jobs     | `gc`, `purge`, `scrub` and `rebuild` write their results to a job table that `serve` reads, so no gateway is needed                       |
+| Health   | `/livez` and `/readyz` ([](/guides/self-hosting/#container-image)), not metrics                                                           |
 
 Types: C counter, G gauge, H histogram. Histograms are fixed-bucket. "tm" is _to measure_: no threshold is set until a baseline exists. Prefix `capsule_` is omitted.
 

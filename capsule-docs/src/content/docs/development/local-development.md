@@ -56,6 +56,9 @@ Frequently used tasks:
   `--target TRIPLE`, `--tier 1|2` or `--apple`. The `build-apple`, `build-android`,
   `build-windows` and `build-linux-cross` tasks produce real linked artifacts, so they need each
   platform's native toolchain. Off macOS, `build-apple` falls back to `check-targets --apple`.
+- `build-image` builds the server container image with podman or docker, and `test-image` proves it
+  keeps its contract ([](/guides/self-hosting/#container-image)) against a PostgreSQL container.
+  `lint-check-deploy` checks `deploy/`; it needs podman and fetches the Kubernetes schemas.
 
 ## Running a server locally
 

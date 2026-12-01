@@ -226,14 +226,15 @@ derselben Form, die das Container-Image unten erzwingt.
 
 ## Container-Image
 
+<!-- pre-release-only -->
+
 :::caution
-Es ist noch kein Image veröffentlicht, und die Routen `/livez` und `/readyz` sowie der
-Unterbefehl `healthcheck` sind noch nicht umgesetzt. Dieser Abschnitt ist der Vertrag, nach dem
-das Image gebaut wird.
+Es ist noch kein Image veröffentlicht; das erste erscheint mit dem ersten Release.
 :::
 
-- **Basis:** `gcr.io/distroless/cc-debian12:nonroot`, per Digest fixiert. Es enthält glibc, die
-  GCC-Laufzeit, CA-Zertifikate und Zeitzonendaten, aber keine Shell und keinen Paketmanager.
+- **Basis:** das kleinste glibc-Image von Distroless ohne OpenSSL
+  (`gcr.io/distroless/base-nossl`, Tag `nonroot`), per Digest fixiert, plus `libgcc_s`. Es enthält
+  keine Shell und keinen Paketmanager.
 - **Architekturen:** ein Multi-Arch-Image für `linux/amd64` und `linux/arm64`, jeweils nativ für
   sein glibc-Ziel gebaut. Die Builds sind nicht auf eine bestimmte CPU abgestimmt; das Hashen wählt
   zur Laufzeit SHA-NI oder die Armv8-Kryptografieerweiterungen.

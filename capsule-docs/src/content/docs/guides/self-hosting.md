@@ -75,9 +75,10 @@ On Linux, `flock` over NFS is emulated with byte-range locks, which the lock man
 hosts. With locking disabled, `serve` and `purge --apply` on different hosts can interleave their
 appends to a ledger.
 
-- **Run a power-cut drill before trusting the hardware.** `serve` checks the filesystem type,
-  atomic rename and lock sharing at boot, but no software check can see a disk, controller or
-  hypervisor that acknowledges a flush it has not made. On the deployed hardware, upload while you
+- **Run a power-cut drill before trusting the hardware.** A boot check of
+  the filesystem type, atomic rename and lock sharing is planned and not built yet, and no
+  software check can see a disk, controller or hypervisor that acknowledges a flush it has not
+  made. On the deployed hardware, upload while you
   cut power (not a clean shutdown), then boot and run `capsule-server scrub --deep`: every upload
   the server acknowledged must be intact
   ([](/design/filesystem/server/#blob-root-filesystem-contract)).
@@ -203,41 +204,76 @@ only writable path is `BLOB_ROOT`, the same shape the container image below enfo
 
 ## Container image
 
+<!-- pre-release-only -->
+
 :::caution
-No image is published yet, and the `/livez` and `/readyz` routes and the `healthcheck` subcommand
-are not built yet. This section is the contract the image is built to.
+No image is published yet: the first is published with the first release. Until then,
+`mise run build-image` builds it from source.
 :::
 
-- **Base:** `gcr.io/distroless/cc-debian12:nonroot`, pinned by digest. It carries glibc, the
-  GCC runtime, CA certificates and time-zone data, and no shell or package manager.
+The image is `ghcr.io/capsulsaurus/capsule-server`. Run it with a read-only root, no capabilities
+and one writable volume; the units and manifests under
+[`deploy/`](https://github.com/Capsulsaurus/Capsule/tree/master/deploy) do, for Podman Quadlet and
+Kubernetes.
+
+- **Tags:** `X.Y.Z` names one release and never moves. `X.Y` follows its patch releases. There is
+  no `X` and no `latest`, because an upgrade across a minor release takes a migration
+  ([](#migrate-then-start)). A pre-release has only its exact tag.
+- **Base:** the smallest distroless glibc image without OpenSSL
+  (`gcr.io/distroless/base-nossl`, tag `nonroot`), on the newest Debian release distroless builds,
+  pinned by digest, plus `libgcc_s` from the same release. It holds no shell and no package manager.
+  The server uses no system TLS library, certificate store or time-zone data.
 - **Architectures:** one multi-arch image for `linux/amd64` and `linux/arm64`, each built natively
   for its glibc target. Builds are not tuned to one CPU; hashing picks SHA-NI or the Armv8 crypto
   extensions at run time.
 - **Contents:** `capsule-server` (the entrypoint, `serve` by default) and
-  `capsule-server-migration`, from the same build.
+  `capsule-server-migration`, from the same build, with the licence and notice under
+  `/usr/share/doc/capsule/`.
 - **User:** non-root, UID and GID 65532. The container needs no Linux capabilities: drop them all
   and set `no-new-privileges`.
 - **Read-only root filesystem.** The server writes only under `BLOB_ROOT`, so mount the blob
-  directory as the one writable volume, owned by UID 65532, and mount the root read-only.
-- **Listener:** set `SERVER_HOST=0.0.0.0` (or `::`) inside the container; port 3000 is the default.
-  Publish it only to the reverse proxy ([](#reverse-proxy)).
-- **Logs** go to stderr; set `LOG_FORMAT=json` for a log collector.
-- **Stopping:** `serve` shuts down gracefully on `SIGTERM`. An upload cut by a stop resumes from
-  the server's committed ranges.
+  directory as the one writable volume, owned by UID 65532, and mount the root read-only. The image
+  declares no volume and sets no `BLOB_ROOT`: a container with none configured refuses to start
+  rather than write to its own layer.
+- **Configuration** is the same environment as everywhere ([](#configure)). Secrets are environment
+  variables too, set from the platform's own secret store: `secretKeyRef` on Kubernetes,
+  `Secret=…,type=env` in Quadlet. There is no second, file-based form.
+- **Listener:** the image sets `SERVER_HOST=0.0.0.0` and `SERVER_PORT=3000`. Publish the port only
+  to the reverse proxy ([](#reverse-proxy)).
+- **Logs** go to stderr: the image sets `RUST_LOG=info` and `LOG_FORMAT=json`, which the server
+  follows. The migrator logs text.
+- **Stopping:** `serve` drains on `SIGTERM` for `SHUTDOWN_TIMEOUT_SECONDS` (25), then waits up to
+  5 s for activity writes, so give it a stop timeout of 45 s. A signal during boot stops it at
+  once, and a second signal stops it without draining. It exits non-zero when the drain did not
+  finish. An upload cut by a stop resumes from the server's committed ranges.
 - **One replica.** Run exactly one `serve` per blob directory ([](#blob-directory)). On Kubernetes,
   use one replica with the `Recreate` update strategy: a rolling update starts the new server
   while the old one still serves.
 - **Migrations** run from the same image tag before `serve` starts, as a Job, an init container or
-  an `ExecStartPre=`: `capsule-server-migration up` ([](#migrate-then-start)).
+  a one-shot unit: `capsule-server-migration up` ([](#migrate-then-start)). Run one at a time:
+  two concurrent runs are not serialized.
 - **Maintenance** commands run from the same image, as the same user, on the same volume, as
   CronJobs or timers ([](#maintenance)).
 - **Health:** `/livez` answers a `GET` while the process serves and checks nothing else, for a
-  liveness probe. `/readyz` answers only while PostgreSQL responds, the schema matches the
-  binary and `BLOB_ROOT` is writable, for a readiness probe. Both sit outside `/v1`, so a probe
-  does not depend on the protocol version, and neither needs to be reachable through the proxy.
-  The image has no `curl`, so its own health check runs `capsule-server healthcheck`, which calls
-  `/livez` on the local listener.
+  liveness probe. `/readyz` answers `200` while PostgreSQL responds, its schema is one the binary
+  serves and `BLOB_ROOT` is writable, and `503` otherwise, for a readiness probe. An evaluation is
+  shared for a second and cut at two, and the log, never the response, says what failed. Both sit
+  outside `/v1`, so a probe does not depend on the protocol version, and neither needs to be
+  reachable through the proxy. The image has no HTTP client, so its own health check runs
+  `capsule-server healthcheck`, which calls `/livez` on the local listener. `podman build` and the
+  OCI format drop that check, so a Quadlet unit names it in `HealthCmd=`.
+- **Verifying a pull:** each release attests its provenance and, per architecture, an SPDX SBOM.
+
+  ```sh
+  gh attestation verify oci://ghcr.io/capsulsaurus/capsule-server:X.Y.Z --repo Capsulsaurus/Capsule
+  ```
+
 - **Clock:** the container reads the host's clock; synchronize the host ([](#clock)).
+
+**Idle footprint.** Measured once, on an x86_64 Linux machine with Podman, a few minutes after
+start with no accounts and no traffic, as proportional set size: the server 39 MB, and PostgreSQL 18
+with `shared_buffers=32MB` 43 MB. It is a floor for an empty library, not a size to provision:
+[](#hardware) is the sizing guidance.
 
 ## Configure
 

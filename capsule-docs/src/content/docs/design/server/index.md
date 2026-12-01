@@ -37,7 +37,7 @@ audit: none
 
 ## Server Runtime
 
-**Modules:** `capsule-server/app`, `capsule-server/body`, `capsule-server/boot`, `capsule-server/cli`, `capsule-server/client_addr`, `capsule-server/config`, `capsule-server/limits`, `capsule-server/negotiation`, `capsule-server/openapi`, `capsule-server/problem`, `capsule-server/request_span`, `capsule-server/routes`, `capsule-server/serve`
+**Modules:** `capsule-server/app`, `capsule-server/body`, `capsule-server/boot`, `capsule-server/cli`, `capsule-server/client_addr`, `capsule-server/config`, `capsule-server/health`, `capsule-server/limits`, `capsule-server/negotiation`, `capsule-server/openapi`, `capsule-server/problem`, `capsule-server/request_span`, `capsule-server/routes`, `capsule-server/serve`
 
 | Page                                | Owns             |
 | ----------------------------------- | ---------------- |
