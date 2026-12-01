@@ -48,7 +48,7 @@ every verb with its arguments and one example, the output format, and the role i
 
 ## Rules
 
-:::rules[Isolation]{complete planned="#0"}
+:::rules[Isolation]{complete planned="#1555"}
 
 I1. A guest has no route to the host's network or the internet. Packages enter in the image, built beforehand.
 
@@ -67,7 +67,7 @@ context file or a command.
 
 :::
 
-:::rules[Resources]{complete planned="#0"}
+:::rules[Resources]{complete planned="#1555"}
 
 B1. All guests together use at most 16 GiB of memory, 8 cores and 40 GB of disk.
 
@@ -80,7 +80,7 @@ B4. `down` leaves nothing running, and `clean` removes only what a manifest in t
 
 :::
 
-:::rules[Control]{complete planned="#0"}
+:::rules[Control]{complete planned="#1555"}
 
 C1. Every verb takes flags and prints one JSON document. It never prompts, and it fails with a distinct exit code and a
 machine-readable reason.
@@ -100,7 +100,7 @@ C6. `context` is generated from the verb definitions, and a test fails when it a
 
 :::
 
-:::rules[Faults]{complete planned="#0"}
+:::rules[Faults]{complete planned="#1556"}
 
 F1. Faults are injected from outside the binaries. The build under test has no test hooks.
 
@@ -120,7 +120,7 @@ F6. An adversary in control of a server may change its database, its blob direct
 
 :::
 
-:::rules[Builds and upgrades]{complete planned="#0"}
+:::rules[Builds and upgrades]{complete planned="#1556, #1558"}
 
 U1. `install` puts a build, made from a named git revision, on a guest. Every result carries the revision and the hash of
 each binary involved.
@@ -136,7 +136,7 @@ the repository.
 
 :::
 
-:::rules[Oracle]{complete planned="#0"}
+:::rules[Oracle]{complete planned="#1557"}
 
 O1. The oracle runs on the host, reads guest disks from a snapshot and never asks a guest to judge itself.
 
@@ -154,7 +154,7 @@ O6. It reports what it could not check. A check that did not run is a failure, n
 
 :::
 
-:::rules[Corpus]{complete planned="#0"}
+:::rules[Corpus]{complete planned="#1555, #1560"}
 
 D1. The corpus is synthetic or openly licensed, fetched by hash when the image is built. No one's private photos enter.
 
@@ -198,4 +198,5 @@ agent with only the context file has finished the first scenario.
 
 ## Gaps
 
-Everything above. The issue that builds it is the sandbox track of the epic.
+Everything above: [#1530](https://github.com/Capsulsaurus/Capsule/issues/1530). The CLI prerequisites:
+[#1529](https://github.com/Capsulsaurus/Capsule/issues/1529).

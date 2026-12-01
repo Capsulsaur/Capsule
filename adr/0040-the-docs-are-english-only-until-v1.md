@@ -5,7 +5,7 @@
 - **Supersedes:** —
 - **Superseded by:** —
 - **Contract:** [Internationalization](../capsule-docs/src/content/docs/design/i18n.md)
-- **Issues:** EPIC
+- **Issues:** #1525
 
 ## Context
 

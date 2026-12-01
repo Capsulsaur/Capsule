@@ -5,7 +5,7 @@
 - **Supersedes:** —
 - **Superseded by:** —
 - **Contract:** [Developer docs](../capsule-docs/src/content/docs/design/developer-docs.md)
-- **Issues:** EPIC
+- **Issues:** #1525
 
 ## Context
 

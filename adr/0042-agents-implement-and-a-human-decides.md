@@ -5,7 +5,7 @@
 - **Supersedes:** —
 - **Superseded by:** —
 - **Contract:** [The cycle](../capsule-docs/src/content/docs/development/cycle.md)
-- **Issues:** EPIC
+- **Issues:** #1525
 
 ## Context
 

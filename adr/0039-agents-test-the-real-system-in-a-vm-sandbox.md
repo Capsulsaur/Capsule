@@ -5,7 +5,7 @@
 - **Supersedes:** —
 - **Superseded by:** —
 - **Contract:** [Sandbox](../capsule-docs/src/content/docs/development/sandbox.md)
-- **Issues:** EPIC
+- **Issues:** #1525
 
 ## Context
 
