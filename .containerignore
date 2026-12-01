@@ -1,0 +1,29 @@
+# The build context of capsule-server/Containerfile. `.dockerignore` links here, because BuildKit
+# reads only that name.
+#
+# An allow-list: a workspace build reads every member's manifest, and nothing else in the tree
+# (the apps, the docs, a developer's `.env`) belongs in a build context.
+*
+
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!NOTICE
+!.cargo
+!locales
+!capsule-*/
+!ptpip-rs
+!xtask
+
+# Not part of the workspace, or not read by a build.
+capsule-android
+capsule-core-kotlin
+capsule-core-swift
+capsule-docs
+capsule-swift
+capsule-web
+**/target
+**/node_modules
+**/fuzz
+**/.env
+**/.env.*
