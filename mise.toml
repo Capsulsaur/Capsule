@@ -51,6 +51,10 @@ actionlint = "1.7.12"
 # The security half of the same gate: zizmor over .github/ (unpinned actions, template injection,
 # broad permissions), offline in `lint-check-shell` and online in `audit-workflows`.
 zizmor = "1.33.1"
+# The deployment manifests (`lint-check-deploy`): kubectl renders deploy/kubernetes and kubeconform
+# holds the result to the Kubernetes schemas.
+kubeconform = "0.8.0"
+kubectl = "1.37.2"
 
 [env]
 # Curated clippy lint set, applied `--workspace` so every crate gets identical rules

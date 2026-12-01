@@ -1,0 +1,9 @@
+[Unit]
+Description=Purge Capsule assets past retention
+
+[Timer]
+OnCalendar=*-*-* 03:47:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

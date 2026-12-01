@@ -1,0 +1,39 @@
+[Unit]
+Description=Capsule server
+Requires=capsule-migrate.service
+# The server judges time by the host's clock: guides/self-hosting.md, Clock.
+Wants=time-sync.target
+After=capsule-migrate.service time-sync.target
+
+[Container]
+Image=capsule-server.image
+ContainerName=capsule-server
+Network=capsule.network
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+# Loopback only: the TLS-terminating reverse proxy is what faces the network.
+PublishPort=127.0.0.1:3000:3000
+Volume=capsule-blobs.volume:/var/lib/capsule/blobs
+Environment=BLOB_ROOT=/var/lib/capsule/blobs
+Environment=SERVER_DOMAIN=capsule.example
+Environment=API_BASE_URL=https://capsule.example/v1
+Secret=capsule-database-url,type=env,target=DATABASE_URL
+Secret=capsule-jwt-ed25519-der,type=env,target=JWT_ED25519_DER
+Secret=capsule-attestation-key-seed,type=env,target=ATTESTATION_KEY_SEED
+# The OCI format carries no health check, so it is named here.
+HealthCmd=["/usr/local/bin/capsule-server","healthcheck"]
+HealthInterval=30s
+HealthTimeout=5s
+HealthStartPeriod=60s
+HealthRetries=3
+# The drain's 25 s, the activity flush's 5 s, and room to spare.
+StopTimeout=45
+
+[Service]
+Restart=on-failure
+TimeoutStopSec=60
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target default.target

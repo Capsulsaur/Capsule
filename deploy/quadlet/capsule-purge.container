@@ -1,0 +1,19 @@
+[Unit]
+Description=Purge Capsule assets past retention
+After=capsule-server.service
+
+[Container]
+Image=capsule-server.image
+Network=capsule.network
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+Volume=capsule-blobs.volume:/var/lib/capsule/blobs
+Environment=BLOB_ROOT=/var/lib/capsule/blobs
+Secret=capsule-database-url,type=env,target=DATABASE_URL
+Secret=capsule-attestation-key-seed,type=env,target=ATTESTATION_KEY_SEED
+Exec=purge --apply
+
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity

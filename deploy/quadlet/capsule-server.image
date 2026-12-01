@@ -1,0 +1,3 @@
+[Image]
+# Written by `mise run set-version`.
+Image=ghcr.io/capsulsaurus/capsule-server:0.1.0

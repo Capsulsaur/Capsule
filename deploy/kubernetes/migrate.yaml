@@ -1,0 +1,36 @@
+# Migrates the schema, and is run by nothing else: two concurrent runs are not serialized.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: capsule-migrate
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        # Not a recursive chown of the whole library on every start.
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: ghcr.io/capsulsaurus/capsule-server
+          command: ["/usr/local/bin/capsule-server-migration", "up"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: capsule-server
+                  key: DATABASE_URL

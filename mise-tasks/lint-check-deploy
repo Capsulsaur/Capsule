@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+#MISE description="Check the deployment examples: Kubernetes schemas (kubeconform) and Quadlet units"
+# Usage: mise run lint-check-deploy
+#
+# kubectl renders deploy/kubernetes as an operator would, and kubeconform holds the result to the
+# Kubernetes schemas (fetched, so this stays out of `lint-check` and the hooks). Podman's own
+# generator reads deploy/quadlet; its absence fails rather than skips, so a pass proves both.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+echo ":: kubernetes"
+rendered="$(kubectl kustomize deploy/kubernetes)"
+kubeconform -strict -summary - <<<"$rendered"
+# Every container names the one released image, at the one tag `set-version` writes.
+if grep -E '^ *(- )?image: ' <<<"$rendered" | grep -vE 'image: ghcr\.io/capsulsaurus/capsule-server:[0-9]'; then
+    echo "lint-check-deploy: an image above is not the released one at a pinned tag." >&2
+    exit 1
+fi
+
+echo ":: quadlet"
+generator=""
+for candidate in /usr/libexec/podman/quadlet /usr/lib/podman/quadlet; do
+    if [ -x "$candidate" ]; then generator="$candidate"; break; fi
+done
+[ -n "$generator" ] || { echo "lint-check-deploy: podman's quadlet generator is not installed." >&2; exit 1; }
+# In its own directory: some versions read subdirectories and report the timers as unknown.
+units="$(mktemp -d)"
+trap 'rm -rf "$units"' EXIT
+cp deploy/quadlet/*.{container,image,network,volume} "$units/"
+if ! output="$(QUADLET_UNIT_DIRS="$units" "$generator" --dryrun 2>&1)" \
+    || grep -qE 'unsupported key|converting "' <<<"$output"; then
+    echo "$output" >&2
+    exit 1
+fi
+for unit in "$units"/*; do
+    grep -q "SourcePath=$unit" <<<"$output" || { echo "lint-check-deploy: $(basename "$unit") generated nothing." >&2; exit 1; }
+done
+echo "lint-check-deploy: ok"

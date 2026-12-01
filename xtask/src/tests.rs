@@ -45,7 +45,23 @@ fn marketing_version_updates() {
 }
 
 #[test]
+fn image_tags_update() {
+    let kustomize = "images:\n  - name: ghcr.io/x\n    newTag: \"0.1.0\"\n";
+    assert_eq!(
+        set_kustomize_tag(kustomize, "0.2.0").unwrap(),
+        "images:\n  - name: ghcr.io/x\n    newTag: \"0.2.0\"\n"
+    );
+    let quadlet = "[Image]\nImage=ghcr.io/capsulsaurus/capsule-server:0.1.0\n";
+    assert_eq!(
+        set_quadlet_tag(quadlet, "0.2.0-rc.1").unwrap(),
+        "[Image]\nImage=ghcr.io/capsulsaurus/capsule-server:0.2.0-rc.1\n"
+    );
+}
+
+#[test]
 fn missing_targets_error() {
+    assert!(set_kustomize_tag("images: []\n", "0.2.0").is_err());
+    assert!(set_quadlet_tag("[Image]\n", "0.2.0").is_err());
     assert!(set_gradle_properties_version("nope=1\n", "0.2.0").is_err());
     assert!(set_marketing_version("no setting here\n", "0.2.0").is_err());
     assert!(set_package_json_version("{}\n", "0.2.0").is_err());
