@@ -1,7 +1,11 @@
 ---
 title: MLS Resilience
 description: How Capsule's MLS layer recovers from lost commits, state divergence, and group corruption
-audit: none
+audit:
+  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
+  date: 2026-12-01
+  digest: sha256:f3128062bed5922144db8d8ad8dbadf33d055ce9e71f93dd280dba803a16dea6
+  basis: sha256:1de79582cf0bc94a4433cc18235e7f834a8ab552b1603c25d93c3da98f428718
 ---
 
 Recovery contracts for the honest MLS failures the base protocol leaves open (`capsule-core/src/crypto/authority/openmls_authority/resilience.rs`). Steady state: [](/design/cryptography/mls/). Attacks: [](/design/threat-model/).

@@ -1,7 +1,10 @@
 ---
 title: Asset and Metadata Encryption
 description: How Capsule encrypts asset bytes and metadata blobs, the blob header and key commitment, and how a reader classifies a blob that will not open
-audit: none
+audit:
+  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
+  date: 2026-12-01
+  digest: sha256:a52c1876b7cda838a23063a6741a9da31e088aeb47c4c90704bb529619a29227
 ---
 
 A **blob** is an encrypted byte string stored under its content address: one header, then one construction's output.

@@ -1,7 +1,11 @@
 ---
 title: MLS Group Membership
 description: How Capsule binds MLS (RFC 9420) to its identity layer and uses it for album membership
-audit: none
+audit:
+  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
+  date: 2026-12-01
+  digest: sha256:326f610ae0883c2ad88ef77f7bcfb32d65827661a2b74618357cf9c7173ee426
+  basis: sha256:0025a08f7f65cdebdea667dc3cc5cc0f90b1182f5c0ba556265f3ffc3795ba7e
 ---
 
 - **B1.** Album membership is MLS (RFC 9420) over OpenMLS with the X-Wing ciphersuite `0x004D` ([](/design/cryptography/primitives/#mls-ciphersuite)).

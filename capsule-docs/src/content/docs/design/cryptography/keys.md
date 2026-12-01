@@ -1,7 +1,11 @@
 ---
 title: Key Management
 description: Capsule's key hierarchy, device coordination, and write authorization
-audit: none
+audit:
+  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
+  date: 2026-12-01
+  digest: sha256:281a54a019c88af3d64918ad1a1ecc0c37c4b1fad4f6cdf63c80845f8f6d0702
+  basis: sha256:46b25bd01c3f7a4e00f45eb7d82e9edd3f30fe34a32b07d1603b70fdb21385c1
 ---
 
 - **I1.** One key hierarchy has one backed-up root (`capsule-core/src/crypto/keys/`).

@@ -1,7 +1,11 @@
 ---
 title: Versioning
 description: Update and versioning policy for servers and apps, and the invariants that stop any client and any server from corrupting each other's data
-audit: none
+audit:
+  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
+  date: 2026-12-01
+  digest: sha256:38b365b46c179be87af931b18ba2f3701af099d0e95f13e576e7017c0c8b66f8
+  basis: sha256:55a65789ead6dedc1ca8ddc6c134622db24b8d3215da2da210add5764cd82847
 ---
 
 Any server may meet any client: an app months older than its server, a server older than a freshly updated app, a federated peer on code Capsule never shipped. Both sides hold data the other cannot recreate: the client its keys and unsynced edits, the server the only copy of uploaded ciphertext. This page fixes the rules that keep every pairing safe: **reads stay compatible forever, writes fail closed, and nothing is ever dropped to resolve a mismatch.**

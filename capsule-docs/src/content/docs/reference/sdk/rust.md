@@ -1,7 +1,10 @@
 ---
 title: Rust
 description: capsule-sdk, the Rust crate every Capsule client is built on, and where its item-level reference lives
-audit: none
+audit:
+  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
+  date: 2026-12-01
+  digest: sha256:af12f00d9a0a66b8f49a0b17cc0d67e0e73b7b7080f228c1a742ca100d6e7cc3
 ---
 
 `capsule-sdk` is the sanctioned network path for every Capsule client: the upload protocol, sync

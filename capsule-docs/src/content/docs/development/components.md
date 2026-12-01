@@ -1,7 +1,10 @@
 ---
 title: Component Map
 description: How the components of the Capsule monorepo depend on each other, from the shared Rust core out to each app and the server
-audit: none
+audit:
+  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
+  date: 2026-12-01
+  digest: sha256:9e526fc354c9f87851b01dee2a46f4871e10eec19b82315891922824b5604c8e
 ---
 
 Capsule is one repository. A Rust core holds the logic every client shares, each app reaches it

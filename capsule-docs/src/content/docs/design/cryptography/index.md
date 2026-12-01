@@ -1,7 +1,10 @@
 ---
 title: Cryptography
 description: Capsule's cryptographic stack — the entry point to the sub-docs
-audit: none
+audit:
+  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
+  date: 2026-12-01
+  digest: sha256:2e5b0cdae626cfaff02ec3063c209ae0c8e8c77d668759e5cb5f305a7589d512
 ---
 
 This subsystem owns every primitive, key-handling routine, encrypted format and signed record in `capsule-core`. All clients and the server's no-key validation path run the same code.

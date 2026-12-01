@@ -1,7 +1,10 @@
 ---
 title: Your Whole Library, Offline
 description: A full index of every photo you have ever kept, in every native app, with or without a connection
-audit: none
+audit:
+  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
+  date: 2026-12-01
+  digest: sha256:1962f1a3637d44fedcbf3e11278f4ceec3ef6f08598651b66362f6639a0607c7
 ---
 
 Most photo services give a device a window onto a library on someone else's server, and the window

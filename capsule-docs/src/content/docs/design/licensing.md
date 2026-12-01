@@ -1,7 +1,11 @@
 ---
 title: Licensing
 description: Capsule's outbound licence, the inbound dependency-licence policy, and the linkage rules that keep both enforceable
-audit: none
+audit:
+  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
+  date: 2026-12-01
+  digest: sha256:d059c668fce0327c5174d49603c8185293854ef9221c15351d0bc57ee77e0562
+  basis: sha256:dbc42c1935672438af65dd78b9d214edce95e380f7cac8fb43bf03cca73428b5
 ---
 
 - **G1.** This doc owns Capsule's licensing position. Admitting a licence not already permitted requires editing this doc first; `deny.toml` is the machine check. The reason a library implements a concern is a comment beside its pin, and the shipped attribution text is the repo-root `NOTICE`.
