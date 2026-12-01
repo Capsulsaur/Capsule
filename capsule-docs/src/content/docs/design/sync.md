@@ -90,7 +90,7 @@ C7. Across a resync the client keeps each asset's chain head. An entry that is t
 
 C8 (planned #1604). C6 and C7 hold in every client. Today the Rust sync state and the CLI do; the native bindings' `sync_pull` and the web client do not.
 
-C9. Every record is verified with `verify_asset` over the bytes as received. Bytes that are not a record are quarantined, never guessed at.
+C9 (planned #1628). Every record is verified with `verify_asset` over the bytes as received. Bytes that are not a record are quarantined, never guessed at.
 
 :::
 

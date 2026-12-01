@@ -18,11 +18,12 @@ A server tells a client that an album has a new photo. The client must decide wh
 
 ## Threat
 
-The server may surface a photo that a reader signed, one that a removed writer signed, an old version as the newest, or one album's photo in another. It may replay, reorder and withhold. A member's client may be modified. Four limits of what is built:
+The server may surface a photo that a reader signed, one that a removed writer signed, an old version as the newest, or one album's photo in another. It may replay, reorder and withhold. A member's client may be modified. Five limits of what is built:
 
 - **A removed writer can still create under a closed epoch.** It keeps that epoch's write key, and nothing yet fixes what the epoch admitted ([](#closing-an-epoch)).
 - **A client compares a directory time with a time the signer wrote.** Backdating passes, and a device whose clock is wrong is refused ([](/design/cryptography/devices/#what-a-directory-says-about-a-manifest)).
 - **"The album attests" means the owner's signed ledger.** In production no MLS group stands behind it ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)).
+- **`capsule sync` lists what the server sent without verifying signatures** (W1).
 - **Revocation is not judged on the client.** The server refuses a revoked device's manifest at receipt. A client checks only that the directory lists the device, so that older manifests keep verifying.
 
 ## Design
@@ -50,7 +51,7 @@ Any step before the last can reject. The ciphertext is passed as a hash, so a fi
 
 :::rules[The chokepoint]{complete}
 
-W1. `verify_asset` is the only path by which a client acknowledges an asset: on import, sync, federation, peering and restore. `verify_derivative` is the same for a derivative, and shares its epoch and write-signature check.
+W1 (planned #1628). `verify_asset` is the only path by which a client acknowledges an asset: on import, sync, federation, peering and restore. The library does this. The CLI's synced listing shows feed entries after the chain-link and anti-rewind checks alone. `verify_derivative` is the same for a derivative, and shares its epoch and write-signature check.
 
 W2. Both signatures must verify, and both halves of each. A server assertion never substitutes for either.
 

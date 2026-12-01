@@ -44,13 +44,13 @@ it; it has not necessarily been attacked yet, which is what the current phase is
 
 | Part | Rules built | Rules planned |
 | --- | ---: | ---: |
-| Cryptography | 161 | 134 |
+| Cryptography | 160 | 135 |
 | Metadata | 51 | 57 |
 | Media | 20 | 40 |
 | Intelligence & Alerts | 27 | 65 |
 | API & Networking | 56 | 24 |
 | Identity | 86 | 52 |
-| Transfer & Sync | 202 | 88 |
+| Transfer & Sync | 201 | 89 |
 | Sharing | 49 | 13 |
 | Federation | 60 | 7 |
 | Local Storage | 37 | 24 |
