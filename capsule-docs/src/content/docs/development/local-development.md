@@ -2,12 +2,18 @@
 title: Local Development
 description: The mise task graph, the services a local server needs, and which gates actually run on a developer machine.
 audit: none
+governs:
+  - mise.toml
+  - mise-tasks/**
+  - hk.pkl
+  - capsule-server/src/cli.rs
+  - capsule-server/.env.example
 ---
 
 Every command runs through **mise**. `mise.toml` pins the toolchain and defines the task graph, with
 long tasks in `mise-tasks/`, and `mise tasks` lists everything. A bare task **fixes**; its `-check`
-variant **verifies only**. CI jobs map 1:1 onto the `check-*` tasks, so a green local `check-*` is
-what CI runs. Rust floats on the latest stable (`rust-toolchain.toml` names the `stable`
+variant **verifies only**. CI runs the `check-*` tasks; the
+Kotlin and Swift jobs are disabled while the apps are deferred. Rust floats on the latest stable (`rust-toolchain.toml` names the `stable`
 channel), with the latest nightly for rustfmt and cargo-fuzz only (`cargo +nightly`); Swift
 tooling is pinned in `capsule-swift/mise.toml`.
 
@@ -25,7 +31,7 @@ rustup toolchain install nightly --profile minimal --component rustfmt # rustfmt
 | Task                        | Scope                                                                                                                                                                                              |
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mise run check`            | The full gate: `format-check`, then `lint-check`, then `test`                                                                                                                                      |
-| `mise run check-rust`       | Rust format, clippy, docs, codegen drift (`i18n`, OpenAPI, READMEs), architecture and licence checks, builds and bindings; sequential under one `target/` lock                                     |
+| `mise run check-rust`       | Rust format, clippy, docs, codegen drift (`i18n`, OpenAPI), architecture and licence checks, builds and bindings; sequential under one `target/` lock                                     |
 | `mise run check-web`        | Web format, lint, type check, test, build                                                                                                                                                          |
 | `mise run check-docs`       | Docs format, lint, Astro build (a broken internal link fails it)                                                                                                                                   |
 | `mise run check-md`         | markdownlint over every `.md`                                                                                                                                                                      |
@@ -59,14 +65,7 @@ Frequently used tasks:
 
 ## Running a server locally
 
-```text
-capsule-server [--config PATH] <SUBCOMMAND>
-  serve       [--listen HOST:PORT] [--memory] [--blob-root PATH]
-  gc          [--apply] [--grace-window-hours N] [--memory] --blob-root PATH
-  purge       [--apply] [--limit N]              [--memory] --blob-root PATH
-  scrub       [--deep] [--budget BYTES]          [--memory] --blob-root PATH
-  gen-openapi [FILE] [--check]
-```
+`cargo run -p capsule-server -- --help` lists the subcommands.
 
 Settings come from flag, then environment, then default. `capsule-server/.env.example` is a
 starting template, and `Config::load` in `capsule-server/src/config.rs` reads the full set. There is
@@ -176,12 +175,3 @@ BLOB_ROOT=./target/capsule-server-blobs \
 
 - **pre-commit** runs auto-fixing formatters and linters on staged files and re-stages the fixes.
 - **pre-push** runs read-only checks, tests and `check-commits` (convco).
-
-## Known-broken local gates
-
-These are CI-only; a local failure is not a regression you introduced.
-
-- **`format-swift` and `format-check-swift`:** swiftformat is SIGKILLed on macOS dev hosts. Swift
-  tasks self-skip off macOS.
-- **Kotlin lanes (`*-kotlin`):** the root Gradle build fails on recent JDKs. `i18n-guard` covers
-  Compose from Rust, so that check stays local.
