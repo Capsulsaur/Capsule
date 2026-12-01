@@ -2,13 +2,9 @@
 title: Import
 description: How Capsule brings assets from external sources into a library
 audit: none
+governs: none # a pointer to the pages that bind the import code
 ---
 
-**Import** brings assets from an external source (a filesystem directory, a camera, another photo service) under Capsule's management on one device. Bytes then reach the server through the transfer protocol ([](/design/transfer/)), and other devices learn of them through the sync feed ([](/design/sync/)).
+Import brings files from outside, a folder, a camera, another photo service, into one library on one device. The bytes then reach a server through [](/design/transfer/), and other devices learn of them through [](/design/sync/).
 
-| Page                              | Covers                                                     |
-| --------------------------------- | ---------------------------------------------------------- |
-| [](/design/import/pipeline/)      | Scan, plan, execute; streaming mode; third-party importers |
-| [](/design/import/camera-import/) | PTP/IP cameras as a source adapter                         |
-
-[](/design/peering/) moves libraries device-to-device through the backup artifact ([](/design/backup-recovery/)), not through import.
+Read [](/design/import/pipeline/) first: it scans, plans and executes, and holds the rules every source follows. [](/design/import/camera-import/) is one such source. Moving a library between devices is not an import: that is [](/design/peering/), through the backup artifact ([](/design/backup-recovery/)).

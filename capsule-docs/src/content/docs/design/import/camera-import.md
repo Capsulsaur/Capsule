@@ -1,62 +1,115 @@
 ---
 title: Import — Camera Import
-description: Tethered and wireless in-camera import over PTP/IP
+description: Receiving photos from a camera over PTP/IP, with integrity checks the protocol does not have
 audit: none
+governs:
+  - capsule-library/src/import/camera
+  - ptpip-rs/src
+  - capsule-cli/src/camera_discovery.rs
+  - capsule-cli/src/camera_import.rs
+  - capsule-cli/src/camera_pairing.rs
 ---
 
-- **G1.** The adapter is `capsule-library::import::camera`. Cameras expose storage over **PTP/IP** (ISO 15740), spoken through the in-house `ptpip-rs` crate.
-- **G2.** Vendor extensions stay behind that crate: one is chosen from the camera's `DeviceInfo` and runs once after `OpenSession`, Sony first.
-- **G3.** A camera no extension claims speaks standard PTP only.
+A camera on the network offers its card over PTP/IP (ISO 15740). Importing from it directly saves the card reader, but the protocol has no checksum, a session can end at any time, and the photos on the card may be the only copies. This page is how a camera becomes an ordinary import source.
+
+## Threat
+
+PTP/IP runs over plain TCP and **is neither encrypted nor authenticated**. Anyone on that network can read the transfer or alter it, and can pose as the camera. The checks below catch corruption and confusion between objects. They do not catch an attacker on the network who sends well-formed bytes. Use a network you trust.
+
+A camera also chooses file names and object handles, and neither is trusted.
 
 ## The Camera Is a Source Adapter
 
-- **A1.** A camera is an import source adapter on the same contract as the filesystem scanner and the third-party importers ([](/design/import/pipeline/#third-party-importers)). It feeds [](/design/import/pipeline/#scan--extract), leaves planning, execution and upload ([](/design/transfer/upload/)) unchanged, and adds no pipeline stage and no server surface.
-- **A2.** The adapter first copies every object into a client-local staging root, then hands that root to Scan & Extract exactly as a card reader's files would be, so the scanner's grouping (RAW+JPEG stacks) applies unchanged.
-- **A3.** Staged objects keep the camera's file names under one directory per camera folder, and a name invalid on any supported platform is repaired rather than trusted.
-- **A4.** Objects still arriving live outside the scanned tree.
+The adapter first copies every object to a staging root on the device, then hands that root to [](/design/import/pipeline/#scan--extract) as a card reader's files would be. Grouping, planning, execution and upload are unchanged. Vendor extensions stay inside the protocol crate: one is chosen from the camera's `DeviceInfo` and runs once after the session opens. Sony's is the only one, and any other camera gets standard PTP.
 
-## Contract
+```mermaid title="Receiving one object"
+flowchart TB
+    have{"Same object<br/>already staged?"} -->|yes| next["Next object"]:::client
+    have -->|no| part{"Partial file whose<br/>prefix still hashes?"}
+    part -->|yes| cont["Continue from<br/>the checkpoint"]:::client
+    part -->|no| start["Receive from<br/>the first byte"]:::client
+    cont --> check{"Size as declared, and<br/>read-back equals receipt?"}
+    start --> check
+    check -->|yes| staged["Staged"]:::accent
+    check -->|no| fail["Fail this object"]:::store
+```
 
-- **C1.** **Deterministic enumeration** by storage id, then object handle, then capture date, so the planner stays deterministic.
-- **C2. Dedup by content, not source.** The planner's content-hash dedup prevents re-import; the adapter keeps no "seen" state.
-- **C3. Integrity.** PTP/IP carries no checksum and TCP is transport-grade only. Every object is hashed on receipt, its staged bytes are read back and must re-hash to that digest, and a byte count other than the camera's declared size fails the object.
-- **C4.** The staged file that matched is the one the planner hashes and the manifest ([](/design/cryptography/provenance/#asset-manifest)) commits to, so corruption fails at import, before signing.
-- **C5.** **Resumable per object**, with partial-object transfer where the camera supports it.
-- **C6.** A partial file is continued only for the same object (handle, folder, name, size and capture date), since PTP promises handles only within a session, and only from a prefix that was synced to disk and still hashes to the digest recorded then.
-- **C7. Never fetched twice.** An object already staged is not fetched again.
-- **C8.** "Already staged" means the identity recorded beside the staged file (folder, name, size and capture date) is this object's, so a different object reusing a staged path (a reformatted card restarts its file counter) is received beside it and never overwrites it.
-- **C9. Nothing dropped silently.** An object the camera refuses or whose record cannot be read, and a storage the camera will not list (an empty or unavailable card slot), are reported and the run continues.
-- **C10.** A lost connection or a failing local disk ends the run and keeps what was staged for the next one.
-- **C11. Read-only.** The adapter never mutates camera storage.
-- **C12.** Any future delete-after-import MUST pass the verify-before-destroy gate ([](/design/transfer/durability/#verify-before-destroy)).
-- **C13.** **Discovery** via mDNS (`_ptp._tcp`) or manual IP; pairing state is client-local config.
+:::rules[Contract]{complete}
+
+C1. Enumeration is deterministic: by storage id, then object handle, then capture date.
+
+C2. Re-import is prevented by the planner's content hash. The adapter keeps no record of what it has seen.
+
+C3. Every object is hashed as it arrives, its staged bytes are read back and must hash to the same digest, and a byte count other than the camera declared fails the object. The staged file that matched is the one planned and signed, so corruption fails before signing.
+
+C4. A transfer resumes per object, where the camera supports partial transfer. A partial file continues only for the same handle, folder, name, size and capture date, since handles hold for one session only, and only from a prefix that was synced to disk and still hashes to its recorded digest.
+
+C5. An object already staged is not fetched again. "Already staged" means that the identity recorded beside the file matches, so a different object that reuses a name, as after a reformat, is received beside it and overwrites nothing.
+
+C6. Staged objects keep the camera's names, in one directory per camera folder. A name that is invalid on any supported platform is repaired. Objects still arriving are outside the scanned tree.
+
+C7. An object the camera refuses, a record that cannot be read and a storage that will not list are reported, and the run continues. A lost connection or a failing local disk ends the run and keeps what was staged.
+
+C8. The adapter never changes the camera's storage. Deletion after import, if it is ever added, must pass the gate in [](/design/transfer/durability/#verify-before-destroy).
+
+:::
 
 ## Pairing and the Session
 
-- **P1. Initiator identity.** A client presents one initiator GUID and name to every camera, created on first use and persisted in client-local config, never in a library. A paired camera remembers the GUID, so it is stable across runs and renaming keeps it.
-- **P2.** The GUID is random (UUIDv4), since every camera the client meets sees it.
-- **P3.** An unreadable identity file is an error, never silently replaced.
-- **P4. Event channel.** The session's event channel is serviced for as long as the session is open, on its own reader beside the command channel.
-- **P5.** Every keep-alive probe is answered, so a camera does not drop a client busy in a long transfer, and every event is logged.
-- **P6.** A failing event channel ends only its reader, never the import.
-- **P7. Staging location.** The staging root lives under the library, one per camera (named from its manufacturer, model and serial number), so an interrupted run resumes only that camera's partial objects.
-- **P8.** Staged objects are kept after the import, which lets the next run skip every object it already holds.
+:::rules[Pairing]{complete}
+
+P1. A client presents one initiator GUID and name to every camera, created on first use and kept in client-local config, never in a library. Cameras remember the GUID, so it survives runs and renames.
+
+P2. The GUID is a random UUIDv4, since every camera the client meets sees it.
+
+P3. An unreadable identity file is an error and is never silently replaced.
+
+P4. The event channel has its own reader for as long as the session is open. Every keep-alive probe is answered, so a camera does not drop a client in a long transfer, and every event is logged. A failing event channel ends only its reader.
+
+P5. Each camera has its own staging root under the library, named from its manufacturer, model and serial number, so a run resumes only that camera's objects. Staged objects stay after the import, so the next run fetches only new ones.
+
+:::
 
 ## Discovery
 
-- **D1.** A camera that offers PTP/IP on the network advertises it through DNS-SD as `_ptp._tcp` (port 15740 when it follows the standard). A client browses that type for a **bounded window** and offers what answered.
-- **D2.** A client never waits on the network open-ended, and an empty window is an answer, not a failure.
-- **D3. What is offered.** Each answering service instance once, by its instance name, with its host, one address and its port. An IPv4 address is preferred, then a routable IPv6 one.
-- **D4.** An instance withdrawn inside the window, or with only a link-local IPv6 address or none at all, is not offered.
-- **D5.** A camera is offered at a plain address, the one a person passes back as the import's address, which carries no interface scope.
-- **D6. Deterministic order.** By instance name, then address, so the same network answers the same list.
-- **D7. Choosing implicitly.** An import given no address takes the one camera the window found. None, or several, refuses the run and names what answered, so the person picks one by address.
-- **D8.** Discovery never guesses between two cameras.
-- **D9. Seam.** Browsing sits behind a narrow seam the tests script, so the window, the withdrawal and the choice are proved without the real network.
+A camera that offers PTP/IP advertises `_ptp._tcp` over mDNS. A person can also give an address, and the port defaults to 15740.
+
+:::rules[Discovery]{complete}
+
+D1. A client browses for a bounded window and never waits open-ended. An empty window is an answer and not a failure.
+
+D2. Each answering instance is offered once, with its host, one address and its port: an IPv4 address if it has one, else a routable IPv6 address. One that withdraws inside the window, or has no other address than a link-local IPv6 one, is not offered, since the address must be one a person can pass back.
+
+D3. The list is ordered by instance name, then address.
+
+D4. An import given no address takes the one camera found. With none or several it refuses and names what answered. It never guesses.
+
+:::
 
 ## The CLI Flow
 
-- **F1.** The CLI is the reference client:
-  - **F1.1.** `capsule camera discover` browses `_ptp._tcp` for a window (`--timeout SECONDS`, 3 by default, at most 60) and lists each camera's name, host, address and port. `--json` prints them as one document.
-  - **F1.2.** `capsule camera import --address HOST[:PORT] --library PATH` connects (port 15740 by default); without `--address` it takes the one camera discovery finds, as above. It receives into the library's staging root, reports every object and storage the camera would not hand over, then plans and executes the staged tree through the same import path `capsule import` runs. `--json` prints one document holding the camera, the discovery answer it was chosen from (`null` when an address was given), the identity presented, the receive tally with each failure, the import report and the event-channel tally.
-  - **F1.3.** `capsule camera identity` shows the identity, creating it on first use, and `--name` renames it.
+`capsule camera discover`, `capsule camera import` and `capsule camera identity` are the reference client, and their options are in the [CLI reference](/reference/cli/).
+
+:::rules[Commands]{complete}
+
+F1. `discover` lists each camera's name, host, address and port, within a window the user may set up to 60 seconds.
+
+F2. `import` receives into the staging root, reports everything the camera would not hand over, then runs the same import path as `capsule import`.
+
+F3. `identity` shows the pairing identity, creating it on first use, and can rename it.
+
+F4. Each has a `--json` form that prints one document. That of `import` holds the camera, the discovery answer it was chosen from, the identity presented, every failure, the import report and the event tally.
+
+:::
+
+## Validation
+
+- Integrity: `capsule-library/src/import/camera/tests.rs::staged_bytes_that_do_not_rehash_to_the_receipt_fail_the_object`, `capsule-library/src/import/camera/tests.rs::a_short_transfer_fails_the_object_and_leaves_nothing_staged`, `capsule-library/src/import/camera/tests.rs::a_partial_prefix_corrupted_since_its_checkpoint_restarts_the_object`.
+- Identity and loss: `capsule-library/src/import/camera/tests.rs::a_new_object_under_a_staged_name_is_received_beside_the_old_one`, `capsule-library/src/import/camera/tests.rs::a_refused_object_is_a_failure_and_the_run_continues`, `capsule-library/src/import/camera/staging/tests.rs::hostile_names_fall_back_to_the_handle`.
+- Session and discovery: `ptpip-rs/src/session/tests.rs::probe_during_a_transaction_is_answered`, `capsule-cli/src/camera_discovery/tests.rs::an_import_never_guesses_between_cameras`, `capsule-cli/src/camera_pairing/tests.rs::a_corrupt_file_is_an_error_never_a_fresh_identity`.
+- End to end against a scripted camera: `capsule-cli/tests/camera_import.rs::a_camera_is_imported_under_a_stable_identity_and_a_second_run_fetches_nothing`.
+- Not tested: a physical camera in automation.
+
+## Gaps
+
+None.

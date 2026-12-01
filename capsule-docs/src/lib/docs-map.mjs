@@ -626,7 +626,7 @@ export const PAGES = [
     page(
         D('organization'),
         'library/lifecycle',
-        ['Stacking', 'Trash retention'],
+        ['Stacking'],
         [
             'design/metadata',
             'design/cryptography/keys',
@@ -636,6 +636,22 @@ export const PAGES = [
             'design/filesystem/client',
             'design/versioning',
         ],
+    ),
+    page(
+        D('organization/deletion'),
+        'library/lifecycle',
+        ['Trash retention'],
+        [
+            'design/organization',
+            'design/cryptography/provenance',
+            'design/sync',
+        ],
+    ),
+    page(
+        D('organization/smart-albums'),
+        'library/lifecycle',
+        ['Smart-album predicate'],
+        null,
     ),
     page(
         D('search'),
@@ -655,7 +671,7 @@ export const PAGES = [
     page(
         D('places'),
         'library/lifecycle',
-        ['Places', 'Map clustering', 'Geocoding'],
+        ['Places', 'Map clustering', 'Place names'],
         ['design/metadata', 'design/licensing', 'design/ai'],
     ),
     page(

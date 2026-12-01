@@ -44,17 +44,24 @@ it; it has not necessarily been attacked yet, which is what the current phase is
 
 | Part | Rules built | Rules planned |
 | --- | ---: | ---: |
-| Cryptography | 119 | 88 |
-| API & Networking | 22 | 11 |
-| Identity | 34 | 32 |
-| Transfer & Sync | 150 | 49 |
+| Cryptography | 161 | 134 |
+| Metadata | 51 | 57 |
+| Media | 20 | 40 |
+| Intelligence & Alerts | 27 | 65 |
+| API & Networking | 56 | 24 |
+| Identity | 86 | 52 |
+| Transfer & Sync | 202 | 88 |
 | Sharing | 49 | 13 |
-| Federation | 27 | 1 |
-| Local Storage | 29 | 18 |
-| Organization & Recovery | 39 | 21 |
-| Server Storage | 20 | 13 |
-| Server Access | 23 | 11 |
-| Peering | 28 | 2 |
+| Federation | 60 | 7 |
+| Local Storage | 37 | 24 |
+| Import & Export | 40 | 58 |
+| Organization & Recovery | 98 | 173 |
+| Server Storage | 92 | 34 |
+| Server Access | 48 | 26 |
+| Moderation | 18 | 9 |
+| Server Runtime | 0 | 7 |
+| Network Path | 9 | 2 |
+| Peering | 44 | 10 |
 
 <!-- status:end -->
 
