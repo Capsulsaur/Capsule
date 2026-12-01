@@ -203,9 +203,9 @@ replica's set does not.
 
 C11. `revoke_all_sessions` is acted on only with a proof signed by the User IK over a challenge this server issued.
 
-C12 (planned #1605). Bytes of remote origin are decoded only in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)).
-Until a platform has one, guest drops are decoded only by the memory-safe core codecs, and other remote bytes in
-process.
+C12 (planned #1614). Bytes of remote origin are decoded only in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)).
+Until a platform has one, guest drops are decoded only by the core's codecs, in process like all other remote bytes. Most of those are
+memory-safe Rust ([](/design/clients/#sandboxed-decoder)).
 
 C13 (planned #1357). A blob that will not open is classified into exactly one state of
 [](/design/cryptography/encryption/#reading-a-blob). It is never decrypted on a commitment mismatch, and a failed ranged

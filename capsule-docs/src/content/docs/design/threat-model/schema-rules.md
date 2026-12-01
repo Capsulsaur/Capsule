@@ -114,7 +114,7 @@ shared core ([](/design/threat-model/risks/#l1)). The Swift import hashes with i
 
 F11 (planned #1461). Sizes an allocation from a length a server or peer states ([](/design/networking/#http-transport)).
 
-F12 (planned #1605). Decodes bytes of remote origin outside the sandbox ([](/design/clients/#sandboxed-decoder)). No v1
+F12 (planned #1614). Decodes bytes of remote origin outside the sandbox ([](/design/clients/#sandboxed-decoder)). No v1
 client has a sandbox.
 
 :::

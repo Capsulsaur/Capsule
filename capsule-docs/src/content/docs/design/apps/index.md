@@ -2,9 +2,10 @@
 title: Clients
 description: What every client does, and what each platform changes
 audit: none
+governs: none # the pages below govern the code
 ---
 
-The CLI is the reference client. The apps share its logic through the SDK and differ only where a platform forces it.
+A client is where Capsule is open: it holds the keys, decrypts the photos and decides what to believe. The CLI is the reference client; the native apps' test jobs are disabled in CI. The apps share its logic through the SDK and are meant to differ only where a platform forces it. They wait for the core, and the pages marked tentative are proposals for them.
 
 <!-- map:start -->
 

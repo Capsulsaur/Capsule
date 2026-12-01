@@ -217,7 +217,7 @@ N3. Traffic analysis: sizes, timing, and which addresses a client fetches.
 N4. Availability against a hostile or failed server.
 
 N5. Decoder exploits in v1. The sandboxed decoder is post-v1, so bytes of remote origin are decoded in process, guest
-drops only by the memory-safe core codecs ([](/design/clients/#sandboxed-decoder)).
+drops only by the core's codecs, most of them memory-safe Rust ([](/design/clients/#sandboxed-decoder)).
 
 N6. What is on an unlocked device. The local library and its catalog are plaintext by design
 ([](/design/filesystem/client/)).
