@@ -244,7 +244,7 @@ A later design must keep the single root (the key is reachable from each co-owne
 
 ### Project Release Keys
 
-Keys that sign releases belong to the project and no user holds them. The only ones designed are the weight registry's, in [](/design/ai/#weight-registry). They are unbuilt.
+Keys that sign releases belong to the project and no user holds them. The only ones designed are the weight registry's, in [](/design/ai-weight-registry/). They are unbuilt.
 
 ## Failure Modes
 
