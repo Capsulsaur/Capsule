@@ -9,7 +9,6 @@
 // No import attribute on the JSON: Cloudflare Pages bundles the Functions with
 // its own wrangler 3, whose parser rejects `with { type: 'json' }`.
 import recordedJson from '../../public/versions.json';
-import { splitLocale, TRANSLATIONS_PUBLISHED } from './locales.mjs';
 import {
     aliasHost,
     branchForVersion,
@@ -19,6 +18,7 @@ import {
     releasedVersions,
     resolveRoute,
 } from './docs-version.mjs';
+import { splitLocale, TRANSLATIONS_PUBLISHED } from './locales.mjs';
 
 // Only what a static origin needs for content negotiation and caching: the
 // docs domain's cookies and credentials never leave it.
