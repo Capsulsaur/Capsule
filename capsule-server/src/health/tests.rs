@@ -219,3 +219,35 @@ async fn a_hung_filesystem_holds_one_thread_and_recovers() {
     }
     assert_eq!(check.ask(|_| Ok(())).await, Ok(()));
 }
+
+#[tokio::test]
+async fn a_probe_that_panics_is_not_ready_and_does_not_stick() {
+    let check = BlobRootReady::new("/");
+    assert!(check.ask(|_| panic!("scripted")).await.is_err());
+    while check.outstanding.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(check.ask(|_| Ok(())).await, Ok(()));
+}
+
+/// The runtime waits for its own blocking threads when it stops, and must not wait for this one.
+#[test]
+fn a_hung_filesystem_does_not_hold_the_process_open() {
+    let (_never_released, held) = std::sync::mpsc::channel::<()>();
+    let runtime = tokio::runtime::Runtime::new().expect("a runtime");
+    runtime.block_on(async {
+        let check = BlobRootReady::new("/");
+        let hung = check.ask(move |_| {
+            let _ = held.recv();
+            Ok(())
+        });
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), hung)
+                .await
+                .is_err()
+        );
+    });
+    let started = std::time::Instant::now();
+    drop(runtime);
+    assert!(started.elapsed() < Duration::from_secs(5));
+}

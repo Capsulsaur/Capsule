@@ -83,8 +83,8 @@ impl ReadinessCheck for DatabaseReady {
 #[derive(Debug)]
 pub struct BlobRootReady {
     root: std::path::PathBuf,
-    /// Whether a call has not come back. A filesystem that hangs holds a blocking thread for as
-    /// long as it hangs, so it is given one and not one per probe.
+    /// Whether a call has not come back. A filesystem that hangs holds a thread for as long as
+    /// it hangs, so it is given one and not one per probe.
     outstanding: Arc<AtomicBool>,
 }
 
@@ -106,16 +106,32 @@ impl BlobRootReady {
         if self.outstanding.swap(true, Ordering::SeqCst) {
             return Err("an earlier check of the filesystem has not returned".to_owned());
         }
+        let returned = Returned(self.outstanding.clone());
         let root = self.root.clone();
-        let outstanding = self.outstanding.clone();
-        tokio::task::spawn_blocking(move || {
-            let answer = probe(&root);
-            outstanding.store(false, Ordering::SeqCst);
-            answer
-        })
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        // A thread of its own rather than the runtime's: the runtime waits for its blocking
+        // threads when the process stops, and this one may be in a call that never returns.
+        std::thread::Builder::new()
+            .name("blob-root-ready".to_owned())
+            .spawn(move || {
+                let _returned = returned;
+                // Nobody is listening once the deadline has passed.
+                let _ = answer.send(probe(&root));
+            })
+            .map_err(|error| error.to_string())?;
+        answered
+            .await
+            .map_err(|_| "the check of the filesystem did not complete".to_owned())?
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// Clears [`BlobRootReady::outstanding`] however the call ends.
+struct Returned(Arc<AtomicBool>);
+
+impl Drop for Returned {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
     }
 }
 
@@ -217,7 +233,13 @@ impl HealthContext {
                 false
             });
         }
-        let ready = running.join_all().await.into_iter().all(|held| held);
+        let mut ready = true;
+        while let Some(held) = running.join_next().await {
+            ready &= held.unwrap_or_else(|error| {
+                tracing::error!(%error, "a readiness check panicked");
+                false
+            });
+        }
         tracing::trace!(ready, checks = self.checks.len(), "evaluated readiness");
         ready
     }
