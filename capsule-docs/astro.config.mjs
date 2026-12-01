@@ -160,6 +160,8 @@ export default defineConfig({
                 PageTitle: './src/components/PageTitle.astro',
                 // Adds "Suggest a change" beside the edit link.
                 EditLink: './src/components/EditLink.astro',
+                // Keeps the groups around the current page open.
+                Sidebar: './src/components/Sidebar.astro',
                 // Says when the version being read is not the newest release.
                 Banner: './src/components/VersionBanner.astro',
                 // Appends the site footer (links, licence) to every page.

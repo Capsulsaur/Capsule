@@ -143,7 +143,8 @@ one is designed.
 - **Sidebar.** The same surface as the page, divided from it by a hairline; the current page is an
   accent-tinted pill. Where the table of contents appears beside it, the two columns are the same
   width and the content is centred between them, so the text has equal space on each side at every
-  window width.
+  window width. Every page opens the groups that contain it, even ones the reader closed; other
+  groups keep the state the reader left them in.
 - **Front page.** In order: a hero with the differentiators and a theme-matched product screenshot,
   a one-line status, the differentiators with a link named for the doc behind each, the
   table-stakes tier, why Capsule is built this way, and where to start.
@@ -222,7 +223,8 @@ one is designed.
   moves and which side of the button it opens on.
 - `src/lib/theme-cycle.test.mjs` proves the toggle's cycle and that it stores what Starlight reads;
   `src/lib/build-commit.test.mjs` proves which commit the footer names.
-- `src/lib/sidebar-status.test.mjs` proves which sidebar entries carry a badge.
+- `src/lib/sidebar-status.test.mjs` proves which sidebar entries carry a badge, and
+  `src/lib/sidebar-reveal.test.mjs` which groups a page opens.
 - `src/lib/code-language.test.mjs` proves each code block's language name, which blocks carry
   none, and that the tag lands once in the block's frame.
 - `src/lib/remark-link-titles.test.mjs`, `remark-library-links.test.mjs` and
