@@ -13,6 +13,17 @@
     },
     "overrides": [
         {
+            // This page's YAML example predates the two-space width, and other pages' audits
+            // digest its text: reindenting the example would mark them outdated. Drop this
+            // override the next time the page's content changes.
+            "includes": ["**/src/content/docs/design/principles.md"],
+            "markdown": {
+                "formatter": {
+                    "formatEmbeds": false
+                }
+            }
+        },
+        {
             // Biome parses only the frontmatter of .astro files, so values used
             // exclusively in the template read as unused. Per Biome's Astro guidance.
             "includes": ["**/*.astro"],

@@ -4,8 +4,8 @@ description: The query sets, metrics and gates that will choose a search model f
 date: 2026-11-29
 authors: justin
 tags:
-    - engineering
-    - search
+  - engineering
+  - search
 audit: none
 # Unpublished: Starlight excludes `draft: true` pages from production builds.
 draft: true

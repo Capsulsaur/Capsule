@@ -42,6 +42,7 @@ import { crossLinksCheck } from './check-cross-links.mjs';
 import { docsMapCheck } from './check-docs-map.mjs';
 import { endpointCensusCheck } from './check-endpoint-census.mjs';
 import { libraryLinksCheck } from './check-library-links.mjs';
+import { metadataSchemaCheck } from './check-metadata-schema.mjs';
 import { modulePathsCheck } from './check-module-paths.mjs';
 import { releaseProseCheck } from './check-release-prose.mjs';
 import { sourceLinksCheck } from './check-source-links.mjs';
@@ -53,6 +54,7 @@ const CHECKS = [
     docsMapCheck,
     endpointCensusCheck,
     libraryLinksCheck,
+    metadataSchemaCheck,
     modulePathsCheck,
     releaseProseCheck,
     sourceLinksCheck,

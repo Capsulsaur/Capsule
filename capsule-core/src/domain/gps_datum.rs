@@ -21,8 +21,9 @@ use geocoordinates::{Coordinate, Crs};
 use serde::{Deserialize, Serialize};
 use tracing::{debug, trace, warn};
 
-/// The coordinate datum a stored GPS fix is expressed in (closed enum per
-/// `protocol_version`; the code mirror of the [Closed Enum Value Sets] catalog).
+/// The coordinate datum a stored GPS fix is expressed in.
+///
+/// A closed set per `protocol_version` (SSoT: [Closed Enum Value Sets]).
 ///
 /// [`Wgs84`](GpsDatum::Wgs84) is the near-universal camera format and the **wire-absent
 /// default** — a `gps` value with no `datum` key decodes as `Wgs84`, and a `Wgs84` fix
@@ -31,6 +32,7 @@ use tracing::{debug, trace, warn};
 ///
 /// [Closed Enum Value Sets]: https://docs/design/metadata/#closed-enum-value-sets
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub enum GpsDatum {
     /// The near-universal camera datum, and the wire-absent default.
     #[default]

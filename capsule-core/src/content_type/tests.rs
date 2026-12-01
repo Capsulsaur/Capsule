@@ -66,3 +66,28 @@ fn every_still_format_the_import_path_writes_has_an_extension() {
         assert_ne!(extension_for(mime), "bin", "{format:?} ({mime})");
     }
 }
+
+/// The published closed set holds exactly the media types a sniffed still can be given.
+#[cfg(feature = "media")]
+#[test]
+fn the_still_types_are_exactly_the_still_formats() {
+    use std::collections::BTreeSet;
+
+    use crate::media::StillFormat::*;
+    let formats = [
+        Jpeg, Png, WebP, Jxl, Tiff, Gif, Ppm, Avif, Heic, Arw, Cr2, Cr3, Crw, Dng, Nef, Raf,
+    ];
+    let sniffed: BTreeSet<_> = formats.iter().map(|f| f.mime()).collect();
+    let listed: BTreeSet<_> = IMAGE_TYPES.iter().chain(&RAW_TYPES).copied().collect();
+    assert_eq!(sniffed, listed);
+    for format in formats {
+        // Exhaustive, so a new variant fails to compile until the list above holds it.
+        match format {
+            Jpeg | Png | WebP | Jxl | Tiff | Gif | Ppm | Avif | Heic | Arw | Cr2 | Cr3 | Crw
+            | Dng | Nef | Raf => {}
+        }
+    }
+    for listed in IMAGE_TYPES.iter().chain(&RAW_TYPES).chain(&VIDEO_TYPES) {
+        assert_ne!(extension_for(listed), "bin", "{listed}");
+    }
+}

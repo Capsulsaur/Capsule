@@ -178,8 +178,8 @@ StackMembership {
 | ------------------------ | ---------------------------------------------------------------------------------------------------------- |
 | Container album          | Unchanged; the others' albums gain nothing, because a trashed copy's album keeps its own entry until purge |
 | `tags_user`, labels      | Union                                                                                                      |
-| `rating_lww`             | Maximum                                                                                                    |
-| `caption_lww`            | The keeper's caption; every other distinct caption is appended to `superseded_captions`                    |
+| `rating`                 | Maximum                                                                                                    |
+| `caption`                | The keeper's caption; every other distinct caption is appended to its `superseded` log                     |
 | `gps_user`               | Set only when every member's effective location agrees within 10 m                                         |
 | `capture_timestamp_user` | Unchanged                                                                                                  |
 | `hidden`                 | `true` if any member is hidden                                                                             |

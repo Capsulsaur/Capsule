@@ -4,8 +4,8 @@ description: Why every encrypted blob starts with a 56-byte header, what each fi
 date: 2026-11-29
 authors: justin
 tags:
-    - engineering
-    - encryption
+  - engineering
+  - encryption
 audit: none
 # Unpublished: Starlight excludes `draft: true` pages from production builds.
 draft: true

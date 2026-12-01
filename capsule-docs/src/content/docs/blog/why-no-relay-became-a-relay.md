@@ -4,8 +4,8 @@ description: We ruled out a push relay for good, then found two facts the ruling
 date: 2026-11-29
 authors: justin
 tags:
-    - engineering
-    - notifications
+  - engineering
+  - notifications
 audit: none
 # Unpublished: Starlight excludes `draft: true` pages from production builds.
 draft: true

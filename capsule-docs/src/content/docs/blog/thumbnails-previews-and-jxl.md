@@ -4,8 +4,8 @@ description: Why a thumbnail and a preview are different things, why JXL is only
 date: 2026-11-29
 authors: justin
 tags:
-    - engineering
-    - media
+  - engineering
+  - media
 audit: none
 # Unpublished: Starlight excludes `draft: true` pages from production builds.
 draft: true

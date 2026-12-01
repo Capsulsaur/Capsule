@@ -4,8 +4,8 @@ description: How Capsule's design pages became numbered rules on a checked map, 
 date: 2026-11-29
 authors: justin
 tags:
-    - engineering
-    - documentation
+  - engineering
+  - documentation
 audit: none
 # Unpublished: Starlight excludes `draft: true` pages from production builds.
 draft: true

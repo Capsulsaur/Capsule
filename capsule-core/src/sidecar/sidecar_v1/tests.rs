@@ -808,3 +808,272 @@ fn an_unknown_gps_capture_value_is_refused() {
     );
     assert!(SidecarV1::from_canonical_slice(&s.to_canonical_vec(), SIDECAR_SCHEMA_V1).is_err());
 }
+
+/// A signed sidecar that writes every key the schema knows, plus one it does not.
+pub(super) fn populated() -> SidecarV1 {
+    use crate::metadata::crdt::AddId;
+
+    let device = Uuid::from_u128(0xD1);
+    let ts = "2026-05-31T12:00:00Z";
+    let add = |counter| AddId { device, counter };
+    let (with_region, _) = with_region();
+    let mut s = with_capture();
+    s.regions = with_region.regions;
+    s.lqip = Some(Lqip {
+        chromahash: vec![1, 2, 3],
+        format_version: 7,
+        dominant_color: [9, 8, 7],
+    });
+    s.tags_user.add("beach".into(), add(1));
+    s.tags_user.add("old".into(), add(2));
+    s.tags_user.remove(add(2)).expect("observed add");
+    s.tags_ai.add(
+        AiTag {
+            tag: "sea".into(),
+            model_id: "m".into(),
+            model_version: "1".into(),
+        },
+        add(3),
+    );
+    assert!(
+        s.caption
+            .set("before".into(), "2026-05-30T12:00:00Z", device)
+    );
+    assert!(s.caption.set("after".into(), ts, device));
+    assert!(s.rating.set(4, ts, device));
+    assert!(
+        s.capture_timestamp_user
+            .set("2026-05-31T09:00:00Z".into(), ts, device)
+    );
+    assert!(s.gps_user.set(
+        Some(Gps {
+            lat: 39.9,
+            lon: 116.4,
+            source: GpsSource::Manual,
+            datum: GpsDatum::Gcj02,
+        }),
+        ts,
+        device,
+    ));
+    assert!(s.stack_membership.set(
+        Some(StackMembership {
+            stack_id: Uuid::from_u128(0x57),
+            stack_type: StackType::RawJpeg,
+            role: StackRole::Primary,
+            member_index: Some(2),
+        }),
+        ts,
+        device,
+    ));
+    assert!(s.cull.set(CullFlag::Pick, ts, device));
+    assert!(s.hidden.set(true, ts, device));
+    s.unknown.insert("zz_future".into(), Value::Bool(true));
+    s.sign(&HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]));
+    s
+}
+
+/// The encoding of [`populated`], pinned byte for byte: the signed bytes of every key. A change
+/// here is a wire change, which breaks every stored signature.
+#[test]
+fn a_fully_populated_sidecar_matches_its_golden_bytes() {
+    let s = populated();
+    let golden = include_str!("golden_populated.hex").trim();
+    assert_eq!(hex::encode(s.to_canonical_vec()), golden);
+    let bytes = hex::decode(golden).expect("golden is hex");
+    let back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).expect("decodes");
+    assert_eq!(back, s);
+    assert_eq!(back.to_canonical_vec(), bytes);
+}
+
+/// The published schema against the wire: [`populated`] encodes exactly the described keys at
+/// every depth, and a sidecar that wrote nothing encodes exactly the required ones.
+#[cfg(feature = "schema")]
+mod published {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::sidecar::schema::{Description, FieldDoc, Shape, Status, TypeDoc, describe};
+
+    fn find<'a>(d: &'a Description, name: &str) -> Option<&'a TypeDoc> {
+        d.types.iter().find(|t| t.name == name)
+    }
+
+    fn inner<'a>(ty: &'a str, wrapper: &str) -> Option<&'a str> {
+        ty.strip_prefix(wrapper)?
+            .strip_prefix('<')?
+            .strip_suffix('>')
+    }
+
+    fn entries(v: &Value, at: &str) -> Vec<(Value, Value)> {
+        v.as_map()
+            .unwrap_or_else(|| panic!("{at} is not a map: {v:?}"))
+            .clone()
+    }
+
+    fn key_text(k: &Value) -> String {
+        k.as_text().map_or_else(|| "0".to_string(), str::to_string)
+    }
+
+    fn check_record(d: &Description, fields: &[FieldDoc], v: &Value, generic: &str, at: &str) {
+        let entries = entries(v, at);
+        let keys: BTreeSet<_> = entries.iter().map(|(k, _)| key_text(k)).collect();
+        for key in &keys {
+            assert!(
+                fields.iter().any(|f| &f.key == key),
+                "{at}.{key} is undescribed"
+            );
+        }
+        for field in fields.iter().filter(|f| f.presence == "required") {
+            assert!(
+                keys.contains(&field.key),
+                "{at}.{} is not written",
+                field.key
+            );
+        }
+        for (k, v) in &entries {
+            let field = fields
+                .iter()
+                .find(|f| f.key == key_text(k))
+                .expect("checked");
+            let ty = if field.ty == "T" {
+                generic.to_string()
+            } else {
+                field
+                    .ty
+                    .replace("<T>", &format!("<{generic}>"))
+                    .replace(", T>", &format!(", {generic}>"))
+            };
+            check(d, &ty, v, &format!("{at}.{}", field.key));
+        }
+    }
+
+    fn check(d: &Description, ty: &str, v: &Value, at: &str) {
+        if let Some(some) = inner(ty, "Option") {
+            if !v.is_null() {
+                check(d, some, v, at);
+            }
+            return;
+        }
+        if let Some(item) = inner(ty, "Vec") {
+            for v in v
+                .as_array()
+                .unwrap_or_else(|| panic!("{at} is not an array"))
+            {
+                check(d, item, v, at);
+            }
+            return;
+        }
+        if let Some(map) = inner(ty, "Map") {
+            let (key, value) = map.split_once(", ").expect("a map has a key and a value");
+            for (k, v) in entries(v, at) {
+                check(d, key, &k, at);
+                check(d, value, &v, at);
+            }
+            return;
+        }
+        for generic in ["Lww", "OrSet", "Stamped"] {
+            if let Some(value) = inner(ty, generic) {
+                let t = find(d, &format!("{generic}<T>")).expect("generic is described");
+                let Shape::Record { fields } = &t.shape else {
+                    panic!("{generic} is not a record")
+                };
+                return check_record(d, fields, v, value, at);
+            }
+        }
+        let Some(t) = find(d, ty) else {
+            let scalar = match ty {
+                "String" | "RFC3339" => v.is_text(),
+                "bytes" | "bytes[32]" | "UUIDv4" | "UUIDv7" => v.is_bytes(),
+                "bool" => v.is_bool(),
+                "f32" | "f64" => v.is_float(),
+                _ if ty.starts_with('[') => v.is_array(),
+                _ if ty.starts_with('u') => v.is_integer(),
+                _ => panic!("{at}: unknown type {ty}"),
+            };
+            assert!(scalar, "{at}: {ty} is {v:?}");
+            return;
+        };
+        match &t.shape {
+            Shape::Record { fields } => check_record(d, fields, v, "", at),
+            Shape::Enum { values } => {
+                let text = v.as_text().expect("an enum is text");
+                assert!(values.iter().any(|x| x.value == text), "{at}: {text}");
+            }
+            Shape::Union { variants } => {
+                let entries = entries(v, at);
+                assert_eq!(entries.len(), 1, "{at}");
+                let key = key_text(&entries[0].0);
+                let variant = variants
+                    .iter()
+                    .find(|x| x.key == key)
+                    .expect("a listed variant");
+                check_record(d, &variant.fields, &entries[0].1, "", at);
+            }
+        }
+    }
+
+    fn sidecar_fields(d: &Description) -> Vec<FieldDoc> {
+        let Shape::Record { fields } = &find(d, "SidecarV1").expect("described").shape else {
+            panic!("SidecarV1 is not a record")
+        };
+        fields.clone()
+    }
+
+    fn decode(s: &SidecarV1) -> Value {
+        ciborium::de::from_reader(s.to_canonical_vec().as_slice()).expect("cbor")
+    }
+
+    #[test]
+    fn a_populated_sidecar_is_exactly_the_live_schema() {
+        let d = describe().expect("described");
+        let mut s = populated();
+        s.unknown.clear();
+        let live: Vec<FieldDoc> = sidecar_fields(&d)
+            .into_iter()
+            .filter(|f| f.status == Status::Live)
+            .collect();
+        let value = decode(&s);
+        check_record(&d, &live, &value, "", "SidecarV1");
+        assert_eq!(entries(&value, "SidecarV1").len(), live.len());
+    }
+
+    #[test]
+    fn an_empty_sidecar_is_exactly_the_required_keys() {
+        let d = describe().expect("described");
+        let mut s = minimal();
+        s.dimensions = None;
+        s.camera_id = None;
+        s.gps = None;
+        s.provenance_chain_hash = None;
+        let value = decode(&s);
+        let written: BTreeSet<_> = entries(&value, "")
+            .iter()
+            .map(|(k, _)| key_text(k))
+            .collect();
+        let required: BTreeSet<_> = sidecar_fields(&d)
+            .into_iter()
+            .filter(|f| f.presence == "required")
+            .map(|f| f.key)
+            .collect();
+        assert_eq!(written, required);
+    }
+
+    #[test]
+    fn a_planned_key_is_unknown_and_survives_a_re_sign() {
+        let d = describe().expect("described");
+        let ik = HybridSigningKey::from_seed_bytes(&[1; 32], &[2; 32]);
+        let mut s = minimal();
+        for field in sidecar_fields(&d) {
+            if field.status == Status::Planned {
+                s.unknown.insert(field.key, Value::Text("x".into()));
+            }
+        }
+        assert!(!s.unknown.is_empty());
+        let bytes = s.to_canonical_vec();
+        let mut back = SidecarV1::from_canonical_slice(&bytes, SIDECAR_SCHEMA_V1).expect("decodes");
+        assert_eq!(back.unknown, s.unknown);
+        back.sign(&ik);
+        assert!(back.verify(&ik.verifying_key()));
+        assert_eq!(back.unknown, s.unknown);
+    }
+}

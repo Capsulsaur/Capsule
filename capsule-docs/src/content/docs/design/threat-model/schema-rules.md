@@ -36,7 +36,7 @@ Fields live in their owner docs; this doc fixes how they may evolve.
 | F1  | Re-signs under a lower `crypto_suite_id`                                                                          | [](/design/cryptography/primitives/#versioning-identifiers)              |
 | F2  | Signs for an epoch whose write-tier key it lacks                                                                  | [](/design/cryptography/keys/#write-authorization)                       |
 | F3  | Removes an OR-set `add_id` it never observed                                                                      | [](/design/metadata/#add-id-binding)                                     |
-| F4  | Strips `_unknown` or `superseded_captions` on write-back                                                          | [](/design/metadata/#collaborative-metadata)                             |
+| F4  | Strips `_unknown` or a caption's `superseded` log on write-back                                                   | [](/design/metadata/#collaborative-metadata)                             |
 | F5  | Overwrites or truncates a provenance chain                                                                        | [](/design/cryptography/provenance/#chained-append-only-structure)       |
 | F6  | Sends `revoke_all_sessions` without master-key proof                                                              | [](/design/authentication/#explicit-revocation)                          |
 | F7  | Decodes remote-origin bytes outside the sandbox                                                                   | [](/design/clients/#sandboxed-decoder)                                   |

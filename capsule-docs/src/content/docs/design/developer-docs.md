@@ -25,7 +25,14 @@ maintained by hand.
    and CLI artifacts. A local docs run warns, and banners the affected pages, when a source
    changed on the branch after its artifact was last written (`scripts/lib/staleness.mjs`); it
    never fails, and is skipped in CI.
-4. **One chrome.** A generator that emits Starlight pages beats a renderer that mounts its own app:
+4. **A schema on a design page is generated too.** The tables of [](/design/metadata/) are
+   rendered from `capsule-core/metadata-schema.json`, which `xtask` describes from the Rust types
+   and their doc comments. `mise run metadata-schema` rewrites both, and a pre-commit hook runs it.
+   The artifact carries the SHA-256 of every file it came from, so every docs build and
+   `check-docs-truth` refuse an artifact older than the code, or a table that is not its rendering.
+   Neither needs a Rust toolchain and neither is ever skipped, so a push that bypassed the Rust
+   gate still publishes nothing outdated.
+5. **One chrome.** A generator that emits Starlight pages beats a renderer that mounts its own app:
    an embedded OpenAPI viewer escapes search, the link validator and the theme. The `Reference`
    sidebar is curated in `scripts/reference-groups.mjs`; generated pages never decide navigation
    order.
@@ -38,6 +45,7 @@ maintained by hand.
 | CLI              | `capsule-cli/cli-surface.json`               | `cli-surface-check`                | [](/reference/cli/)                                      |
 | Swift and Kotlin | `capsule-sdk/bindings-surface.json`          | `gen-bindings --check` (Rust gate) | [](/reference/sdk/swift/), [](/reference/sdk/kotlin/)    |
 | Browser          | `capsule-wasm/wasm-surface.d.ts`             | `wasm-surface-check` (web gate)    | [](/reference/sdk/wasm/)                                 |
+| Sidecar schema   | `capsule-core/metadata-schema.json`          | `metadata-schema-check`            | [](/design/metadata/)                                    |
 | Rust crates      | rustdoc, rendered from master, not committed | `doc-check-rust`                   | [rustdoc](/rustdoc/), mapped by [](/reference/sdk/rust/) |
 
 - **Binding dump.** uniffi offers no stable machine-readable description of a namespace, so the

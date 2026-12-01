@@ -66,7 +66,7 @@ use crate::lifecycle::SidecarEnrichment;
 /// The star rating an exporter-side "favorite" maps to — the top of the 0–5 scale.
 pub const FAVORITE_RATING: u8 = 5;
 
-/// The caption bound the [metadata schema] fixes (`caption_lww.value` ≤ 4096 bytes). A longer
+/// The caption bound the [metadata schema] fixes (`caption` ≤ 4096 bytes). A longer
 /// exporter description is truncated on a character boundary rather than dropped: the sidecar
 /// is a copy, and the exporter's own JSON remains the untruncated record.
 ///

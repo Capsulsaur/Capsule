@@ -12,26 +12,36 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Default cap on the superseded log (see Metadata: `superseded_captions ≤ 16`).
+/// Default cap on the superseded log (see Metadata: Surfacing Concurrent Edits).
 pub const SUPERSEDED_CAP: usize = 16;
 
 /// A timestamped, device-attributed value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Stamped_{T}"))]
 pub struct Stamped<T> {
     /// The value.
     pub value: T,
-    /// RFC3339 write time.
+    /// When the writer says it wrote. Audit-only (L4).
+    #[cfg_attr(feature = "schema", schemars(extend("x-type" = "RFC3339")))]
     pub ts: String,
-    /// Writing device id (the tiebreaker).
+    /// The writing device. Audit-only (L4).
+    ///
+    /// Today also the tiebreaker of equal timestamps.
+    #[cfg_attr(feature = "schema", schemars(extend("x-type" = "UUIDv4")))]
     pub by: Uuid,
 }
 
 /// An LWW register that also retains displaced values, newest-superseded first.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "Lww_{T}", extend("x-crdt" = "lww")))]
 pub struct Lww<T: Clone + PartialEq> {
     /// The current authoritative value, if any.
     pub current: Option<Stamped<T>>,
-    /// Displaced values (most recently superseded first), capped at [`SUPERSEDED_CAP`].
+    /// Displaced values, most recent first, at most 16.
+    ///
+    /// Capped at [`SUPERSEDED_CAP`].
     pub superseded: Vec<Stamped<T>>,
 }
 
