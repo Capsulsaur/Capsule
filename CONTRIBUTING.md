@@ -125,5 +125,5 @@ package (`mise run set-version` / the `xtask` crate).
    ("all checks before release").
 3. **Merge** — merging the PR lands `chore(release): vX.Y.Z` on `master`, which triggers
    **release.yml**: it builds the `capsule` CLI binaries (Linux/macOS, Windows best-effort)
-   and publishes a GitHub Release (the tag is created as part of this), then freezes that
-   release's docs as the `docs/vX.Y` branch.
+   and the server image, publishes a GitHub Release (the tag is created as part of this), tags
+   the image on GHCR, then freezes that release's docs as the `docs/vX.Y` branch.
