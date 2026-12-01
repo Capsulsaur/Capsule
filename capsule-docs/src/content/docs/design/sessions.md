@@ -70,7 +70,7 @@ L2 (planned #1438). A lineage id is minted at sign-in and carried in every refre
 
 L3 (planned #1438). A retry within 60 seconds of the rotation receives a fresh pair for the same successor, provided the successor has not been refreshed. Outside that window it is reuse.
 
-L4 (planned #0). Refreshes are budgeted per lineage, so a stolen token cannot rotate faster than an honest client.
+L4 (planned #1542). Refreshes are budgeted per lineage, so a stolen token cannot rotate faster than an honest client.
 
 :::
 

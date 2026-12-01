@@ -76,7 +76,7 @@ E5. A share link carries each covered asset's stripped sidecar inside its sealed
 
 E6 (planned #1382). A plaintext export applies the same strip, through its presets ([](/design/export/#trust-boundary)).
 
-E7 (planned #0). A federated peer receives a stripped sidecar, as a link holder does. What a pull serves today is the
+E7 (planned #1608). A federated peer receives a stripped sidecar, as a link holder does. What a pull serves today is the
 owner's own sealed blob.
 
 :::

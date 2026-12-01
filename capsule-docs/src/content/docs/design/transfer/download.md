@@ -121,7 +121,7 @@ V3 (planned #1378). Bulk callers (federation, previews, peering) stream too, rat
 
 V4. A file download is written to a partial beside its destination, synced per window, and resumes from the partial's length, never from a separate counter that could run ahead of it. It appears under its final name only by rename after its address verifies.
 
-V5 (planned #0). Every production file download uses that resumable path. Today only restore resumes across a restart, through its own part file; the FFI's download restarts.
+V5 (planned #1594). Every production file download uses that resumable path. Today only restore resumes across a restart, through its own part file; the FFI's download restarts.
 
 V6. The client recomputes the content hash against the requested address. A mismatch discards the bytes.
 
@@ -135,7 +135,7 @@ V10. A derivative that fails authentication is discarded and the open degrades, 
 
 V11. Plaintext lands under its final name only after the whole blob verified.
 
-V12 (planned #0). Hashing and decrypting are one streaming read, with no ciphertext staged on disk and read again. An interrupted restore resumes by re-sealing the held plaintext prefix, or starts over. Today restore stages the ciphertext.
+V12 (planned #1594). Hashing and decrypting are one streaming read, with no ciphertext staged on disk and read again. An interrupted restore resumes by re-sealing the held plaintext prefix, or starts over. Today restore stages the ciphertext.
 
 V13 (planned #1388, #1508). A representation that is only displayed may stream into the decoder as each STREAM tag verifies. Nothing decoded this way is cached, exported or promoted before V6 passes: a tag proves that a holder of the key sealed the chunk, not that the signer did. Today nothing is decoded before V6. Rendering an incomplete image is a separate proposal ([](/design/protocol/transfer/image-latency/#may-a-prefix-be-rendered)).
 

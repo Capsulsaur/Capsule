@@ -77,9 +77,9 @@ O12. An address the provider marks verified is refused if any account holds it, 
 
 O13. A confirmed TOTP factor is honoured. Both provider flows end in the same code that settles a password sign-in.
 
-O14 (planned #0). The session records the token's `auth_time` as its credential instant when the token carries one, and the callback instant otherwise. A provider cookie never counts as a fresh credential.
+O14 (planned #1540). The session records the token's `auth_time` as its credential instant when the token carries one, and the callback instant otherwise. A provider cookie never counts as a fresh credential.
 
-O15 (planned #0). An authenticated client can begin with a re-authentication flag, which sends `max_age=0`. The callback must carry an `auth_time` inside the freshness window and name the session's own issuer and subject. It then refreshes that session instead of opening another. Anything else is refused.
+O15 (planned #1540). An authenticated client can begin with a re-authentication flag, which sends `max_age=0`. The callback must carry an `auth_time` inside the freshness window and name the session's own issuer and subject. It then refreshes that session instead of opening another. Anything else is refused.
 
 :::
 

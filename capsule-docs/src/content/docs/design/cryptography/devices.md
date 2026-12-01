@@ -85,11 +85,11 @@ D2. `directory_version` rises on every change. The server refuses a publish that
 
 D3. Every later publish must present the anchored key and verify under it. A refusal says nothing about the stored anchor.
 
-D4 (planned #0). Every reader keeps the highest version it has verified for a user, across restarts, and refuses and shows a lower one. The peering handshake does this today.
+D4 (planned #1580). Every reader keeps the highest version it has verified for a user, across restarts, and refuses and shows a lower one. The peering handshake does this today.
 
 D5 (planned #1441). Registration carries the identity public key and a proof of possession, which pin a password account's anchor. An OIDC account is anchored by its first publish ([](/design/authentication/#the-identity-anchor)).
 
-D6 (planned #0). With no pinned key, a reader trusts on first use and then pins. Another user's key is confirmed by safety numbers, and an account's own by the enrollment ceremony.
+D6 (planned #1581). With no pinned key, a reader trusts on first use and then pins. Another user's key is confirmed by safety numbers, and an account's own by the enrollment ceremony.
 
 D7. An unset `dek_public` or `revoked_at` is an absent key, never a `null`. Presence is inside the signed bytes, so a directory signed before a field existed still verifies.
 
@@ -107,7 +107,7 @@ A manifest states when it was made, and its author wrote that time. Comparing it
 
 J1 (planned #1483). The server admits a manifest only if its device is listed and not revoked in the directory version in force when the manifest arrives. Today it reads the current directory, and also compares `added_at` with the manifest's own time.
 
-J2 (planned #0). No client compares a directory's `added_at` with a time the signer wrote. `verify_asset`, `verify_derivative` and the legacy diagnosis all do so today.
+J2 (planned #1533). No client compares a directory's `added_at` with a time the signer wrote. `verify_asset`, `verify_derivative` and the legacy diagnosis all do so today.
 
 J3. A client accepts an older manifest of a device that was revoked later. A revoked device's entry stays in the directory so that what it signed before stays verifiable.
 
@@ -127,7 +127,7 @@ E1. The code covers both sides' advertised keys and fresh random values, length-
 
 E2. The new device sends a commitment to its keys before it sees the other side's, and the reveal is checked against it. A mismatch aborts.
 
-E3 (planned #0). A client runs this ceremony. The device that enrolls signs a directory with the new entry only after the user has confirmed the code.
+E3 (planned #1582). A client runs this ceremony. The device that enrolls signs a directory with the new entry only after the user has confirmed the code.
 
 E4 (planned #1514). The channel itself has a specified key agreement and seal, so the master key that crosses it is protected independently of the relay.
 
@@ -139,7 +139,7 @@ E4 (planned #1514). The channel itself has a specified key agreement and seal, s
 
 :::rules[Removing a device]{complete}
 
-V1 (planned #0). A client removes a device by publishing a directory with the entry's `revoked_at` set, then removing the device's leaves from every group. The remaining devices open a new epoch in each album the device held.
+V1 (planned #1579). A client removes a device by publishing a directory with the entry's `revoked_at` set, then removing the device's leaves from every group. The remaining devices open a new epoch in each album the device held.
 
 V2. A revoked entry is kept and never deleted, and it still reserves its id and signing key.
 

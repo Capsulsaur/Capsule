@@ -71,9 +71,9 @@ I1. An account has one hybrid signing key, drawn at account creation and indepen
 
 I2. Its private half is stored only sealed under the master key, for that account's id.
 
-I3 (planned #0). Contacts compare identity keys by safety numbers. The enrollment safety code ([](/design/cryptography/devices/#enrollment-and-safety-codes)) is between one account's own devices and does not do this.
+I3 (planned #1581). Contacts compare identity keys by safety numbers. The enrollment safety code ([](/design/cryptography/devices/#enrollment-and-safety-codes)) is between one account's own devices and does not do this.
 
-I4 (planned #0). A global account reset is an identity-signed revocation certificate at a well-known location. It is irreversible and the last resort when the recovery secret is lost too.
+I4 (planned #1584). A global account reset is an identity-signed revocation certificate at a well-known location. It is irreversible and the last resort when the recovery secret is lost too.
 
 :::
 
@@ -158,7 +158,7 @@ Reading needs an AMK. Writing needs a separate key, which the album attests per 
 | Master key          | T1                                                                                                                    |
 | Identity key        | [](#identity-rotation)                                                                                                |
 
-:::rules[Master-key rotation]{complete planned="#0"}
+:::rules[Master-key rotation]{complete planned="#1583"}
 
 T1. Rotation wraps and seals everything the master key protects again (device wraps, the sealed identity and the ids stored with it, every album escrow, live library settings) and discards the old key only then. Signed-in sessions are unaffected.
 
@@ -212,7 +212,7 @@ The recovery public key lets its holder test a guess at the recovery secret offl
 
 Whoever has the master key can open the identity key, so a compromised master key and a compromised enrolled device are one event.
 
-:::rules[Response to compromise]{complete planned="#1361, #0"}
+:::rules[Response to compromise]{complete planned="#1361, #1583"}
 
 C1. From a device the user trusts, with the recovery secret, in this order: rotate the identity key and publish a directory that revokes every device not enrolled again since; rotate the master key; open a new epoch in every album the account belongs to ([](/design/mls-resilience/#group-re-keying-ceremony)).
 
@@ -234,7 +234,7 @@ What it would add is recovery of an album that a co-owner never joined. v1 answe
 
 O1. Every schema that has both keeps `owner_id` distinct from `user_id`, though every owner is one user today.
 
-O2 (planned #0). The HKDF label prefix `owner-group/`, the MLS exporter prefix `capsule ogk` and the master-seal purpose `ogk` have no other use. Nothing checks this today.
+O2 (planned #1535). The HKDF label prefix `owner-group/`, the MLS exporter prefix `capsule ogk` and the master-seal purpose `ogk` have no other use. Nothing checks this today.
 
 O3. No format carries an empty or placeholder field for it. It would be a new escrow slot and new optional keys.
 

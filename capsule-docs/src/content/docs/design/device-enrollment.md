@@ -119,11 +119,11 @@ C3. Redemption is charged before the code is looked up, successes included, and 
 
 C4. The limiter fails closed. An unreachable counter store refuses the redemption and never admits it unbudgeted.
 
-C5 (planned #0). Redemption is charged per source before the shared bucket, and the relay per channel.
+C5 (planned #1542). Redemption is charged per source before the shared bucket, and the relay per channel.
 
 C6. The relay stores opaque payloads up to a fixed size, delivers each once, in order and only in its direction, and closes with the ceremony's window or when A says so. Anyone who holds the channel handle may post. The integrity of the ceremony never rests on the code or on the relay.
 
-C7 (planned #0). A mailbox holds at most 16 payloads, so a leaked handle cannot fill the server's storage.
+C7 (planned #1542). A mailbox holds at most 16 payloads, so a leaked handle cannot fill the server's storage.
 
 :::
 

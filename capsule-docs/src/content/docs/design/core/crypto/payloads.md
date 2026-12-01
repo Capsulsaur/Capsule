@@ -50,7 +50,7 @@ P4. A share record is sealed once. Changing it takes a new link.
 
 P5. A retry sends the stored bytes again and never seals again, because a new seal is a new address.
 
-P6 (planned #0). A payload that is held whole has a size bound that is checked before allocation, or it uses STREAM.
+P6 (planned #1590). A payload that is held whole has a size bound that is checked before allocation, or it uses STREAM.
 
 :::
 

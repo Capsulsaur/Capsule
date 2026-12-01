@@ -49,7 +49,7 @@ R6. Windows are measured on the server's clock and never the database's.
 
 R7. Every budget is counted in PostgreSQL, one count across replicas, except the two per-chunk throughput budgets. Those protect disk and CPU rather than a secret and are counted in the process that owns the upload's stage ([](/design/filesystem/server/)).
 
-R8 (planned #0). A new route names the budget that bounds it, and a test pins every key to a documented budget and every documented budget to a key.
+R8 (planned #1542). A new route names the budget that bounds it, and a test pins every key to a documented budget and every documented budget to a key.
 
 :::
 
@@ -91,15 +91,15 @@ Each rule names a budget the design calls for and the server does not enforce. T
 
 B1 (planned #1374). Login and re-authentication share 60 attempts per source per 15 minutes. A presented address has 5 free failures, then a delay doubling from 1 second to 15 minutes that decays after 24 hours. A sign-in device token has 10 failures per 24 hours. Re-authentication and password change have 5 failures per session per 15 minutes.
 
-B2 (planned #0). Checking a TOTP code is 5 per challenge per 5 minutes on every route that checks one, and 10 an hour per account across them. Beginning an enrolment is 10 an hour per account.
+B2 (planned #1577). Checking a TOTP code is 5 per challenge per 5 minutes on every route that checks one, and 10 an hour per account across them. Beginning an enrolment is 10 an hour per account.
 
-B3 (planned #0). Refreshes are 20 an hour per lineage, and global sign-out challenges 10 an hour per account.
+B3 (planned #1542). Refreshes are 20 an hour per lineage, and global sign-out challenges 10 an hour per account.
 
-B4 (planned #0). Beginning a provider sign-in is 10 a minute per source, charged before the shared buckets, and the callback 30 a minute per source.
+B4 (planned #1542). Beginning a provider sign-in is 10 a minute per source, charged before the shared buckets, and the callback 30 a minute per source.
 
-B5 (planned #0). Issuing an enrollment code is 10 an hour per account. Redeeming one is 10 a minute per source, charged before the shared bucket. The relay is 120 a minute per channel, with at most 16 payloads in a mailbox.
+B5 (planned #1542). Issuing an enrollment code is 10 an hour per account. Redeeming one is 10 a minute per source, charged before the shared bucket. The relay is 120 a minute per channel, with at most 16 payloads in a mailbox.
 
-B6 (planned #0). Fetching the escrow or the sealed identity is 10 an hour per account.
+B6 (planned #1542). Fetching the escrow or the sealed identity is 10 an hour per account.
 
 B7 (planned #1442). Deep verification is charged by bytes: 16 GiB re-read an hour, at most 100 assets a request, and 64 MiB for a signed attestation. Releasing an original needs one deep verdict each, so a request count would throttle honest use and not cost. An original larger than the window is admitted alone, so none is ever unreleasable.
 

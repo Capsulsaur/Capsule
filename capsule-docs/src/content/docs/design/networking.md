@@ -67,7 +67,7 @@ H2. Correctness survives the loss of any connection at any moment. Every write i
 
 H3. The client sends nothing in TLS early data.
 
-H4 (planned #0). The server answers `425` to a non-safe method that a proxy forwards with `Early-Data: 1`, before it reads the body, as RFC 8470 describes. The client sends it again after the handshake.
+H4 (planned #1543). The server answers `425` to a non-safe method that a proxy forwards with `Early-Data: 1`, before it reads the body, as RFC 8470 describes. The client sends it again after the handshake.
 
 H5. Parallel bulk transfers use several connections where the platform allows it, and correctness does not depend on that.
 

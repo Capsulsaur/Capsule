@@ -53,7 +53,7 @@ B1. A binding names the user, the device and the leaf's own signature key, so it
 
 B2. The device that adds a leaf verifies its binding against the user's directory first: the same key, the same user, a listed device, and both halves of the DSK's signature. Otherwise nothing changes in the group.
 
-B3 (planned #0). Every member that processes a commit, and every joiner, verifies both halves of the binding of every leaf it has not verified before, and refuses the commit or the Welcome on a failure. The directory it verifies against is verified under the user's identity key, and a device it marks revoked is refused. Today neither path verifies a binding, and the check that exists ignores `revoked_at`.
+B3 (planned #1532). Every member that processes a commit, and every joiner, verifies both halves of the binding of every leaf it has not verified before, and refuses the commit or the Welcome on a failure. The directory it verifies against is verified under the user's identity key, and a device it marks revoked is refused. Today neither path verifies a binding, and the check that exists ignores `revoked_at`.
 
 :::
 

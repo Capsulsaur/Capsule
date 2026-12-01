@@ -89,7 +89,7 @@ K2 (planned #1359). It runs for an owner's decision, a suspected compromise or a
 
 K3 (planned #1360). The new write key goes to the remaining writers only. Today the ceremony sends it to the whole group.
 
-K4 (planned #0). A re-key after a compromise replaces **every** member's leaf key. The code commits one self-update, which refreshes the committer's path and leaves the other leaves, the attacker's knowledge of them included.
+K4 (planned #1587). A re-key after a compromise replaces **every** member's leaf key. The code commits one self-update, which refreshes the committer's path and leaves the other leaves, the attacker's knowledge of them included.
 
 K5 (planned #1359). If a run stalls, any of the owner's devices recovers the AMKs from the album's escrow ([](/design/backup-recovery/#album-key-escrow)) and drives a clean epoch.
 

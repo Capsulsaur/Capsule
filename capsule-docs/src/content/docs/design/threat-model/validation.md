@@ -173,7 +173,7 @@ A client runs these before it applies any received data. Skipping one makes a cl
 C1. `verify_asset` ([](/design/cryptography/keys/#write-authorization)) runs on every asset manifest, and a failure
 quarantines the asset. This includes that the epoch is one the album's authority attests.
 
-C2 (planned #0). No client check compares a self-asserted time with a device's enrolment or revocation. Today
+C2 (planned #1533). No client check compares a self-asserted time with a device's enrolment or revocation. Today
 `verify_asset` and `verify_derivative` both compare one with `added_at`. That proves nothing, since the signer picks the
 time, and it refuses an honest record from a device whose clock runs behind.
 
@@ -195,15 +195,15 @@ C8 (planned #1369). Discarding the only copy of irreplaceable bytes requires eve
 [](/design/transfer/durability/#verify-before-destroy). A delete the user asks for is not gated. Today the deep verdict
 is not required.
 
-C9 (planned #0). The client keeps a high-water mark of each user's `directory_version`, and refuses and shows a
+C9 (planned #1580). The client keeps a high-water mark of each user's `directory_version`, and refuses and shows a
 regression. Peering keeps one; the other paths that read a directory do not.
 
-C10 (planned #0). An OR-set remove of an unobserved `add_id` is refused. The operation refuses it; a merge of another
+C10 (planned #1606). An OR-set remove of an unobserved `add_id` is refused. The operation refuses it; a merge of another
 replica's set does not.
 
 C11. `revoke_all_sessions` is acted on only with a proof signed by the User IK over a challenge this server issued.
 
-C12 (planned #0). Bytes of remote origin are decoded only in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)).
+C12 (planned #1605). Bytes of remote origin are decoded only in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)).
 Until a platform has one, guest drops are decoded only by the memory-safe core codecs, and other remote bytes in
 process.
 

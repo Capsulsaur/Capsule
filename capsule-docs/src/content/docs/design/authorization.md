@@ -65,7 +65,7 @@ O1. A client accepts an operation only if `verify_asset` accepts it: signed with
 
 O2. An asset's operations are totally ordered by their position on its chain. A writer can extend the chain only at its head, and the server enforces that inside the write's critical section (invariant 17 of [](/design/threat-model/validation/)).
 
-O3 (planned #0). Every merge that needs an order reads chain position and no self-asserted time. Metadata registers merge by time and author today. The merge rule that replaces this is not decided, because its convergence has not been argued.
+O3 (planned #1534). Every merge that needs an order reads chain position and no self-asserted time. Metadata registers merge by time and author today. The merge rule that replaces this is not decided, because its convergence has not been argued.
 
 O4. An edit made offline against an old head is refused as a fork and signed again on the new head. A writer whose clock says 2099 gains no position it did not append.
 
@@ -103,7 +103,7 @@ D2. The retention window is signed into the delete manifest, so a server can nei
 
 D3. A restore inside the window is itself a signed, audited manifest. The server refuses one that arrives after it.
 
-D4 (planned #0). Only the creating account or the owner shortens a window. A delete of another account's asset carries at least the album's default retention. A shorter one is valid only under a device of the creator or the owner, and both clients and the server refuse any other.
+D4 (planned #1578). Only the creating account or the owner shortens a window. A delete of another account's asset carries at least the album's default retention. A shorter one is valid only under a device of the creator or the owner, and both clients and the server refuse any other.
 
 :::
 

@@ -138,7 +138,7 @@ T5 (planned #1455). Placing a hold lists every other asset that references the b
 
 ## Appeals
 
-:::rules[Appeals]{complete planned="#0"}
+:::rules[Appeals]{complete planned="#1612"}
 
 A1. An appeal is authenticated by proof of the master key and not by a session, since the session may be what is disputed. It lands in the operator's queue.
 

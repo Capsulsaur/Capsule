@@ -88,7 +88,7 @@ O1. A rejected manifest is quarantined with its reason and shown. It is never de
 
 O2. A manifest of a later schema is held verbatim until the client is updated, and nothing in it is relied on.
 
-O3 (planned #0). A pending asset whose key does not arrive within a timeout is shown to the user. Pending assets are held today with no timeout.
+O3 (planned #1586). A pending asset whose key does not arrive within a timeout is shown to the user. Pending assets are held today with no timeout.
 
 :::
 

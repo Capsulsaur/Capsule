@@ -79,7 +79,7 @@ D2. A derivation that keys an AEAD has a salt unique to what it seals: the objec
 
 D3. The master key never keys an AEAD directly. Each kind of secret it seals has its own subkey. The kind and the id of the owner, device, album or link are also the associated data, so a seal opens only as its own kind and for its own id.
 
-D4 (planned #0). Every label in use is in one registry that a test checks for duplicates. Labels outside the list below are declared beside their use, and the present test compares five.
+D4 (planned #1535). Every label in use is in one registry that a test checks for duplicates. Labels outside the list below are declared beside their use, and the present test compares five.
 
 :::
 

@@ -136,7 +136,7 @@ H4. A session the caller may not read is the same `404` as one that never existe
 
 H5. Every reachable failure is a typed rejection, logged with the upload id and code.
 
-H6 (planned #0). A panic in a handler is caught at the router and answered `500` without state. Today the router installs no recovery and the connection dies.
+H6 (planned #1601). A panic in a handler is caught at the router and answered `500` without state. Today the router installs no recovery and the connection dies.
 
 :::
 
@@ -179,7 +179,7 @@ S2. `FailedProcessing` removes the staged bytes and the reservation and keeps th
 
 L1. An unfinished session survives at least 1 hour after its last accepted chunk and none outlives 24 hours. Both are advertised as seconds remaining, never as instants.
 
-L2 (planned #0). Between the two, the server may discard sessions under pressure, least recently progressed first. The discard exists; nothing calls it.
+L2 (planned #1601). Between the two, the server may discard sessions under pressure, least recently progressed first. The discard exists; nothing calls it.
 
 L3. Discarded, expired and never-existent sessions are one `404 error.upload.session_not_found`. The client re-creates the session and restarts that blob.
 
@@ -337,7 +337,7 @@ X2 (planned #1467). Below the free-space reserve, creation and chunks are refuse
 
 X3 (planned #1368). A failed flush is `500 error.upload.storage_failed`, and the session moves to `FailedProcessing` ([](/design/transfer/#f1)).
 
-X4 (planned #0). A request refused because it arrived in early data is `425 error.request.too_early` ([](/design/networking/#http-transport)). The code does not exist.
+X4 (planned #1543). A request refused because it arrived in early data is `425 error.request.too_early` ([](/design/networking/#http-transport)). The code does not exist.
 
 :::
 

@@ -87,11 +87,11 @@ K5 (planned #1407). A deep pass re-hashes blobs under a byte budget and resumes 
 
 K6 (planned #1370). A blob that fails its re-hash, or cannot be read, is quarantined and recorded lost, the one finding the scrub acts on. Today it is reported. An address already lost is reported with its age.
 
-K7 (planned #0). The re-hash reads past the page cache, so it checks the disk rather than memory.
+K7 (planned #1598). The re-hash reads past the page cache, so it checks the disk rather than memory.
 
 K8. Debris and everything in quarantine are listed.
 
-K9 (planned #0). The quarantine's count, bytes and oldest entry are reported on every run.
+K9 (planned #1598). The quarantine's count, bytes and oldest entry are reported on every run.
 
 K10. Every account's stored pulled quota total equals what its subscriptions derive. A drift is reported here and repaired by `rebuild --apply`.
 
@@ -105,7 +105,7 @@ K11. Findings are logged structured, and a non-zero count is the exit signal.
 
 G1. Every table and directory that grows with traffic has a stated bound, in the page that owns the data.
 
-G2 (planned #0). Rows that only answer a replayed lifecycle write (`applied_manifests`) are kept 30 days, and an older replay is answered from the chain. Nothing sweeps them today.
+G2 (planned #1598). Rows that only answer a replayed lifecycle write (`applied_manifests`) are kept 30 days, and an older replay is answered from the chain. Nothing sweeps them today.
 
 :::
 

@@ -134,7 +134,7 @@ R2. An AMK already held is never overwritten by a later merge of key material.
 
 R3 (planned #1359). Adding or removing a member, changing a role, and adding or removing a device each open a new epoch.
 
-R4 (planned #0). An album also rotates on a schedule, 30 days by default.
+R4 (planned #1585). An album also rotates on a schedule, 30 days by default.
 
 :::
 

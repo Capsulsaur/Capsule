@@ -75,7 +75,7 @@ W3 (planned #1297). Releasing a device-owned original to reclaim space ([](/desi
 
 W4. Releasing an original handed to a delegate ([](/design/peering/#delegation)). The origin fetches the receipt from the server itself, never from the delegate.
 
-W5 (planned #0). Discarding irreplaceable working state tied to a write, such as the pre-edit copy across a `replace`. No code path consults the gate for it.
+W5 (planned #1603). Discarding irreplaceable working state tied to a write, such as the pre-edit copy across a `replace`. No code path consults the gate for it.
 
 W6. The gate does not apply to a deliberate delete, which the retention window governs, to rebuildable derivative cache, or to re-fetchable server-origin blobs. The SQLite catalog is not rebuildable cache and is never evicted as one ([](/design/versioning/#client-catalog-migration)).
 
@@ -101,7 +101,7 @@ E6. `deep` is absent when no scan ran, which a client distinguishes from `intact
 
 E7 (planned #1442). A deep check spends the account's budget by bytes re-read ([](/design/authorization/#rate-limits)). Today it counts requests.
 
-E8 (planned #0). A deep re-read drops the file's cached pages first, so it checks the disk rather than memory.
+E8 (planned #1598). A deep re-read drops the file's cached pages first, so it checks the disk rather than memory.
 
 E9 (planned #1370). A `corrupt` result quarantines the blob and records the loss before the server answers, so the same response already reports it not stored. Today `corrupt` does not make an asset non-durable.
 
@@ -129,7 +129,7 @@ R6. The attestation key history is append-only, so old receipts verify forever. 
 
 R7 (planned #1376). A pin is extended only by a key that an already pinned key signs. Today any added key is accepted, so whoever can alter the published record can forge receipts that satisfy the gate.
 
-R8 (planned #0). The owner ledger holds the only copy of a receipt's bytes; PostgreSQL drops its own once the ledger entry is durable, and boot and the scrub append what the ledger lacks ([](/design/filesystem/ledger/)).
+R8 (planned #1602). The owner ledger holds the only copy of a receipt's bytes; PostgreSQL drops its own once the ledger entry is durable, and boot and the scrub append what the ledger lacks ([](/design/filesystem/ledger/)).
 
 R9. Receipts are fetched for a session, or durably for an asset by its owner alone; anyone else gets the unknown-asset `404`.
 

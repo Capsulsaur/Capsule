@@ -88,7 +88,7 @@ C6. A client resyncs only to an epoch above the one it persisted. The number is 
 
 C7. Across a resync the client keeps each asset's chain head. An entry that is that head is a no-op, one that descends from it applies, and anything else is kept as held, shown and re-announced, deletions included ([](/design/filesystem/ledger/#sync-epoch-and-client-re-announce)). A purge ends an asset already deleted here and takes back nothing else.
 
-C8 (planned #0). C6 and C7 hold in every client. Today the Rust sync state and the CLI do; the native bindings' `sync_pull` and the web client do not.
+C8 (planned #1604). C6 and C7 hold in every client. Today the Rust sync state and the CLI do; the native bindings' `sync_pull` and the web client do not.
 
 C9. Every record is verified with `verify_asset` over the bytes as received. Bytes that are not a record are quarantined, never guessed at.
 

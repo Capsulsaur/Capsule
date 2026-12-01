@@ -205,14 +205,14 @@ the map's shape changes. Catalog, CLI database and migrations stand alone.
 
 :::rules[Versions]{open="rows for the schemes under Gaps"}
 
-V1 (planned #0). The OpenAPI document's `info.version` is the protocol date, since the document is the contract.
+V1 (planned #1609). The OpenAPI document's `info.version` is the protocol date, since the document is the contract.
 
-V2 (planned #0). A verifier refuses an unknown receipt version and keeps the bytes.
+V2 (planned #1609). A verifier refuses an unknown receipt version and keeps the bytes.
 
-V3 (planned #0). Store build numbers come from the release workflow's run number and attempt, so a rebuild never
+V3 (planned #1609). Store build numbers come from the release workflow's run number and attempt, so a rebuild never
 repeats one.
 
-V4 (planned #0). A test fails when a version constant has no row here, or a row names a constant that does not exist.
+V4 (planned #1536). A test fails when a version constant has no row here, or a row names a constant that does not exist.
 
 V5. No value is reused or edited, and a patch never changes bytes: one that does is a new version.
 

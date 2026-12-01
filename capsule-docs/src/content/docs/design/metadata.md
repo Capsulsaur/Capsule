@@ -142,7 +142,7 @@ S2 (planned #1503). `regions`, `media_subtype`, `original_filename`, `capture_se
 `sensitivity_ai` are additive keys, added without a schema bump: an older reader keeps each verbatim. Unknown keys are
 preserved verbatim at every depth, inside a known value as at the top level, re-signed with it, and never acted on.
 
-S3 (planned #0). `sensitivity_ai` holds the sensitive-content flag ([](/design/ai/#sensitive-content)). The AI writes
+S3 (planned #1606). `sensitivity_ai` holds the sensitive-content flag ([](/design/ai/#sensitive-content)). The AI writes
 it. A user can only dismiss it, writing `flagged: false` under the same model id and version. It merges as a register
 ([](#l2)).
 
@@ -752,7 +752,7 @@ P1. `provenance_chain_hash` references the prior chain head, never the write tha
 P2. A sidecar's `provenance_chain_hash` equals the sealing manifest's `prior_provenance_hash`, and both are absent on
 `create`.
 
-P3 (planned #0). Every reader compares the two before it applies a sidecar, and quarantines a divergence. A writer that
+P3 (planned #1607). Every reader compares the two before it applies a sidecar, and quarantines a divergence. A writer that
 sets the field is not enough. No reader does this yet ([](/design/threat-model/risks/#r13)).
 
 :::
@@ -791,7 +791,7 @@ leave:
 
 :::rules[Crossing a boundary]{complete}
 
-X1 (planned #0, #1382). When an asset crosses a trust boundary (a share link, a plaintext export or an external backup handed off, or a
+X1 (planned #1606, #1382). When an asset crosses a trust boundary (a share link, a plaintext export or an external backup handed off, or a
 federated peer outside the owner's home server), the fields the privacy table lists are stripped unless the user opts in
 for that one export. A share link does this today. A federated pull does not, and plaintext export is not built.
 
@@ -813,14 +813,14 @@ makes the argument and says where it does not hold yet.
 
 L1. Tags are OR-sets, and each add has an id of its own ([](/design/metadata/merge/#add-ids)).
 
-L2 (planned #0). Every field typed `Lww` ([](#lww)) is a last-writer-wins register. Which of two writes is the last is
+L2 (planned #1534). Every field typed `Lww` ([](#lww)) is a last-writer-wins register. Which of two writes is the last is
 not decided ([](/design/metadata/merge/#register-order)). Today it is the one with the later `ts`, and the larger device
 id on a tie.
 
-L3 (planned #0). A writer extends an asset's chain only at its head, and a write made against an old head is re-signed on
+L3 (planned #1534). A writer extends an asset's chain only at its head, and a write made against an old head is re-signed on
 the new one before it is accepted. The server refuses the stale write; no client re-signs it yet.
 
-L4 (planned #0). A register's `ts` and `by` record who wrote it and when they said they did, and are audit-only: no merge
+L4 (planned #1534). A register's `ts` and `by` record who wrote it and when they said they did, and are audit-only: no merge
 compares them. Today the merge does.
 
 L5. `stack_membership` admits a stamped `None`, so joining, moving and leaving are each one register write.
@@ -869,7 +869,7 @@ which is not built. Its envelope, key and merge are [](/design/metadata/settings
 
 :::rules[Grouping]{complete}
 
-F1 (planned #0). Every grouping operation, manual or AI, is idempotent and independent of order. A region map merges as
+F1 (planned #1534). Every grouping operation, manual or AI, is idempotent and independent of order. A region map merges as
 a semilattice: a delete is final, and live writes keep the later shape and the union of labels. The other structures,
 and which of them hold today, are in [](/design/metadata/merge/#grouping).
 

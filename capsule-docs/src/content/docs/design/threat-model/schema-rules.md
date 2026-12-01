@@ -31,7 +31,7 @@ There are three layers, and a fourth would need its own row here:
 
 :::rules[Layers]{complete}
 
-E1 (planned #0). A request body with a field its schema does not declare is refused. Most operations do; eight JSON
+E1 (planned #1606). A request body with a field its schema does not declare is refused. Most operations do; eight JSON
 bodies, sign-in and token refresh among them, accept an unknown field and ignore it.
 
 E2. A request or record that names a `crypto_suite_id` or `sidecar_schema` the receiver does not implement is refused.
@@ -41,7 +41,7 @@ E3. A response body with an unknown field is read as if the field were absent.
 E4 (planned #1503). A signed record's unknown keys are kept verbatim at every depth, inside a known value as at the top
 level. Nested keys of a sidecar are dropped today, and those of `gps_capture` are refused.
 
-E5 (planned #0). Every variable-length field has a maximum its owner page declares, and a longer one is refused. Some
+E5 (planned #1606). Every variable-length field has a maximum its owner page declares, and a longer one is refused. Some
 bounds are enforced today; the caption's is documented and not enforced.
 
 :::
@@ -70,7 +70,7 @@ The value sets live with their owners: actions in [](/design/authorization/#the-
 
 :::rules[Timestamps]{complete}
 
-T1 (planned #0, #1483). A `timestamp` or `ts` field is RFC 3339, asserted by its writer and kept for audit only. It
+T1 (planned #1533, #1483). A `timestamp` or `ts` field is RFC 3339, asserted by its writer and kept for audit only. It
 authorizes nothing and orders nothing. Today the server and the client both compare one with a device's enrolment time,
 and registers order by one.
 
@@ -93,12 +93,12 @@ F2. Signs for an epoch whose write-tier key it lacks ([](/design/cryptography/ke
 
 F3. Overwrites or truncates a provenance chain ([](/design/cryptography/provenance/#chained-append-only-structure)).
 
-F4 (planned #0). Removes an OR-set `add_id` it never observed ([](/design/metadata/#add-id-binding)).
+F4 (planned #1606). Removes an OR-set `add_id` it never observed ([](/design/metadata/#add-id-binding)).
 
 F5 (planned #1503). Strips an unknown key, or a caption's `superseded` log, when it writes back
 ([](/design/metadata/#collaborative-metadata)).
 
-F6 (planned #0). Orders a merge or authorizes a write by a self-asserted `ts` or `timestamp`
+F6 (planned #1534). Orders a merge or authorizes a write by a self-asserted `ts` or `timestamp`
 ([](/design/metadata/#collaborative-metadata)).
 
 F7. Promotes an AI tag to a user tag except by a signed operation ([](/design/metadata/#tag-provenance-and-namespacing)).
@@ -109,12 +109,12 @@ F8. Sends `revoke_all_sessions` without a proof signed by the User IK
 F9. Retries a `426` unchanged, a `409` outside the recovery its code names, or a `429` before its `Retry-After`
 ([](/design/transfer/upload/#idempotency-and-resumption)).
 
-F10 (planned #0). Hashes, seals, derives a key or encodes a signed record with its own implementation instead of the
+F10 (planned #1605). Hashes, seals, derives a key or encodes a signed record with its own implementation instead of the
 shared core ([](/design/threat-model/risks/#l1)). The Swift import hashes with its own.
 
 F11 (planned #1461). Sizes an allocation from a length a server or peer states ([](/design/networking/#http-transport)).
 
-F12 (planned #0). Decodes bytes of remote origin outside the sandbox ([](/design/clients/#sandboxed-decoder)). No v1
+F12 (planned #1605). Decodes bytes of remote origin outside the sandbox ([](/design/clients/#sandboxed-decoder)). No v1
 client has a sandbox.
 
 :::

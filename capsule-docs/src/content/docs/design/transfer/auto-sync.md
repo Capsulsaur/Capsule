@@ -69,7 +69,7 @@ B6. Each platform uses its own scheduler with explicit network and power constra
 
 :::rules[Telling the user]{open="delivery and snoozing are the notifications page's"}
 
-N1 (planned #0). After two weeks without a completed sync while changes remain, the client offers a one-tap sync that ignores the connection criteria with consent, and signs in again if the session lapsed.
+N1 (planned #1604). After two weeks without a completed sync while changes remain, the client offers a one-tap sync that ignores the connection criteria with consent, and signs in again if the session lapsed.
 
 N2. This is the `sync_stale` alert class, pre-armed so it fires on a device the operating system never schedules ([](/design/notifications/#the-pre-arm-rule)).
 

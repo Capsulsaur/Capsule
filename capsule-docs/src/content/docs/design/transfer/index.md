@@ -113,11 +113,11 @@ F1 (planned #1368). An `fsync` error on a staged range fails the whole session w
 
 F2 (planned #1368). An error while committing a blob or syncing its directory fails finalization and writes no index row. A later commit of the same address replaces whatever the rename left with freshly verified bytes.
 
-F3 (planned #0). An `fsync` error on an owner-ledger append seals the segment: the process appends nothing more to it and refuses the owner's writes until a restart re-verifies the tail against its anchor. Today the append is cut back and the next one proceeds.
+F3 (planned #1592). An `fsync` error on an owner-ledger append seals the segment: the process appends nothing more to it and refuses the owner's writes until a restart re-verifies the tail against its anchor. Today the append is cut back and the next one proceeds.
 
-F4 (planned #0). Any of F1 to F3 marks the blob root degraded: new sessions answer `503 error.upload.unavailable`, sessions in flight fail at their next write, reads continue, and only a restart clears the mark.
+F4 (planned #1543). Any of F1 to F3 marks the blob root degraded: new sessions answer `503 error.upload.unavailable`, sessions in flight fail at their next write, reads continue, and only a restart clears the mark.
 
-F5 (planned #0). A client deletes a download or bundle file whose flush failed, retries the transfer from the start once, and shows a second failure as a local storage fault. Today a flush error keeps the partial for the next attempt.
+F5 (planned #1593). A client deletes a download or bundle file whose flush failed, retries the transfer from the start once, and shows a second failure as a local storage fault. Today a flush error keeps the partial for the next attempt.
 
 :::
 
@@ -151,7 +151,7 @@ Rotted or lost bytes are found by a deep verify, the scrub, a failed read, or th
 
 F14. A committed row that names a missing blob is reported and never deleted to hide it.
 
-F15 (planned #0). A client original that fails validation is re-fetched from the server if the server holds it, and shown to the user if not.
+F15 (planned #1595). A client original that fails validation is re-fetched from the server if the server holds it, and shown to the user if not.
 
 :::
 

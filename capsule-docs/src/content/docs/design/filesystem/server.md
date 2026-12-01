@@ -74,7 +74,7 @@ Q2 (planned #1370). A blob that fails its re-hash or cannot be read is quarantin
 
 Q3 (planned #1370). A quarantined blob whose address has been repaired is deleted 30 days after the repair.
 
-Q4 (planned #0). Everything else stays until an operator deletes it with a command that lists first and removes nothing without `--apply`. The server never decides that unrepaired bytes are worthless.
+Q4 (planned #1598). Everything else stays until an operator deletes it with a command that lists first and removes nothing without `--apply`. The server never decides that unrepaired bytes are worthless.
 
 :::
 
@@ -104,7 +104,7 @@ FC3. Advisory file locks shared by every process and host that writes the tree.
 
 FC4. Positional reads and writes at arbitrary offsets of an existing file.
 
-FC5 (planned #0). At boot `serve` refuses a filesystem type known to break this, a probe file that does not rename atomically, and a second descriptor that can take a lock the first holds. Nothing checks today, and firmware that lies about flushes can never be detected from inside.
+FC5 (planned #1599). At boot `serve` refuses a filesystem type known to break this, a probe file that does not rename atomically, and a second descriptor that can take a lock the first holds. Nothing checks today, and firmware that lies about flushes can never be detected from inside.
 
 :::
 
@@ -142,7 +142,7 @@ The index holds ids of asset, owner, album and uploader; each blob's hash, role 
 
 P1. No plaintext capture date, dimension, EXIF field, tag or file name reaches the server. They live in the encrypted metadata blob ([](/design/cryptography/encryption/#metadata-encryption)).
 
-P2 (planned #0). Every content address is stored as 32 raw bytes with a length check. Today blob addresses are hex text.
+P2 (planned #1600). Every content address is stored as 32 raw bytes with a length check. Today blob addresses are hex text.
 
 P3 (planned #1477). The owner record carries the default album's id beside the sealed identity ([](/design/organization/#the-default-album)). It is discovery only; a write still needs the album's write capability.
 

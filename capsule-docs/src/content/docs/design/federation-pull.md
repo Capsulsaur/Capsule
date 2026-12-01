@@ -59,7 +59,7 @@ V4. A manifest the asset has already moved past, and a second create, are refuse
 
 V5. An asset's epoch never regresses along its chain. A record that binds no metadata blob cannot replace or roll back the one the asset holds.
 
-V6 (planned #0). Assets from a server the user has not trusted are not loaded without explicit consent. A client decodes them only in the [sandboxed decoder](/design/clients/#sandboxed-decoder).
+V6 (planned #1611). Assets from a server the user has not trusted are not loaded without explicit consent. A client decodes them only in the [sandboxed decoder](/design/clients/#sandboxed-decoder).
 
 V7. The server never decodes media.
 
@@ -117,7 +117,7 @@ H3. A hint brings a pull no closer than 1 minute after the last, never shortens 
 
 H4. A verified and admitted hint gets one answer whether it moved a job, found it due, named a job this server does not hold or came from a peer on probation, and the store does the same work for each.
 
-H5 (planned #0). A home server sends a hint when an album with remote subscribers changes.
+H5 (planned #1611). A home server sends a hint when an album with remote subscribers changes.
 
 :::
 
@@ -141,7 +141,7 @@ F3. Every refusal is also logged with the peer, album and hash, and counted agai
 
 F4. An unreachable peer never removes an index entry. The job stays and is retried.
 
-F5 (planned #0). The asset is shown as unavailable, and after 30 days of failed pulls, by default, the album is marked degraded. Recovery validates everything again and clears it.
+F5 (planned #1611). The asset is shown as unavailable, and after 30 days of failed pulls, by default, the album is marked degraded. Recovery validates everything again and clears it.
 
 :::
 

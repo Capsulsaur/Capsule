@@ -61,9 +61,9 @@ SR3. Decoded previews, caches and temporary files stay inside the app's private 
 
 NFR1. Gallery read paths attempt no network I/O. They live in a crate whose dependency graph has no network client, which a test asserts.
 
-NFR2 (planned #0). An end-to-end case runs import, browse, search, organize and export in airplane mode on a library that never enrolled.
+NFR2 (planned #1613). An end-to-end case runs import, browse, search, organize and export in airplane mode on a library that never enrolled.
 
-NFR3 (planned #0). An offline cold start takes the online code path, with no blocking connectivity probe.
+NFR3 (planned #1613). An offline cold start takes the online code path, with no blocking connectivity probe.
 
 NFR4 (planned #1487). Every input responds within one frame and a local edit applies within 100 ms ([](/design/clients/#responsiveness)).
 

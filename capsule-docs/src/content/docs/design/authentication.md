@@ -100,11 +100,11 @@ T1. No session, refresh token or cohort record exists until the challenge is com
 
 T2. A login challenge lives 5 minutes, and a factor removed elsewhere invalidates it.
 
-T3 (planned #0). A challenge is spent by the session it opens, and no later code reopens it. Today only the code is spent, and success clears the attempt budget, so the same challenge accepts a later code and opens another session.
+T3 (planned #1577). A challenge is spent by the session it opens, and no later code reopens it. Today only the code is spent, and success clears the attempt budget, so the same challenge accepts a later code and opens another session.
 
 T4. Verifying a login is charged per challenge before the code is checked, whatever the outcome.
 
-T5 (planned #0). Verifying an enrolment and disabling a factor are charged too, and all three routes are charged per account as well. The first bounds one ceremony and the second bounds minting fresh challenges. A stranger cannot spend the account budget, because each route needs the password or a session first.
+T5 (planned #1577). Verifying an enrolment and disabling a factor are charged too, and all three routes are charged per account as well. The first bounds one ceremony and the second bounds minting fresh challenges. A stranger cannot spend the account budget, because each route needs the password or a session first.
 
 T6. Enrolment gates nothing until a code confirms it. It is refused over a confirmed factor and replaces a pending one.
 
@@ -170,7 +170,7 @@ D1. Every `.well-known/capsule/*` path is public, takes no credential and never 
 
 D2. Reading another account's device directory requires a session. A federation capability opens only the federated reads ([](/design/federation/#federation-capabilities)).
 
-D3 (planned #0). Anonymous WebFinger returns only what the user opted into, by default nothing, limited to handle and display name. It never returns keys, devices or album hints.
+D3 (planned #1612). Anonymous WebFinger returns only what the user opted into, by default nothing, limited to handle and display name. It never returns keys, devices or album hints.
 
 :::
 
@@ -186,7 +186,7 @@ D3 (planned #0). Anonymous WebFinger returns only what the user opted into, by d
 
 Moving an account between servers is work for after v1. The identity key is already independent of any server, and only the handle is bound to a host. There is no DID system.
 
-:::rules[Moving an account]{complete planned="#0"}
+:::rules[Moving an account]{complete planned="#1612"}
 
 M1. The new server registers the account under the same identity key, so the key hierarchy does not change.
 

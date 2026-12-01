@@ -47,7 +47,7 @@ H1. The hash is SHA-256 over the canonical CBOR array of a versioned label, the 
 
 H2. The account id is part of the input, so one device under two accounts yields unlinkable hashes.
 
-H3 (planned #0). The iOS, Android and Windows readers exist and follow the table.
+H3 (planned #1612). The iOS, Android and Windows readers exist and follow the table.
 
 :::
 

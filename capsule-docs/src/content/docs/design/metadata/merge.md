@@ -60,7 +60,7 @@ sidecar.
 O2. After a restart the counter starts one past the highest the device's own signed sidecars show, removed adds
 included. It starts at zero only when none bears the device id, which in practice means a new device id.
 
-O3 (planned #0). A remove names an add id the receiver has observed. One that does not is refused, and is not a no-op.
+O3 (planned #1606). A remove names an add id the receiver has observed. One that does not is refused, and is not a no-op.
 The operation refuses it; merging another replica's set takes the union of its removes without that check.
 
 :::
@@ -87,7 +87,7 @@ L2 to L4 of [](/design/metadata/#collaborative-metadata) stay planned and the co
 
 :::rules[Registers, whatever the order]{complete}
 
-R1 (planned #0). No merge depends on a self-asserted time: a far-future `ts` wins nothing.
+R1 (planned #1534). No merge depends on a self-asserted time: a far-future `ts` wins nothing.
 
 R2. The value a concurrent caption edit displaces is kept in the `superseded` log of the caption, at most 16 of them,
 so a client can offer it back.
@@ -106,7 +106,7 @@ A sealed operation is smaller than a sealed document, and shows the server less 
 operations and reconciles them into the sidecar, which stays the source of truth. Today a `metadata-update` carries the
 whole re-sealed sidecar, and the library merges the records of an album, a stack and a group, not two sidecars.
 
-:::rules[How operations travel]{open="the operation's own encoding" planned="#0"}
+:::rules[How operations travel]{open="the operation's own encoding" planned="#1606"}
 
 T1. Operations are encrypted and sent, not state. Applying them is commutative and associative, so arrival order and
 stale replays do not matter.

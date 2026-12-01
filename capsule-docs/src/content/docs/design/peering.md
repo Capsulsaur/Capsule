@@ -51,7 +51,7 @@ D2. An advertisement never names a user or device. It is an opaque instance name
 
 D3. Handshakes are limited per full source address, in a table of bounded size. A new source that finds the table full evicts the least recently active one and is never refused. A prefix would be the wrong key, because every IPv6 host on a link shares one. A host with more addresses than the table holds can reset budgets, but it gets a fresh budget with every address anyway.
 
-D4 (planned #0). Devices advertise and browse over mDNS. A device stops on a network the platform reports as public or captive, and the user can turn it off per network. No answer means a silent return to ordinary sync.
+D4 (planned #1545). Devices advertise and browse over mDNS. A device stops on a network the platform reports as public or captive, and the user can turn it off per network. No answer means a silent return to ordinary sync.
 
 :::
 
@@ -114,7 +114,7 @@ W6. An offer page is a 12-byte header, the cursor as 64 bits and the count as 32
 
 W7. A read or write after the handshake is bounded at 30 seconds. A listing is awaited 10 minutes longer, because it may have to be cut and sealed first. A ranged answer must arrive within the bound plus its length at 64 KiB/s. While an offered hand-off is unacknowledged, the serving side waits the bound plus the largest hand-off's length at 1 MiB/s.
 
-W8 (planned #0). For every version a build speaks, byte-exact fixtures of each hello, message, offer page and data frame, made from fixed keys and a fixed exporter, decode and encode to the same bytes, and a change that alters one without a new version fails the build.
+W8 (planned #1544). For every version a build speaks, byte-exact fixtures of each hello, message, offer page and data frame, made from fixed keys and a fixed exporter, decode and encode to the same bytes, and a change that alters one without a new version fails the build.
 
 W9. A refusal has a stable name. A receiver treats one it does not know as a refusal it cannot act on.
 

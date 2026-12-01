@@ -39,7 +39,7 @@ A1. An assertion carries the group's id, its name and hints about where sibling 
 
 A2. It is sealed under the album's key, so no server can read it. Unknown keys are kept and stay under the signature.
 
-A3 (planned #0). The assertion is signed by the contributor's device key. Today the code signs and verifies with the identity key, although its comments say device.
+A3 (planned #1591). The assertion is signed by the contributor's device key. Today the code signs and verifies with the identity key, although its comments say device.
 
 A4 (planned #1516). A reader verifies the signature both when it opens the operation and when it merges the assertion, under the author's key resolved from the directory, and refuses one that is absent or invalid. Whoever emits a merged assertion signs it again.
 

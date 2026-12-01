@@ -40,9 +40,9 @@ A1. A signed artifact is staged beside its target, flushed and renamed. All of a
 
 A2. An imported original is copied, hashed in its staged copy and renamed only if it matches the signed digest. It is never a hard link to its source.
 
-A3 (planned #0). An asset's files commit as one bundle: a rewrite stages the version it displaces, and any failure rolls the completed renames back. Today an edit interrupted between renames leaves a new sidecar beside an old chain.
+A3 (planned #1596). An asset's files commit as one bundle: a rewrite stages the version it displaces, and any failure rolls the completed renames back. Today an edit interrupted between renames leaves a new sidecar beside an old chain.
 
-A4 (planned #0). A stack edit commits every sidecar and chain it touches as one batch, or none.
+A4 (planned #1596). A stack edit commits every sidecar and chain it touches as one batch, or none.
 
 A5. An asset's index rows are written after its files are durable, in one transaction. A bulk import commits them in bounded batches, each asset a savepoint, and a batch commits before any source is released.
 
@@ -70,7 +70,7 @@ L1. Opening refuses a library whose version is missing or whose catalog is newer
 
 L2. A sidecar that does not decode as the signed shape is reported and skipped, never indexed and never touched. A sidecar with no chain is listed as unanchored and left.
 
-L3 (planned #0). At startup every original has a sidecar and chain, every sidecar parses, names its own file, and carries a valid signature from a directory device, every chain walks from `create` to head, and every cache entry refers to a known asset. A break is surfaced, never skipped. Date-bucket drift after a capture-date correction is expected and not a fault.
+L3 (planned #1595). At startup every original has a sidecar and chain, every sidecar parses, names its own file, and carries a valid signature from a directory device, every chain walks from `create` to head, and every cache entry refers to a known asset. A break is surfaced, never skipped. Date-bucket drift after a capture-date correction is expected and not a fault.
 
 :::
 
@@ -78,9 +78,9 @@ L3 (planned #0). At startup every original has a sidecar and chain, every sideca
 
 :::rules[Content]{complete}
 
-C1 (planned #0). Each local original is re-hashed against the plaintext digest its signed sidecar names. Nothing else detects silent rot of an original.
+C1 (planned #1595). Each local original is re-hashed against the plaintext digest its signed sidecar names. Nothing else detects silent rot of an original.
 
-C2 (planned #0). This never runs at startup. It runs idle, on power, unmetered, throttled, on a rolling cadence, or on demand.
+C2 (planned #1595). This never runs at startup. It runs idle, on power, unmetered, throttled, on a rolling cadence, or on demand.
 
 :::
 
@@ -94,15 +94,15 @@ The server's equivalent is [](/design/filesystem/operations/#integrity-scrub).
 
 R1. Irreplaceable data is never removed without the user's explicit confirmation.
 
-R2 (planned #0). A cache entry of no known asset is deleted. Stale temporary files already are ([](#s1)).
+R2 (planned #1595). A cache entry of no known asset is deleted. Stale temporary files already are ([](#s1)).
 
 R3. A bundle without a row is re-indexed from its sidecar and chain. Losing the whole index rebuilds it the same way, idempotently: rows, user tags, trash state and stacks. Index-only state is lost, so a rebuild is never a way to change schemas.
 
 R4. A sidecar without its original is expected under a metadata-only scope and is not a fault.
 
-R5 (planned #0). An original with no sidecar, a sidecar that will not parse and one whose signature fails are kept byte for byte in quarantine with the reason, and shown. The current sidecar is fetched first, and nothing is overwritten.
+R5 (planned #1595). An original with no sidecar, a sidecar that will not parse and one whose signature fails are kept byte for byte in quarantine with the reason, and shown. The current sidecar is fetched first, and nothing is overwritten.
 
-R6 (planned #0). A corrupt or missing original that the server holds is fetched again and its derivatives regenerated. If this was the only copy, that is shown loudly.
+R6 (planned #1595). A corrupt or missing original that the server holds is fetched again and its derivatives regenerated. If this was the only copy, that is shown loudly.
 
 R7. Every repair is logged.
 
@@ -112,7 +112,7 @@ R7. Every repair is logged.
 
 Two other layers remove duplicates elsewhere: the server's, over ciphertext ([](/design/filesystem/server/#content-addressing-and-deduplication)), and the import's ([](/design/transfer/upload/#deduplication-and-merge)). This one is for byte-identical originals already inside one library, whose ciphertexts differ because album keys differ.
 
-:::rules[Intra-library deduplication]{complete planned="#0"}
+:::rules[Intra-library deduplication]{complete planned="#1597"}
 
 D1. The key is the plaintext digest. It never acts on merely similar images and is not stacking ([](/design/organization/#asset-stacking)).
 

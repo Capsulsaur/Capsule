@@ -54,7 +54,7 @@ C2 (planned #1357). An address fixes the header under it, so a manifest holder c
 
 C3. The signer is the device that sealed. Under delegation the uploader is another device of the account ([](/design/peering/#delegation)). Every verifier resolves the device the manifest names, and the server requires it to be in the uploader's own directory.
 
-C4 (planned #1483, #0). No timestamp authorizes. The server judges a device by the directory in force at receipt, and a client compares no time that the signer wrote. Both do today ([](/design/cryptography/devices/#what-a-directory-says-about-a-manifest)).
+C4 (planned #1483, #1533). No timestamp authorizes. The server judges a device by the directory in force at receipt, and a client compares no time that the signer wrote. Both do today ([](/design/cryptography/devices/#what-a-directory-says-about-a-manifest)).
 
 C5. The signed `version` is judged before another field is relied on. A newer asset manifest is held verbatim, an older or malformed one is refused, and a derivative manifest of any other version is refused.
 

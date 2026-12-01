@@ -43,7 +43,7 @@ Severity is what happens if the fault exists. It says nothing about how likely t
 
 :::rules[One value, one implementation, independent evidence]{complete}
 
-L1 (planned #0). Each value is computed once. The content address, the STREAM geometry, the blob header and commitment,
+L1 (planned #1605). Each value is computed once. The content address, the STREAM geometry, the blob header and commitment,
 every key derivation and canonical CBOR are computed only by `capsule-core`, and reached from Swift, Kotlin and the
 browser through a binding. A second implementation exists only in tests, where it must be independent. The Swift
 import's hasher is the exception today.
@@ -86,11 +86,11 @@ associated data and at the offsets a reader will use, and compares the plaintext
 manifest is signed. A failure aborts the write. With the address and the deep verify, this proves the server holds bytes
 that open to the original, which no server-side check can show.
 
-T4 (planned #0). Property, fuzz and mutation tests ([](/development/testing/)): every round trip and geometry formula has
+T4 (planned #1605). Property, fuzz and mutation tests ([](/development/testing/)): every round trip and geometry formula has
 a seeded property test, every decoder and every file a client maps has a fuzz target, and the code a risk names is
 mutation-tested. Many exist; not every risk that cites T4 has its own.
 
-T5 (planned #0). Fault and interleaving tests: faults injected through the storage and clock ports (an `fsync` that
+T5 (planned #1605). Fault and interleaving tests: faults injected through the storage and clock ports (an `fsync` that
 returns `EIO`, a clock stepped either way) and forced interleavings at named points, in the server's conformance suites.
 
 :::
@@ -161,7 +161,7 @@ R4 (planned #1409). The server refuses a manifest that repeats a prior one's `(a
 
 :::rules[Mitigation]{complete}
 
-R5 (planned #0). T1 covers every label, a CI check proves that the labels in code equal the documented set, and no platform derives outside the core.
+R5 (planned #1535). T1 covers every label, a CI check proves that the labels in code equal the documented set, and no platform derives outside the core.
 
 :::
 
@@ -175,7 +175,7 @@ R5 (planned #0). T1 covers every label, a CI check proves that the labels in cod
 
 :::rules[Mitigation]{complete}
 
-R6 (planned #0). Swift takes the dedup digest from the core. Until it does, T1 pins both on one corpus (empty, one byte, 1 MiB and one either side, a sparse file of several GiB). Stored digests name their algorithm, untagged ones are re-hashed or quarantined, and a zero-length read of a source with a size is an error.
+R6 (planned #1605). Swift takes the dedup digest from the core. Until it does, T1 pins both on one corpus (empty, one byte, 1 MiB and one either side, a sparse file of several GiB). Stored digests name their algorithm, untagged ones are re-hashed or quarantined, and a zero-length read of a source with a size is an error.
 
 :::
 
@@ -189,7 +189,7 @@ R6 (planned #0). Swift takes the dedup digest from the core. Until it does, T1 p
 
 :::rules[Mitigation]{complete}
 
-R7 (planned #0, #1371). T1 covers every signed record type, the peering channel has golden fixtures, and a contract test sends the wasm-produced drop request to the real server route.
+R7 (planned #1544, #1371). T1 covers every signed record type, the peering channel has golden fixtures, and a contract test sends the wasm-produced drop request to the real server route.
 
 :::
 
@@ -259,7 +259,7 @@ R11 (planned #1366, #1367). A lock per address orders the sweep and the commit, 
 
 :::rules[Mitigation]{complete}
 
-R12 (planned #0). A far-future `ts` wins nothing (T4). How writes are then ordered is not decided: chain position needs a convergence argument first ([](/design/metadata/merge/#register-order)).
+R12 (planned #1534). A far-future `ts` wins nothing (T4). How writes are then ordered is not decided: chain position needs a convergence argument first ([](/design/metadata/merge/#register-order)).
 
 :::
 
@@ -273,7 +273,7 @@ R12 (planned #0). A far-future `ts` wins nothing (T4). How writes are then order
 
 :::rules[Mitigation]{complete}
 
-R13 (planned #0). Every reader checks that the sidecar's `provenance_chain_hash` equals the sealing manifest's prior hash, the visibility gate holds, and T4 runs over generated edit sequences.
+R13 (planned #1607). Every reader checks that the sidecar's `provenance_chain_hash` equals the sealing manifest's prior hash, the visibility gate holds, and T4 runs over generated edit sequences.
 
 :::
 
@@ -357,7 +357,7 @@ R18 (planned #1481). Deadlines are the server's, sent as durations, and T5 skews
 
 :::rules[Mitigation]{complete}
 
-R19 (planned #0). There is one negative fixture per terminal reject reason, and mutation testing covers the function: a surviving mutant fails the gate.
+R19 (planned #1605). There is one negative fixture per terminal reject reason, and mutation testing covers the function: a surviving mutant fails the gate.
 
 :::
 
@@ -371,7 +371,7 @@ R19 (planned #0). There is one negative fixture per terminal reject reason, and 
 
 :::rules[Mitigation]{complete}
 
-R20 (planned #1380, #0). The library root is excluded on each platform, and a build test asserts it.
+R20 (planned #1380, #1541). The library root is excluded on each platform, and a build test asserts it.
 
 :::
 
@@ -399,7 +399,7 @@ R21 (planned #1296). The notice period is measured in database time in the trans
 
 :::rules[Mitigation]{complete}
 
-R22 (planned #0). Processing a commit and joining by a welcome verify every new leaf's binding, and refuse the commit or the welcome when one does not verify. A test presents each with a leaf whose binding is absent, forged or for another device.
+R22 (planned #1532). Processing a commit and joining by a welcome verify every new leaf's binding, and refuse the commit or the welcome when one does not verify. A test presents each with a leaf whose binding is absent, forged or for another device.
 
 :::
 
@@ -413,7 +413,7 @@ R22 (planned #0). Processing a commit and joining by a welcome verify every new 
 
 :::rules[Mitigation]{complete}
 
-R23 (planned #0, #1490). Every primitive, its crate, whether it has been audited, its accepted advisories and what Capsule composes itself are listed in one place. Each accepted advisory names the issue that removes it. An independent review of the combiners comes before v1.
+R23 (planned #1490). Every primitive, its crate, whether it has been audited, its accepted advisories and what Capsule composes itself are listed in one place. Each accepted advisory names the issue that removes it. An independent review of the combiners comes before v1.
 
 :::
 
