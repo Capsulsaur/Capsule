@@ -1,10 +1,14 @@
-# Suspend gc and purge while a backup runs. `scrub` exits non-zero on any finding, so alert on a
+# gc and purge delete, so both ship suspended. Set `suspend: false` once the host's clock is
+# synchronized (a clock running ahead purges early) and backups work. Suspend them again while a
+# backup runs. `scrub` exits non-zero on any finding, so alert on a
 # failed Job. Each runs on the server's node, because a ReadWriteOnce volume mounts on one.
 apiVersion: batch/v1
 kind: CronJob
 metadata:
   name: capsule-gc
 spec:
+  # Deletes, so it waits for the operator: see the top of this file.
+  suspend: true
   schedule: "17 3 * * *"
   concurrencyPolicy: Forbid
   jobTemplate:
@@ -62,6 +66,8 @@ kind: CronJob
 metadata:
   name: capsule-purge
 spec:
+  # Deletes, so it waits for the operator: see the top of this file.
+  suspend: true
   schedule: "47 3 * * *"
   concurrencyPolicy: Forbid
   jobTemplate:

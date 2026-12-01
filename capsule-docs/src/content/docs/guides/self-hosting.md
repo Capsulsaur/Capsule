@@ -213,8 +213,8 @@ No image is published yet: the first is published with the first release. Until 
 
 The image is `ghcr.io/capsulsaurus/capsule-server`. Run it with a read-only root, no capabilities
 and one writable volume; the units and manifests under
-[`deploy/`](https://github.com/Capsulsaurus/Capsule/tree/master/deploy) do, for Podman Quadlet and
-Kubernetes.
+[`deploy/`](https://github.com/Capsulsaurus/Capsule/tree/master/deploy) do, for Podman 5
+Quadlet and Kubernetes.
 
 - **Tags:** `X.Y.Z` names one release and never moves. `X.Y` follows its patch releases. There is
   no `X` and no `latest`, because an upgrade across a minor release takes a migration
@@ -244,7 +244,7 @@ Kubernetes.
   follows. The migrator logs text.
 - **Stopping:** `serve` drains on `SIGTERM` for `SHUTDOWN_TIMEOUT_SECONDS` (25), then waits up to
   5 s for activity writes, so give it a stop timeout of 45 s. A signal during boot stops it at
-  once, and a second signal stops it without draining. It exits non-zero when the drain did not
+  once, and a second signal ends the drain. It exits non-zero when the drain did not
   finish. An upload cut by a stop resumes from the server's committed ranges.
 - **One replica.** Run exactly one `serve` per blob directory ([](#blob-directory)). On Kubernetes,
   use one replica with the `Recreate` update strategy: a rolling update starts the new server
@@ -252,8 +252,11 @@ Kubernetes.
 - **Migrations** run from the same image tag before `serve` starts, as a Job, an init container or
   a one-shot unit: `capsule-server-migration up` ([](#migrate-then-start)). Run one at a time:
   two concurrent runs are not serialized.
+- **Upgrades** stop the old server before the migration runs: scale the Deployment to 0, or stop the
+  unit, after taking a backup. The old server then never runs on a newer schema.
 - **Maintenance** commands run from the same image, as the same user, on the same volume, as
-  CronJobs or timers ([](#maintenance)).
+  CronJobs or timers ([](#maintenance)). The examples run `scrub` and leave `gc` and `purge` for you
+  to turn on once the clock is synchronized and backups work, because both delete.
 - **Health:** `/livez` answers a `GET` while the process serves and checks nothing else, for a
   liveness probe. `/readyz` answers `200` while PostgreSQL responds, its schema is one the binary
   serves and `BLOB_ROOT` is writable, and `503` otherwise, for a readiness probe. An evaluation is

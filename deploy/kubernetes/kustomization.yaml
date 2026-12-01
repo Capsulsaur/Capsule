@@ -7,9 +7,15 @@
 # PostgreSQL is not here: point DATABASE_URL at the one you run. Put a TLS-terminating ingress in
 # front of the Service.
 #
-# To upgrade, take a backup, set the new tag, delete the finished migration Job (a Job's image is
-# immutable), and apply again. The new server refuses to start until the Job has migrated the
-# schema, and restarts until then.
+# To upgrade, take a backup, set the new tag, and stop the old server before the schema moves:
+#
+#   kubectl -n capsule scale deployment/capsule-server --replicas=0
+#   kubectl -n capsule wait --for=delete pod -l app.kubernetes.io/name=capsule-server --timeout=2m
+#   kubectl -n capsule delete job capsule-migrate --ignore-not-found
+#   kubectl apply -k .
+#
+# The old Job goes because a Job's image is immutable. The new server refuses to start until the
+# Job has migrated the schema, and restarts until then.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: capsule

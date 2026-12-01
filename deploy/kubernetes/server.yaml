@@ -59,7 +59,7 @@ spec:
           ports:
             - name: http
               containerPort: 3000
-          # Boot re-reads staged uploads before it binds, so it may take a while.
+          # Boot pairs every staged upload with its session before it binds.
           startupProbe:
             httpGet: {path: /livez, port: http}
             periodSeconds: 5

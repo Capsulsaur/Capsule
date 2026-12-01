@@ -1,6 +1,17 @@
-# The server on Podman: guides/self-hosting.md, Container image. Copy this directory's units to
-# /etc/containers/systemd/ (or ~/.config/containers/systemd/ for a rootless user) and the timers
-# to /etc/systemd/system/, create the secrets, then start capsule-server.service:
+# The server on Podman 5.0 or newer: guides/self-hosting.md, Container image.
+#
+# Copy the units to /etc/containers/systemd/ and the timers to /etc/systemd/system/; for a rootless
+# user, to ~/.config/containers/systemd/ and ~/.config/systemd/user/, with `systemctl --user`
+# below. Create the secrets, then:
+#
+#   systemctl daemon-reload
+#   systemctl start capsule-server.service
+#   systemctl enable --now capsule-scrub.timer
+#
+# gc and purge delete, so enable capsule-gc.timer and capsule-purge.timer only once the host's
+# clock is synchronized (a clock running ahead purges early) and backups work.
+#
+# Each secret is created as:
 #
 #   printf %s "$value" | podman secret create capsule-postgres-password -
 #
