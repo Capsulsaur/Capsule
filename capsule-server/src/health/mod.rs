@@ -1,7 +1,7 @@
 //! Whether this process is able to serve: the readiness behind `GET /readyz`.
 //!
-//! Liveness needs nothing from here: a process that answers is alive, and [`crate::routes`] says
-//! so without asking. Readiness is the conjunction of the [`ReadinessCheck`]s the deployment
+//! Liveness needs nothing from here: a process that answers is alive, and [`mod@crate::routes`]
+//! says so without asking. Readiness is the conjunction of the [`ReadinessCheck`]s the deployment
 //! assembled: the database answers and holds a schema this binary serves, and the blob root is
 //! writable.
 //!
