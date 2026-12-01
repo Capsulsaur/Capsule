@@ -1,0 +1,69 @@
+# The server image: `capsule-server` and `capsule-server-migration` on distroless glibc.
+#
+# The contract is guides/self-hosting.md, Container image; the choice of base is ADR-0023. Build
+# it from the repository root with `mise run build-image`, and prove the contract on the result
+# with `mise run test-image`.
+#
+# The Debian release is named here and nowhere else. The two images must be of one release, so
+# that what the builder links is what the runtime holds; Dependabot moves their digests within a
+# release, and moving to the next release is an edit to both lines.
+
+FROM docker.io/library/rust:1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS build
+
+# The image's own toolchain. Without this, rust-toolchain.toml has rustup fetch another one, with
+# the iOS targets.
+ENV RUSTUP_TOOLCHAIN=${RUST_VERSION}
+
+# The commit being built, for `capsule-core`'s build id: the build context has no `.git`.
+ARG CAPSULE_BUILD_COMMIT=""
+ENV CAPSULE_BUILD_COMMIT=${CAPSULE_BUILD_COMMIT}
+
+WORKDIR /src
+COPY . .
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    cargo build --locked --release -p capsule-server -p capsule-server-migration \
+    && install -D -t /out/usr/local/bin \
+        target/release/capsule-server target/release/capsule-server-migration \
+    && rm -rf target \
+    && install -D -m 0644 -t /out/usr/share/doc/capsule LICENSE NOTICE \
+    # Rust's unwinder, which the base leaves out. At its own multiarch path, so the loader finds
+    # it wherever the architecture keeps it.
+    && lib="$(gcc -print-file-name=libgcc_s.so.1)" \
+    && install -D -m 0644 "$(readlink -f "$lib")" \
+        "/out/usr/lib/$(gcc -print-multiarch)/libgcc_s.so.1"
+
+FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:4006ac92504be607b70de01d1f64f38288c69fcd8faa820f6d3aed266ea32ac5
+
+# Release builds set these; an unset one is an empty label on a local build.
+ARG VERSION=""
+ARG REVISION=""
+LABEL org.opencontainers.image.title="capsule-server" \
+      org.opencontainers.image.description="The Capsule server and its schema migrator" \
+      org.opencontainers.image.source="https://github.com/Capsulsaurus/Capsule" \
+      org.opencontainers.image.documentation="https://capsule.justinchung.net/guides/self-hosting/" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${REVISION}"
+
+COPY --from=build /out/ /
+
+# Every interface, because the container's own loopback is reachable from nowhere else.
+# `BLOB_ROOT` has no default on purpose, and there is no VOLUME: without one mounted and named,
+# `serve` refuses to start instead of writing blobs into the container's own layer.
+ENV SERVER_HOST=0.0.0.0 \
+    SERVER_PORT=3000 \
+    LOG_FORMAT=json \
+    RUST_LOG=info
+
+USER 65532:65532
+EXPOSE 3000
+STOPSIGNAL SIGTERM
+
+# Kept by BuildKit, which builds the release. The OCI format has no such field, so `podman build`
+# drops it and the Quadlet unit names the same command; Kubernetes uses its own probes.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD ["/usr/local/bin/capsule-server", "healthcheck"]
+
+ENTRYPOINT ["/usr/local/bin/capsule-server"]
+CMD ["serve"]

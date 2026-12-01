@@ -219,13 +219,14 @@ contêiner abaixo impõe.
 
 ## Imagem de contêiner
 
+<!-- pre-release-only -->
+
 :::caution
-Nenhuma imagem foi publicada ainda, e as rotas `/livez` e `/readyz` e o subcomando `healthcheck`
-ainda não foram implementados. Esta seção é o contrato segundo o qual a imagem é construída.
+Nenhuma imagem foi publicada ainda; a primeira sairá com o primeiro lançamento.
 :::
 
-- **Base:** `gcr.io/distroless/cc-debian12:nonroot`, fixada por digest. Ela traz a glibc, o
-  runtime do GCC, os certificados de CA e os dados de fuso horário, e nenhum shell ou gerenciador de
+- **Base:** a menor imagem glibc do distroless sem OpenSSL (`gcr.io/distroless/base-nossl`, tag
+  `nonroot`), fixada por digest, mais `libgcc_s`. Ela não traz nenhum shell ou gerenciador de
   pacotes.
 - **Arquiteturas:** uma imagem multiarquitetura para `linux/amd64` e `linux/arm64`, cada uma
   compilada nativamente para o seu alvo glibc. As compilações não são otimizadas para uma CPU

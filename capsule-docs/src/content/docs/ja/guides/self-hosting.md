@@ -130,11 +130,13 @@ cargo build --release -p capsule-server -p capsule-server-migration
 
 ## コンテナイメージ
 
+<!-- pre-release-only -->
+
 :::caution
-イメージはまだ公開されておらず、`/livez`と`/readyz`のルートや`healthcheck`サブコマンドもまだ実装されていません。このセクションは、イメージが準拠して作られる契約です。
+イメージはまだ公開されていません。最初のイメージは最初のリリースとともに公開されます。
 :::
 
-- **ベース**：`gcr.io/distroless/cc-debian12:nonroot`を、ダイジェストで固定して使います。glibc、GCCランタイム、CA証明書、タイムゾーンデータを含み、シェルやパッケージマネージャーは含みません。
+- **ベース**：OpenSSLを含まない、distrolessの最小のglibcイメージ（`gcr.io/distroless/base-nossl`、タグ`nonroot`）をダイジェストで固定し、`libgcc_s`を加えたものです。シェルやパッケージマネージャーは含みません。
 - **アーキテクチャ**：`linux/amd64`と`linux/arm64`向けの1つのマルチアーキテクチャイメージで、それぞれのglibcターゲット向けにネイティブにビルドされます。特定のCPU向けのチューニングは行わず、ハッシュ計算では実行時にSHA-NIまたはArmv8の暗号拡張が選ばれます。
 - **内容**：同じビルドから生成された`capsule-server`（エントリーポイント、デフォルトは`serve`）と`capsule-server-migration`。
 - **ユーザー**：非root、UIDとGIDは65532。コンテナはLinuxケーパビリティを一切必要としないので、すべて削除し、`no-new-privileges`を設定してください。

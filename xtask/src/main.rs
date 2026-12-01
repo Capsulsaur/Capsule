@@ -145,6 +145,8 @@ fn set_version(root: &Path, version: &str) -> Result<()> {
         ("capsule-docs/package.json", set_package_json_version),
         ("gradle.properties", set_gradle_properties_version),
         ("capsule-swift/Project.swift", set_marketing_version),
+        ("deploy/kubernetes/kustomization.yaml", set_kustomize_tag),
+        ("deploy/quadlet/capsule-server.image", set_quadlet_tag),
     ];
     for (rel, edit) in edits {
         let path = root.join(rel);
@@ -197,6 +199,26 @@ fn set_marketing_version(input: &str, version: &str) -> Result<String> {
         r#"(?m)^(?P<pre>\s*"MARKETING_VERSION"\s*:\s*")[^"]*(?P<post>")"#,
         version,
         "MARKETING_VERSION setting",
+    )
+}
+
+/// The server image's tag in the Kubernetes example.
+fn set_kustomize_tag(input: &str, version: &str) -> Result<String> {
+    replace_value(
+        input,
+        r#"(?m)^(?P<pre>\s*newTag:\s*")[^"]*(?P<post>")"#,
+        version,
+        "newTag",
+    )
+}
+
+/// The server image's tag in the Quadlet units.
+fn set_quadlet_tag(input: &str, version: &str) -> Result<String> {
+    replace_value(
+        input,
+        r"(?m)^(?P<pre>Image=ghcr\.io/capsulsaurus/capsule-server:)\S*(?P<post>)$",
+        version,
+        "the server image tag",
     )
 }
 

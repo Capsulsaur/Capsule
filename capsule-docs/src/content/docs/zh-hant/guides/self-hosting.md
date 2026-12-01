@@ -130,11 +130,13 @@ cargo build --release -p capsule-server -p capsule-server-migration
 
 ## 容器映像檔
 
+<!-- pre-release-only -->
+
 :::caution
-目前尚未發布任何映像檔，`/livez` 與 `/readyz` 路由以及 `healthcheck` 子指令也尚未實作。本節是建置映像檔所遵循的契約。
+目前尚未發布任何映像檔；第一個映像檔將隨第一個版本發布。
 :::
 
-- **基礎映像檔**：`gcr.io/distroless/cc-debian12:nonroot`，以摘要值固定。它包含 glibc、GCC 執行階段、CA 憑證與時區資料，不含 shell 或套件管理員。
+- **基礎映像檔**：distroless 中不含 OpenSSL 的最小 glibc 映像檔（`gcr.io/distroless/base-nossl`，標籤 `nonroot`），以摘要值固定，另加 `libgcc_s`。不含 shell 或套件管理員。
 - **架構**：一個適用於 `linux/amd64` 與 `linux/arm64` 的多架構映像檔，每種架構都針對其 glibc 目標原生建置。建置不針對特定 CPU 調校；雜湊計算會在執行時選用 SHA-NI 或 Armv8 加密擴充功能。
 - **內容**：`capsule-server`（進入點，預設為 `serve`）與 `capsule-server-migration`，兩者來自同一次建置。
 - **使用者**：非 root 使用者，UID 與 GID 皆為 65532。容器不需要任何 Linux capability：請將其全部移除，並設定 `no-new-privileges`。

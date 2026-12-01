@@ -39,7 +39,7 @@ yet, so today you build from source ([](/development/local-development/)) and fo
 <CardGrid>
   <Card title="GitHub Releases" icon="github">
     Each Linux and macOS archive holds the `capsule` command line, the `capsule-server` binary
-    with its `.env.example`, the README, licence, notice and changelog. The Windows archive holds the
+    and its `capsule-server-migration` with their `.env.example`, the README, licence, notice and changelog. The Windows archive holds the
     command line only, and is built on a best-effort basis, so a release may ship without it.
 
     <DownloadButtons>
@@ -55,8 +55,8 @@ yet, so today you build from source ([](/development/local-development/)) and fo
 
 <CardGrid>
   <Card title="Container image" icon="setting">
-    A container image of the server is planned. Until it is published, build and run the server
-    as [](/guides/self-hosting/) describes.
+    The server's image is published with the first release. Until then, build and run the server
+    as [](/guides/self-hosting/#container-image) describes.
 
     <DownloadButtons>
       <DownloadButton channel={SERVER_IMAGE} />

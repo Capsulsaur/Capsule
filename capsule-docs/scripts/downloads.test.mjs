@@ -29,7 +29,8 @@ const RELEASE_WORKFLOW = readFileSync(
 );
 
 /** True when a site-relative path is served by an authored docs page. */
-const hasPage = (path) => contentFileForRoute(DOCS, path) !== null;
+const hasPage = (href) =>
+    contentFileForRoute(DOCS, href.split('#')[0]) !== null;
 
 /** The release matrix's entries: `target`, `os` and `optional` per target. */
 const MATRIX = [
@@ -177,7 +178,9 @@ describe('downloads page', () => {
         expect(PAGE).not.toMatch(/play\.google\.com|apps\.apple\.com|ghcr\.io/);
     });
 
-    it('names the self-hosting guide as the server image docs for now', () => {
-        expect(SERVER_IMAGE_DOCS.href).toBe('/guides/self-hosting/');
+    it('names the container image section as the server image docs', () => {
+        expect(SERVER_IMAGE_DOCS.href).toBe(
+            '/guides/self-hosting/#container-image',
+        );
     });
 });

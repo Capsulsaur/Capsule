@@ -30,6 +30,7 @@ Each surface's operations are its generated reference page; its design is the ow
 | Surface                                                                         | Operations                     | Owner doc                                                                             |
 | ------------------------------------------------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------- |
 | Version and handshake                                                           | [](/reference/api/version/)    | [](/design/versioning/)                                                               |
+| Health probes                                                                   | [](/reference/api/health/)     | [](/guides/self-hosting/#container-image)                                             |
 | Server discovery                                                                | [](/reference/api/well-known/) | [](/design/authentication/)                                                           |
 | Authentication, sessions, devices                                               | [](/reference/api/auth/)       | [](/design/authentication/), [](/design/device-enrollment/)                           |
 | Resumable upload                                                                | [](/reference/api/upload/)     | [](/design/transfer/upload/)                                                          |

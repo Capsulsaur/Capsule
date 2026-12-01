@@ -22,14 +22,17 @@
 //! parsing a log line. `capsule-cli/tests/cull_round_trip.rs` has to set `RUST_LOG=off` to keep
 //! stdout parseable, which is the failure mode being avoided here.
 
+mod probe;
+mod stop;
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
 use color_eyre::eyre::{Context as _, Result, bail, eyre};
-use kynos::server::Server;
 use kynos::server::shutdown::Shutdown;
+use kynos::server::{BoundServer, Server};
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::{EnvFilter, fmt as log_fmt};
 
@@ -263,6 +266,14 @@ pub enum Command {
         action: ModerationCommand,
     },
 
+    /// Ask the server on this host whether it is alive, and exit 0 if it is.
+    ///
+    /// A `GET /livez` to `SERVER_HOST:SERVER_PORT`, for a container health check: the image has
+    /// no shell and no HTTP client. It checks nothing else, so a database outage does not get a
+    /// healthy process restarted; `GET /readyz` is the check that includes the stores. Needs no
+    /// key and no store.
+    Healthcheck,
+
     /// Emit the OpenAPI 3.2 document the SDK's client is generated from.
     ///
     /// Needs no database, no key material, no disk and no network: the router is
@@ -432,7 +443,7 @@ impl Command {
             | Self::Quota { .. }
             | Self::Peer { .. }
             | Self::Moderation { .. } => Demands::Maintenance,
-            Self::GenOpenapi { .. } => Demands::Nothing,
+            Self::Healthcheck | Self::GenOpenapi { .. } => Demands::Nothing,
         }
     }
 
@@ -479,7 +490,7 @@ impl Command {
                 overrides.blob_root.clone_from(&backend.blob_root);
                 overrides.memory = backend.memory;
             }
-            Self::GenOpenapi { .. } => {}
+            Self::Healthcheck | Self::GenOpenapi { .. } => {}
         }
         overrides
     }
@@ -532,6 +543,10 @@ pub async fn run() -> Result<ExitCode> {
         Command::Quota { action } => quota(&config, &action).await,
         Command::Peer { action } => peer(&config, &action).await,
         Command::Moderation { action } => moderation(&config, &action).await,
+        Command::Healthcheck => {
+            probe::live(probe::target(config.listen)).await?;
+            Ok(ExitCode::SUCCESS)
+        }
         // The document is a property of the router's types, so the configuration is loaded only
         // to refuse `--config` and is deliberately not logged: `mise run openapi-check-kynos` is
         // a check gate, and a settings dump on its stderr is noise in every CI log that runs it.
@@ -580,7 +595,45 @@ async fn maintenance(config: &Config) -> Result<Maintenance> {
 /// server, terminates TLS, and scopes in-code TLS to the SDK client, LAN peering and server-to-server egress —
 /// none of which is this listener. Kynos's `tls` feature stays off, so a certificate cannot be
 /// configured by accident.
+///
+/// # Stopping
+///
+/// A first signal during boot abandons it: nothing is serving yet, and what a half-finished boot
+/// leaves is what a crash there leaves, which the next boot already recovers. Once serving, the
+/// first drains and a second stops without waiting.
 async fn serve(config: &Config) -> Result<ExitCode> {
+    let stop = stop::Stop::listen().context("listening for termination signals")?;
+    let (assembled, bound) = tokio::select! {
+        biased;
+        () = stop.clone().requested() => {
+            tracing::info!("asked to stop before serving; stopped");
+            return Ok(ExitCode::SUCCESS);
+        }
+        prepared = prepare(config, stop.clone()) => prepared?,
+    };
+
+    for address in bound.local_addrs() {
+        tracing::info!(%address, "listening");
+        println!("listening on http://{address}");
+    }
+
+    let served = tokio::select! {
+        served = bound.serve() => served.map_err(|error| eyre!("serving: {error}")),
+        () = stop.forced() => Err(eyre!("stopped by a second signal before the drain finished")),
+    };
+    // Whatever the drain came to: the requests it did finish took their activity writes off the
+    // response path, and a chunk that outlived the drain is no reason to lose them.
+    drain_activity(&assembled.app).await;
+    served?;
+    tracing::info!("drained and stopped");
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Everything `serve` does before it accepts a request: assemble, recover, bind.
+async fn prepare(
+    config: &Config,
+    stop: stop::Stop,
+) -> Result<(Assembled, BoundServer<crate::App>)> {
     let assembled = assemble(config).await?;
     // Awaited, and before the recovery: the recovery reads the sessions this pairs with stages.
     scrub_staged_uploads(&assembled.app).await;
@@ -601,10 +654,9 @@ async fn serve(config: &Config) -> Result<ExitCode> {
         .map_err(|error| eyre!("building the router: {error}"))?;
     let bound = Server::new(service)
         .bind(config.listen)
-        // SIGINT and SIGTERM, with a second one forcing. Kynos keeps its listeners alive
-        // through the drain, so an impatient operator's second Ctrl-C is honoured rather than
-        // ignored.
-        .graceful_shutdown(Shutdown::signals())
+        // SIGINT and SIGTERM, through the listener installed before boot; `serve` honours a
+        // second one.
+        .graceful_shutdown(Shutdown::on(stop.requested()))
         .shutdown_timeout(config.shutdown_timeout)
         .max_connections(config.max_connections)
         // The header-read and keep-alive idle bound (#717): explicit rather than Kynos's default,
@@ -620,18 +672,7 @@ async fn serve(config: &Config) -> Result<ExitCode> {
         .await
         .map_err(|error| eyre!("binding {}: {error}", config.listen))?;
 
-    for address in bound.local_addrs() {
-        tracing::info!(%address, "listening");
-        println!("listening on http://{address}");
-    }
-
-    bound
-        .serve()
-        .await
-        .map_err(|error| eyre!("serving: {error}"))?;
-    drain_activity(&assembled.app).await;
-    tracing::info!("drained and stopped");
-    Ok(ExitCode::SUCCESS)
+    Ok((assembled, bound))
 }
 
 /// How long a stopping server waits for the activity writes its last requests took off their

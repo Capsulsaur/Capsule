@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+#MISE description="Prove a built server image keeps its contract, against a real PostgreSQL"
+# Usage: mise run test-image [-- <image>]     (default capsule-server:dev)
+#
+# The contract is guides/self-hosting.md, Container image. Every container below runs as the guide
+# tells an operator to run it: read-only root, no capabilities, no new privileges, one writable
+# volume. CI runs this on the pull request, and the release runs it on each digest it pushed
+# before any tag names one. CAPSULE_CONTAINER_CLI picks the CLI; otherwise podman, then docker.
+#
+# CAPSULE_TEST_CONTAINER_USERNS=keep-id is for rootless podman on a machine whose image store other
+# uids cannot traverse (capsule-test-postgres says why): each container's own user is then mapped
+# onto the invoking one.
+set -euo pipefail
+
+cli="${CAPSULE_CONTAINER_CLI:-}"
+if [ -z "$cli" ]; then
+    for candidate in podman docker; do
+        if command -v "$candidate" >/dev/null 2>&1; then cli="$candidate"; break; fi
+    done
+fi
+[ -n "$cli" ] || { echo "test-image: neither podman nor docker is installed." >&2; exit 1; }
+
+image="${1:-capsule-server:dev}"
+postgres="docker.io/library/postgres:18"
+run="capsule-image-$$"
+scratch="$(mktemp -d)"
+
+cleanup() {
+    "$cli" rm -f "$run-server" "$run-postgres" "$run-copy" >/dev/null 2>&1 || true
+    "$cli" volume rm "$run-blobs" >/dev/null 2>&1 || true
+    "$cli" network rm "$run" >/dev/null 2>&1 || true
+    rm -rf "$scratch"
+}
+trap cleanup EXIT
+
+fail() {
+    echo "test-image: $1" >&2
+    if "$cli" container inspect "$run-server" >/dev/null 2>&1; then
+        "$cli" logs "$run-server" >&2 || true
+    fi
+    exit 1
+}
+
+# Retry a command for up to 60 s.
+eventually() {
+    for _ in $(seq 120); do
+        if "$@" >/dev/null 2>&1; then return 0; fi
+        sleep 0.5
+    done
+    return 1
+}
+
+# Expanded with `+` below, because bash 3 calls an empty array unset.
+as_server=()
+as_postgres=()
+blobs_mount="$run-blobs:/var/lib/capsule/blobs"
+if [ "${CAPSULE_TEST_CONTAINER_USERNS:-}" = keep-id ]; then
+    as_server=("--userns=keep-id:uid=65532,gid=65532")
+    as_postgres=(--userns=keep-id)
+    blobs_mount="$blobs_mount:U"
+fi
+
+hardened=(${as_server[@]+"${as_server[@]}"} --read-only --cap-drop=all --security-opt=no-new-privileges)
+
+echo ":: configuration"
+inspect() { "$cli" image inspect --format "$1" "$image"; }
+[ "$(inspect '{{.Config.User}}')" = "65532:65532" ] || fail "the image does not run as 65532:65532"
+[ "$(inspect '{{len .Config.Volumes}}')" = "0" ] || fail "the image declares a volume"
+[ "$(inspect '{{json .Config.Entrypoint}}')" = '["/usr/local/bin/capsule-server"]' ] || fail "unexpected entrypoint"
+[ "$(inspect '{{json .Config.Cmd}}')" = '["serve"]' ] || fail "unexpected command"
+
+[ "$(inspect '{{.Config.StopSignal}}')" = SIGTERM ] || fail "the stop signal is not SIGTERM"
+inspect '{{json .Config.ExposedPorts}}' | grep -qF '"3000/tcp"' || fail "port 3000 is not exposed"
+for setting in SERVER_HOST=0.0.0.0 SERVER_PORT=3000 LOG_FORMAT=json RUST_LOG=info; do
+    inspect '{{json .Config.Env}}' | grep -qF "\"$setting\"" || fail "the image does not set $setting"
+done
+for label in source licenses revision version; do
+    inspect '{{json .Config.Labels}}' | grep -qF "\"org.opencontainers.image.$label\"" || fail "no $label label"
+done
+# BuildKit keeps it; podman's OCI format has nowhere to put it.
+if [ "$(basename "$cli")" = docker ]; then
+    inspect '{{json .Config.Healthcheck}}' | grep -q '"healthcheck"' || fail "the image has no health check"
+fi
+
+echo ":: contents"
+"$cli" create --name "$run-copy" "$image" >/dev/null
+"$cli" export "$run-copy" >"$scratch/image.tar"
+"$cli" rm "$run-copy" >/dev/null
+tar -tf "$scratch/image.tar" | sed 's,^\./,,' >"$scratch/files"
+for wanted in usr/local/bin/capsule-server usr/local/bin/capsule-server-migration \
+    usr/share/doc/capsule/LICENSE usr/share/doc/capsule/NOTICE; do
+    grep -qx "$wanted" "$scratch/files" || fail "the image lacks $wanted"
+done
+if grep -E '(^|/)(sh|bash|dash|busybox|apt|apt-get|dpkg|curl|wget)$' "$scratch/files"; then
+    fail "the image holds a shell, a package manager or an HTTP client"
+fi
+if grep -E '(^|/)lib(ssl|crypto|stdc\+\+)\.so' "$scratch/files"; then
+    fail "the image holds a library the server does not load"
+fi
+# Every library a binary asks for is one the base was chosen for, and is in the image.
+for binary in capsule-server capsule-server-migration; do
+    tar -xf "$scratch/image.tar" -C "$scratch" --transform 's,.*/,,' \
+        "$(grep -x "\(\./\)\?usr/local/bin/$binary" <(tar -tf "$scratch/image.tar"))"
+    needed="$(readelf -d "$scratch/$binary" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p')"
+    [ -n "$needed" ] || fail "$binary names no library; readelf read nothing"
+    while IFS= read -r library; do
+        case "$library" in
+            libc.so.6 | libm.so.6 | libgcc_s.so.1 | libdl.so.2 | libpthread.so.0 | librt.so.1 | ld-linux-*) ;;
+            *) fail "$binary loads $library, which the base does not promise" ;;
+        esac
+        grep -q "/$library\$" "$scratch/files" || fail "$binary loads $library, which the image lacks"
+    done <<<"$needed"
+done
+
+echo ":: refusals"
+code=0
+"$cli" run --rm "${hardened[@]}" "$image" >"$scratch/refusal" 2>&1 || code=$?
+[ "$code" = 2 ] || { cat "$scratch/refusal" >&2; fail "an unconfigured serve exited $code, not 2"; }
+for name in DATABASE_URL BLOB_ROOT JWT_ED25519_DER ATTESTATION_KEY_SEED; do
+    grep -q "$name" "$scratch/refusal" || fail "the refusal does not name $name"
+done
+
+echo ":: migrate and serve"
+"$cli" network create "$run" >/dev/null
+"$cli" volume create "$run-blobs" >/dev/null
+"$cli" run -d --name "$run-postgres" ${as_postgres[@]+"${as_postgres[@]}"} --network "$run" \
+    -e POSTGRES_USER=capsule -e POSTGRES_PASSWORD=capsule -e POSTGRES_DB=capsule \
+    "$postgres" >/dev/null
+# Over TCP: the image's first boot answers on its socket from a server it then restarts.
+eventually "$cli" exec "$run-postgres" pg_isready -h 127.0.0.1 -U capsule -d capsule \
+    || fail "PostgreSQL did not start"
+database="postgres://capsule:capsule@$run-postgres:5432/capsule"
+# A named volume takes its owner from the image, which has no such directory.
+[ ${#as_server[@]} -gt 0 ] || "$cli" run --rm --user 0:0 -v "$run-blobs:/blobs" --entrypoint chown "$postgres" 65532:65532 /blobs
+"$cli" run --rm "${hardened[@]}" --network "$run" -e "DATABASE_URL=$database" -e RUST_LOG=warn \
+    --entrypoint /usr/local/bin/capsule-server-migration "$image" up \
+    || fail "the migration failed"
+key="$(openssl genpkey -algorithm ed25519 -outform DER | base64 | tr -d '\n')"
+seed="$(openssl rand -base64 64 | tr -d '\n')"
+# `--stop-timeout` is the manifests'.
+"$cli" run -d --name "$run-server" "${hardened[@]}" --network "$run" --stop-timeout 45 \
+    -p 127.0.0.1::3000 -v "$blobs_mount" \
+    -e "DATABASE_URL=$database" -e BLOB_ROOT=/var/lib/capsule/blobs \
+    -e "JWT_ED25519_DER=$key" -e "ATTESTATION_KEY_SEED=$seed" "$image" >/dev/null
+port="$("$cli" port "$run-server" 3000/tcp | head -n1 | sed 's/.*://')"
+base="http://127.0.0.1:$port"
+status() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$base$1" || true; }
+answers() { [ "$(status "$1")" = "$2" ]; }
+
+eventually answers /readyz 200 || fail "/readyz never answered 200"
+answers /livez 200 || fail "/livez did not answer 200"
+answers /v1/version 200 || fail "the API did not answer"
+"$cli" exec "$run-server" /usr/local/bin/capsule-server healthcheck || fail "healthcheck failed"
+"$cli" logs "$run-server" >/dev/null 2>"$scratch/log"
+grep -q '^{' "$scratch/log" || fail "the log is not JSON"
+
+echo ":: an unreachable database"
+"$cli" stop -t 5 "$run-postgres" >/dev/null
+eventually answers /readyz 503 || fail "/readyz did not answer 503 without PostgreSQL"
+answers /livez 200 || fail "/livez depends on PostgreSQL"
+"$cli" exec "$run-server" /usr/local/bin/capsule-server healthcheck \
+    || fail "healthcheck depends on PostgreSQL"
+"$cli" start "$run-postgres" >/dev/null
+eventually answers /readyz 200 || fail "/readyz did not recover with PostgreSQL"
+
+echo ":: stopping"
+"$cli" stop -t 45 "$run-server" >/dev/null
+code="$("$cli" inspect --format '{{.State.ExitCode}}' "$run-server")"
+[ "$code" = 0 ] || fail "serve exited $code on SIGTERM"
+
+echo "test-image: $image keeps its contract."

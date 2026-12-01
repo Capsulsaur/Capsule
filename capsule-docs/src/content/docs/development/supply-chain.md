@@ -111,7 +111,11 @@ Everything CI executes or downloads is pinned to content, not to a name that can
   the `stable` channel (and rustfmt and cargo-fuzz run on the latest nightly), so a new Rust
   release is picked up without a bump and anything it breaks is fixed in the tree.
 - **Container base images are pinned by digest** ([](/guides/self-hosting/#container-image)), and
-  Dependabot's `docker` ecosystem updates the digest.
+  Dependabot's `docker` ecosystem updates the digest. The Debian release is named only in
+  `capsule-server/Containerfile`; moving to the next one is an edit there.
+- **The server image is attested.** The release attests build provenance for the image and each
+  architecture, and an SPDX SBOM per architecture, with GitHub's keyless signing. `mise run test-image`
+  proves each pushed digest before any tag names it, and a released `X.Y.Z` tag never moves.
 
 ## Advisory Ignores
 
@@ -140,6 +144,7 @@ change.
 | ---------------- | -------------------------------------------------- |
 | `bun`            | `/capsule-web`, `/capsule-docs`                    |
 | `cargo`          | `/` (the workspace)                                |
+| `docker`         | `/capsule-server` (the image's builder and base)   |
 | `docker-compose` | `/capsule-server`                                  |
 | `github-actions` | `/`                                                |
 | `gradle`         | `/` (the version catalog and every included build) |

@@ -1,0 +1,23 @@
+[Unit]
+Description=PostgreSQL for Capsule
+
+[Container]
+Image=docker.io/library/postgres:18
+ContainerName=capsule-postgres
+Network=capsule.network
+# PostgreSQL 18's image keeps its data in a per-version directory under this mount.
+Volume=capsule-postgres.volume:/var/lib/postgresql
+Environment=POSTGRES_USER=capsule POSTGRES_DB=capsule
+Secret=capsule-postgres-password,type=env,target=POSTGRES_PASSWORD
+# Over TCP: the first boot answers on the socket from a server it then restarts.
+HealthCmd=pg_isready -h 127.0.0.1 -U capsule -d capsule
+HealthInterval=5s
+HealthRetries=24
+Notify=healthy
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target default.target

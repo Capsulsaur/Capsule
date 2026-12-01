@@ -32,12 +32,15 @@ updates:
         update-types: ["version-update:semver-major"]
     cooldown:
       default-days: 7
+  # The server image's builder and base, pinned by digest in capsule-server/Containerfile.
+  - package-ecosystem: "docker"
+    directory: "/capsule-server"
+    schedule:
+      interval: "weekly"
+    labels: ["dependencies"]
+    cooldown:
+      default-days: 7
   # The server's local service images (Postgres, and Dex for OIDC development).
-  #
-  # There is no `docker` entry any more. No
-  # Containerfile exists anywhere in the active tree — an OCI image for the rebuilt server is
-  # not written yet, and an ecosystem pointed at an absent file is a permanent dashboard error
-  # rather than a dependency update. Add it back in the change that adds the Containerfile.
   - package-ecosystem: "docker-compose"
     directory: "/capsule-server"
     schedule:

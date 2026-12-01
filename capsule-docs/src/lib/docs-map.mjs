@@ -203,7 +203,7 @@ export const SUBSYSTEMS = [
         label: 'Server Runtime',
         modules: mods(
             'capsule-server',
-            'app body boot cli client_addr config limits negotiation openapi problem request_span routes serve',
+            'app body boot cli client_addr config health limits negotiation openapi problem request_span routes serve',
         ),
     },
     {

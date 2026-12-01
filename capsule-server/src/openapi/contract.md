@@ -21,6 +21,7 @@ returns opaque envelopes, so no operation accepts or returns a plaintext asset.
 
 These operations skip the request gate and still carry the response headers:
 
+- `GET /livez` and `GET /readyz`: an orchestrator's probes, which speak no protocol version.
 - `GET /v1/version`: the probe a client makes before it knows the window.
 - `GET /.well-known/capsule/*`: public discovery.
 - `/s/{opaque_id}` and its `wrapped-secret` and `blob/{hash}` reads: a `426` would break a share

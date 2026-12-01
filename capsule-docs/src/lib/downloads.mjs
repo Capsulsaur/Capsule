@@ -43,6 +43,13 @@ export const RELEASE_TARGETS = [
         bestEffort: false,
     },
     {
+        target: 'aarch64-unknown-linux-gnu',
+        label: 'Linux (arm64)',
+        icon: 'linux',
+        includesServer: true,
+        bestEffort: false,
+    },
+    {
         target: 'aarch64-apple-darwin',
         label: 'macOS (Apple silicon)',
         icon: 'apple',
@@ -119,10 +126,9 @@ export const SERVER_IMAGE = {
     label: 'Container image',
     status: 'planned',
     icon: 'download',
-    // TODO: publish a server container image (planned as
-    // ghcr.io/capsulsaurus/capsule-server), then set href to its registry
-    // page, status to 'available', and point SERVER_IMAGE_DOCS at the page
-    // that documents running it.
+    // TODO: once the first release has published
+    // ghcr.io/capsulsaurus/capsule-server, set href to its registry page
+    // and status to 'available'.
 };
 
 /** @type {Channel} */
@@ -130,8 +136,7 @@ export const SERVER_IMAGE_DOCS = {
     id: 'server-image-docs',
     label: 'Self-hosting guide',
     status: 'available',
-    // TODO: point at the container image's own docs page once it exists.
-    href: '/guides/self-hosting/',
+    href: '/guides/self-hosting/#container-image',
     icon: 'document',
 };
 

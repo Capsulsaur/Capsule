@@ -217,7 +217,13 @@ impl<C: Sync + 'static> Interceptor<C> for RequestSpan {
         let latency_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         span.record("status", status);
         span.record("latency_ms", latency_ms);
-        tracing::info!(parent: &span, status, latency_ms, "request completed");
+        // A probe asks every few seconds for the life of the process, and a failing readiness
+        // check already logs why.
+        if matches!(route, "/livez" | "/readyz") {
+            tracing::debug!(parent: &span, status, latency_ms, "request completed");
+        } else {
+            tracing::info!(parent: &span, status, latency_ms, "request completed");
+        }
 
         Ok(continued.with_headers(RequestIdHeader::of(id)))
     }

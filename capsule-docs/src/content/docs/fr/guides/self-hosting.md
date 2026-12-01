@@ -235,15 +235,15 @@ configuration que celle qu'impose l'image de conteneur ci-dessous.
 
 ## Image de conteneur
 
+<!-- pre-release-only -->
+
 :::caution
-Aucune image n'est encore publiée, et les routes `/livez` et `/readyz` ainsi que la sous-commande
-`healthcheck` ne sont pas encore implémentées. Cette section est le contrat auquel l'image doit se
-conformer.
+Aucune image n'est encore publiée ; la première le sera avec la première version.
 :::
 
-- **Base :** `gcr.io/distroless/cc-debian12:nonroot`, épinglée par condensé (digest). Elle
-  contient la glibc, le runtime GCC, les certificats d'autorité et les données de fuseaux
-  horaires, sans shell ni gestionnaire de paquets.
+- **Base :** la plus petite image glibc de distroless sans OpenSSL
+  (`gcr.io/distroless/base-nossl`, étiquette `nonroot`), épinglée par condensé (digest), plus
+  `libgcc_s`. Elle ne contient ni shell ni gestionnaire de paquets.
 - **Architectures :** une seule image multi-architecture pour `linux/amd64` et `linux/arm64`,
   chacune compilée nativement pour sa cible glibc. Les builds ne sont pas optimisés pour un CPU
   précis ; le hachage choisit SHA-NI ou les extensions cryptographiques Armv8 à l'exécution.

@@ -182,12 +182,43 @@ async fn walk_every_declared_response() {
         .await
         .assert_status(StatusCode::OK);
 
+    // ── GET /livez → 200, GET /readyz → 503, 200 ───────────────────────────────────────────
+    client
+        .get("/livez")
+        .header("accept", "application/json")
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+    fixture.readiness.set_unready(true);
+    let unready = client
+        .get("/readyz")
+        .header("accept", "application/json")
+        .send()
+        .await;
+    unready.assert_status(StatusCode::SERVICE_UNAVAILABLE);
+    let body: serde_json::Value = unready.json();
+    assert_eq!(body["code"], "error.storage.unavailable", "{body}");
+    assert!(
+        !body.to_string().contains("switchable"),
+        "a stranger is not told which check failed: {body}"
+    );
+    fixture.readiness.set_unready(false);
+    tokio::time::sleep(capsule_server::health::CACHE_FOR).await;
+    client
+        .get("/readyz")
+        .header("accept", "application/json")
+        .send()
+        .await
+        .assert_status(StatusCode::OK);
+
     // 413 is declared on *every* operation, because every group carries a body-size cap — the
-    // exempt thirteen in a group holding nothing else — and a Kynos interceptor's declaration is its
+    // exempt fifteen in a group holding nothing else — and a Kynos interceptor's declaration is its
     // type (#478). So every operation produces one here, sent the cheapest way the
     // limit can be reached: a `Content-Length` over every group's cap, refused before a byte of
     // the body is read.
     for (method, path) in [
+        ("GET", "/livez"),
+        ("GET", "/readyz"),
         ("GET", "/v1/version"),
         ("POST", "/v1/auth/register"),
         ("POST", "/v1/auth/login"),
@@ -4130,6 +4161,8 @@ const HANDSHAKE_HEADERS: [&str; 3] = [
 /// closing a session are upkeep an out-of-window client must still reach, since its reads are
 /// admitted at any protocol date (#527).
 const EXEMPT: &[(&str, &str)] = &[
+    ("GET", "/livez"),
+    ("GET", "/readyz"),
     ("GET", "/v1/version"),
     ("GET", "/.well-known/capsule/attestation-keys"),
     ("GET", "/.well-known/capsule/server-info"),
@@ -4242,7 +4275,7 @@ fn is_exempt(method: &str, template: &str) -> bool {
 
 /// The operations declaring the handshake are exactly the ones outside [`EXEMPT`].
 #[test]
-fn the_handshake_is_declared_on_every_operation_but_the_exempt_thirteen() {
+fn the_handshake_is_declared_on_every_operation_but_the_exempt_fifteen() {
     let document = capsule_server::openapi().expect("router describes itself");
     let json = serde_json::to_value(&document).expect("a document serializes");
 
@@ -4299,7 +4332,7 @@ fn the_handshake_is_declared_on_every_operation_but_the_exempt_thirteen() {
         "the gated set is not \"everything but EXEMPT\"; `lib.rs::router` and this pin change \
          together"
     );
-    assert_eq!(EXEMPT.len(), 13, "the design names thirteen exemptions");
+    assert_eq!(EXEMPT.len(), 15, "the design names fifteen exemptions");
 
     for (method, path) in EXEMPT {
         assert!(

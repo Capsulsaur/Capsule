@@ -1,0 +1,20 @@
+# Runs to completion before every start of the server, from the same image.
+[Unit]
+Description=Migrate the Capsule schema
+Requires=capsule-postgres.service
+After=capsule-postgres.service
+
+[Container]
+Image=capsule-server.image
+Network=capsule.network
+ReadOnly=true
+DropCapability=all
+NoNewPrivileges=true
+Entrypoint=/usr/local/bin/capsule-server-migration
+Exec=up
+Secret=capsule-database-url,type=env,target=DATABASE_URL
+
+[Service]
+Type=oneshot
+RemainAfterExit=no
+TimeoutStartSec=infinity

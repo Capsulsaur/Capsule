@@ -1,0 +1,183 @@
+# gc and purge delete, so both ship suspended. Set `suspend: false` once the host's clock is
+# synchronized (a clock running ahead purges early) and backups work. Suspend them again while a
+# backup runs. `scrub` exits non-zero on any finding, so alert on a
+# failed Job. Each runs on the server's node, because a ReadWriteOnce volume mounts on one.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: capsule-gc
+spec:
+  # Deletes, so it waits for the operator: see the top of this file.
+  suspend: true
+  schedule: "17 3 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: capsule-server
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            # Not a recursive chown of the whole library on every start.
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: gc
+              image: ghcr.io/capsulsaurus/capsule-server
+              args: ["gc", "--apply"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              envFrom:
+                - configMapRef:
+                    name: capsule-server
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: capsule-server
+                      key: DATABASE_URL
+              volumeMounts:
+                - name: blobs
+                  mountPath: /var/lib/capsule/blobs
+          volumes:
+            - name: blobs
+              persistentVolumeClaim:
+                claimName: capsule-blobs
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: capsule-purge
+spec:
+  # Deletes, so it waits for the operator: see the top of this file.
+  suspend: true
+  schedule: "47 3 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: capsule-server
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            # Not a recursive chown of the whole library on every start.
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: purge
+              image: ghcr.io/capsulsaurus/capsule-server
+              args: ["purge", "--apply"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              envFrom:
+                - configMapRef:
+                    name: capsule-server
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: capsule-server
+                      key: DATABASE_URL
+                - name: ATTESTATION_KEY_SEED
+                  valueFrom:
+                    secretKeyRef:
+                      name: capsule-server
+                      key: ATTESTATION_KEY_SEED
+              volumeMounts:
+                - name: blobs
+                  mountPath: /var/lib/capsule/blobs
+          volumes:
+            - name: blobs
+              persistentVolumeClaim:
+                claimName: capsule-blobs
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: capsule-scrub
+spec:
+  schedule: "17 4 * * 0"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - topologyKey: kubernetes.io/hostname
+                  labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: capsule-server
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            fsGroup: 65532
+            # Not a recursive chown of the whole library on every start.
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: scrub
+              image: ghcr.io/capsulsaurus/capsule-server
+              args: ["scrub"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              envFrom:
+                - configMapRef:
+                    name: capsule-server
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: capsule-server
+                      key: DATABASE_URL
+              volumeMounts:
+                - name: blobs
+                  mountPath: /var/lib/capsule/blobs
+          volumes:
+            - name: blobs
+              persistentVolumeClaim:
+                claimName: capsule-blobs

@@ -6,6 +6,9 @@ name: Release
 # tag, so the whole build+publish happens in this one run — no PAT or tag-push re-trigger
 # needed.
 #
+# The server image (ADR-0023) is built and proven before the release exists, pushed to GHCR by
+# digest alone, and given its tags only once the release is published.
+#
 # Both binaries ride in the one per-target archive rather than two: an operator running a
 # self-hosted deployment wants the server and the CLI that talks to it at the same version, and
 # two downloads is two chances to mix versions. The server is Unix-only here — Windows is
@@ -19,6 +22,11 @@ on:
 # them, run third-party code and get a read-only token.
 permissions:
   contents: read
+
+# `mise run` must never install mise.toml's tools by itself: these jobs hold write tokens.
+env:
+  MISE_AUTO_INSTALL: "false"
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
 
 jobs:
   detect:
@@ -65,6 +73,10 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
             optional: false
+          # A native arm64 runner, as for the image: emulation would dominate the release.
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-24.04-arm
+            optional: false
           - target: aarch64-apple-darwin
             os: macos-26
             optional: false
@@ -96,7 +108,7 @@ jobs:
         run: cargo build -p capsule-cli --release --target ${{ matrix.target }}
       - name: Build the server
         if: runner.os != 'Windows'
-        run: cargo build -p capsule-server --release --target ${{ matrix.target }}
+        run: cargo build -p capsule-server -p capsule-server-migration --release --target ${{ matrix.target }}
       - name: Package (unix)
         if: runner.os != 'Windows'
         shell: bash
@@ -106,6 +118,8 @@ jobs:
           mkdir -p "$dist"
           cp "target/${{ matrix.target }}/release/capsule" "$dist/"
           cp "target/${{ matrix.target }}/release/capsule-server" "$dist/"
+          # `serve` refuses a schema it was not built for and names this binary.
+          cp "target/${{ matrix.target }}/release/capsule-server-migration" "$dist/"
           # The operator's starting point: every setting the server reads, with what it defaults
           # to and why. A release without it is a binary that refuses to start and an operator
           # reading GitHub to find out which variables it wanted.
@@ -135,9 +149,103 @@ jobs:
           path: ${{ env.ASSET }}
           if-no-files-found: error
 
+  # One architecture's image, pushed by digest with no tag, so nothing can pull it by name until
+  # `image-publish`. What is tested is the pushed digest, not a local copy of it.
+  image-build:
+    name: Build the server image (${{ matrix.arch }})
+    needs: detect
+    if: ${{ needs.detect.outputs.release == 'true' }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            os: ubuntu-latest
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Sign in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: capsule-server/Containerfile
+          platforms: linux/${{ matrix.arch }}
+          build-args: |
+            CAPSULE_BUILD_COMMIT=${{ github.sha }}
+            REVISION=${{ github.sha }}
+            VERSION=${{ needs.detect.outputs.version }}
+          # Attested below instead: BuildKit's own would turn each digest into an index.
+          provenance: false
+          sbom: false
+          outputs: type=image,name=ghcr.io/capsulsaurus/capsule-server,push-by-digest=true,name-canonical=true,push=true
+      - name: Set up mise (task runner)
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install: false
+          cache: false
+      - name: Prove the pushed image
+        env:
+          CAPSULE_CONTAINER_CLI: docker
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker pull "ghcr.io/capsulsaurus/capsule-server@${DIGEST}"
+          mise run test-image "ghcr.io/capsulsaurus/capsule-server@${DIGEST}"
+      - name: List what the image holds
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ghcr.io/capsulsaurus/capsule-server@${{ steps.build.outputs.digest }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Attest the SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/capsulsaurus/capsule-server
+          subject-digest: ${{ steps.build.outputs.digest }}
+          sbom-path: sbom.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+      - name: Attest the build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/capsulsaurus/capsule-server
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Record the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p digests
+          touch "digests/${DIGEST#sha256:}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-digest-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+
   publish:
     name: Publish GitHub Release
-    needs: [detect, build]
+    needs: [detect, build, image-build]
     if: ${{ needs.detect.outputs.release == 'true' }}
     runs-on: ubuntu-latest
     permissions:
@@ -155,6 +263,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
+          pattern: capsule-*
           merge-multiple: true
       - name: Generate release notes
         run: convco changelog -m 1 --unreleased "${NEEDS_DETECT_OUTPUTS_VERSION}" > NOTES.md
@@ -180,6 +289,87 @@ jobs:
             --title "v${version}" \
             --notes-file NOTES.md \
             dist/*
+
+  # Names the two digests. `X.Y.Z` is written once and never moved; `X.Y` follows it, except for a
+  # pre-release, which gets only its exact tag. There is no `X` and no `latest`: crossing a minor
+  # release takes a migration, so nothing may do it by pulling.
+  image-publish:
+    name: Publish the server image
+    needs: [detect, image-build, publish]
+    if: ${{ needs.detect.outputs.release == 'true' }}
+    runs-on: ubuntu-latest
+    # One at a time, so two releases cannot interleave their reads and writes of a tag.
+    concurrency:
+      group: image-publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      IMAGE: ghcr.io/capsulsaurus/capsule-server
+      VERSION: ${{ needs.detect.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: digests
+          pattern: image-digest-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Sign in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create the multi-arch image
+        id: index
+        run: |
+          set -euo pipefail
+          mapfile -t digests < <(find digests -type f -printf 'sha256:%f\n' | sort)
+          [ "${#digests[@]}" = 2 ] || { echo "::error::expected two digests, got ${#digests[@]}"; exit 1; }
+          # A re-run of this job finds its own tag, which is fine; any other image there is not.
+          # Only a definite "not found" is an absent tag; any other failure to read it stops here.
+          if held="$(docker buildx imagetools inspect --raw "$IMAGE:$VERSION" 2>inspect.err)"; then
+            mapfile -t found < <(jq -r '.manifests[].digest' <<<"$held" | sort)
+            if [ "${found[*]}" != "${digests[*]}" ]; then
+              echo "::error::$IMAGE:$VERSION already names another image; a released tag never moves"
+              exit 1
+            fi
+          else
+            if ! grep -qiE 'not found|manifest unknown' inspect.err; then
+              cat inspect.err >&2
+              echo "::error::could not tell whether $IMAGE:$VERSION exists"
+              exit 1
+            fi
+            docker buildx imagetools create --tag "$IMAGE:$VERSION" "${digests[@]/#/$IMAGE@}"
+          fi
+          digest="$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$IMAGE:$VERSION" | jq -r .digest)"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Attest the build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/capsulsaurus/capsule-server
+          subject-digest: ${{ steps.index.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+      - name: Move the minor tag
+        if: ${{ !contains(needs.detect.outputs.version, '-') }}
+        env:
+          DIGEST: ${{ steps.index.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          minor="${VERSION%.*}"
+          # A late re-run of an older patch release must not move the tag back.
+          newest="$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$minor." --jq '.[].ref' \
+            | sed 's,^refs/tags/v,,' | grep -v -- - | sort -V | tail -n1)"
+          if [ "$newest" != "$VERSION" ]; then
+            echo "::notice::$minor stays on ${newest:-nothing}; $VERSION is not its newest release"
+            exit 0
+          fi
+          docker buildx imagetools create --tag "$IMAGE:$minor" "$IMAGE@$DIGEST"
 
   # Freezes this release's docs as the branch `docs/vX.Y`, which Cloudflare Pages builds as its
   # own deployment and production serves under /v/X.Y/ (capsule-docs/src/lib/docs-version.mjs).

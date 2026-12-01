@@ -1,0 +1,5 @@
+# Owned by the image's user from the start, so no unit has to chown the library.
+[Volume]
+VolumeName=capsule-blobs
+User=65532
+Group=65532

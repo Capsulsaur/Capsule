@@ -11,6 +11,12 @@
 //! the dirty flag unset — the build never fails on a degraded environment. The sentinel is still
 //! 16 hex digits, so the grammar round-trip in `client_build` holds even for a fallback build.
 //!
+//! ## A build without a repository
+//! A container build has no `.git`, so `CAPSULE_BUILD_COMMIT` in the build's environment names the
+//! commit instead, when it is at least twelve lowercase hex digits. Such a build is never marked
+//! dirty: whoever set the variable vouches that the tree is that commit. Anything else is
+//! ignored, and the probe runs as usual.
+//!
 //! ## `cargo:rerun-if` strategy (keep incremental builds cache-stable)
 //! We embed **no** timestamp and register **no** unconditional rerun, so an ordinary incremental
 //! build reuses the cached artifact instead of recompiling capsule-core every time. We re-run the
@@ -43,7 +49,24 @@ fn git(args: &[&str]) -> Option<String> {
     }
 }
 
+/// The commit the environment names, if it has the `commit` grammar; cut to the probe's length.
+fn named_commit() -> Option<String> {
+    let commit = std::env::var("CAPSULE_BUILD_COMMIT").ok()?;
+    let hex = commit
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte));
+    (commit.len() >= 12 && hex).then(|| commit[..12].to_owned())
+}
+
 fn main() {
+    println!("cargo:rerun-if-env-changed=CAPSULE_BUILD_COMMIT");
+    if let Some(commit) = named_commit() {
+        println!("cargo:rustc-env=CAPSULE_BUILD_COMMIT={commit}");
+        println!("cargo:rustc-env=CAPSULE_BUILD_DIRTY=");
+        println!("cargo:rerun-if-changed=build.rs");
+        return;
+    }
+
     // Commit: a 12-hex prefix of HEAD, or the sentinel on any probe failure.
     let commit =
         git(&["rev-parse", "--short=12", "HEAD"]).unwrap_or_else(|| UNKNOWN_COMMIT.to_owned());

@@ -1,0 +1,11 @@
+# What is not secret. capsule-server/.env.example documents every setting.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: capsule-server
+data:
+  BLOB_ROOT: /var/lib/capsule/blobs
+  SERVER_DOMAIN: capsule.example
+  API_BASE_URL: https://capsule.example/v1
+  # The network your ingress controller's pods are on. Unset, every client shares its budget.
+  # TRUSTED_PROXIES: 10.42.0.0/16

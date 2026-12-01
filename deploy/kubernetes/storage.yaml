@@ -1,0 +1,11 @@
+# One filesystem, never shared between two servers. The storage class must be one the guide lists
+# as supported: block storage or NFS, never SMB or a FUSE mount.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: capsule-blobs
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 500Gi

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+#MISE description="Build the server container image for this machine's architecture (needs podman or docker)"
+# Usage: mise run build-image [-- <tag>]      (default capsule-server:dev)
+#
+# The release builds the same Containerfile with BuildKit (.github/workflows/release.yml).
+# CAPSULE_CONTAINER_CLI picks the CLI; otherwise podman, then docker.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+cli="${CAPSULE_CONTAINER_CLI:-}"
+if [ -z "$cli" ]; then
+    for candidate in podman docker; do
+        if command -v "$candidate" >/dev/null 2>&1; then cli="$candidate"; break; fi
+    done
+fi
+[ -n "$cli" ] || { echo "build-image: neither podman nor docker is installed." >&2; exit 1; }
+
+tag="${1:-capsule-server:dev}"
+commit="$(git rev-parse --short=12 HEAD)"
+"$cli" build \
+    --file capsule-server/Containerfile \
+    --build-arg "CAPSULE_BUILD_COMMIT=$commit" \
+    --build-arg "REVISION=$(git rev-parse HEAD)" \
+    --tag "$tag" \
+    .

@@ -39,6 +39,7 @@ use crate::drop::DropContext;
 use crate::enrollment::EnrollmentContext;
 use crate::escrow::EscrowContext;
 use crate::federation::{FederationContext, ReadBearer};
+use crate::health::HealthContext;
 use crate::membership::MembershipContext;
 use crate::moderation::ModerationContext;
 use crate::quota::QuotaContext;
@@ -102,6 +103,8 @@ pub struct App {
     counters: CounterContext,
     /// The account activity log's collaborators.
     activity: ActivityContext,
+    /// What the health routes answer from.
+    health: HealthContext,
 }
 
 /// The modules an [`App`] is assembled from.
@@ -155,6 +158,8 @@ pub struct Modules {
     pub counters: CounterContext,
     /// The account activity log's collaborators.
     pub activity: ActivityContext,
+    /// What the health routes answer from.
+    pub health: HealthContext,
 }
 
 impl App {
@@ -199,6 +204,7 @@ impl App {
             drops,
             counters,
             activity,
+            health,
         } = modules;
         Self {
             auth,
@@ -222,6 +228,7 @@ impl App {
             drops,
             counters,
             activity,
+            health,
         }
     }
 }

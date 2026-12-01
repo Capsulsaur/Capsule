@@ -1,0 +1,95 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: capsule-server
+spec:
+  # Exactly one server per blob directory, so the old one stops before the new one starts.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: capsule-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: capsule-server
+    spec:
+      # The drain's 25 s, the activity flush's 5 s, and room to spare.
+      terminationGracePeriodSeconds: 45
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        # Not a recursive chown of the whole library on every start.
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: ghcr.io/capsulsaurus/capsule-server
+          args: ["serve"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          envFrom:
+            - configMapRef:
+                name: capsule-server
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: capsule-server
+                  key: DATABASE_URL
+            - name: JWT_ED25519_DER
+              valueFrom:
+                secretKeyRef:
+                  name: capsule-server
+                  key: JWT_ED25519_DER
+            - name: ATTESTATION_KEY_SEED
+              valueFrom:
+                secretKeyRef:
+                  name: capsule-server
+                  key: ATTESTATION_KEY_SEED
+          ports:
+            - name: http
+              containerPort: 3000
+          # Boot pairs every staged upload with its session before it binds.
+          startupProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 2
+          volumeMounts:
+            - name: blobs
+              mountPath: /var/lib/capsule/blobs
+      volumes:
+        - name: blobs
+          persistentVolumeClaim:
+            claimName: capsule-blobs
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: capsule-server
+spec:
+  selector:
+    app.kubernetes.io/name: capsule-server
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

@@ -31,6 +31,8 @@ jobs:
       docs-truth: ${{ steps.filter.outputs.docs-truth }}
       markdown: ${{ steps.filter.outputs.markdown }}
       shell: ${{ steps.filter.outputs.shell }}
+      image: ${{ steps.filter.outputs.image }}
+      deploy: ${{ steps.filter.outputs.deploy }}
       workflows: ${{ steps.filter.outputs.workflows }}
       kotlin: ${{ steps.filter.outputs.kotlin }}
       swift: ${{ steps.filter.outputs.swift }}
@@ -198,6 +200,26 @@ jobs:
               - '.github/dependabot.yml'
               - '.github/actionlint.yaml'
               - 'mise.toml'
+            # What the server image is built from and proven by.
+            image:
+              - '.containerignore'
+              - '.dockerignore'
+              - 'mise-tasks/build-image'
+              - 'mise-tasks/test-image'
+              - '**/Cargo.toml'
+              - 'Cargo.lock'
+              - '.cargo/**'
+              - 'locales/**'
+              - 'capsule-core/**'
+              - 'capsule-i18n/**'
+              - 'capsule-server/**'
+              - '.github/workflows/ci.yml'
+              - '.github/workflows/release.yml'
+            deploy:
+              - 'deploy/**'
+              - 'mise-tasks/lint-check-deploy'
+              - 'mise.toml'
+              - '.github/workflows/ci.yml'
             # What the online audit reads, with its script and its pin: a step of the `shell` job,
             # so every path here is in `shell` too.
             workflows:
@@ -865,6 +887,46 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: mise run audit-workflows
 
+  # The server image on this runner's architecture, with the Containerfile the release builds.
+  # Pushes nothing. The release proves both architectures again, on the digests it pushed.
+  image:
+    name: Server image
+    needs: changes
+    if: ${{ needs.changes.outputs.image == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up mise (task runner)
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install: false
+      - name: Build
+        env:
+          CAPSULE_CONTAINER_CLI: docker
+        run: mise run build-image
+      - name: Prove
+        env:
+          CAPSULE_CONTAINER_CLI: docker
+        run: mise run test-image
+
+  deploy:
+    name: Deployment manifests
+    needs: changes
+    if: ${{ needs.changes.outputs.deploy == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up mise (task runner + kubectl + kubeconform)
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+        with:
+          install_args: kubectl kubeconform
+      - name: Check
+        run: mise run lint-check-deploy
+
   kotlin:
     name: Kotlin (ktlint + detekt)
     needs: changes
@@ -951,7 +1013,7 @@ jobs:
     if: always()
     # TODO(track:deferred): re-add `kotlin` and `swift` here and to the loop below when mobile
     # resumes — see #389 (Android) and #391–#393 (Apple). Both jobs are disabled (`if: false`).
-    needs: [changes, commit-lint, rust, rust-advisories, rust-test, rust-containers, rust-kill-anywhere, rust-oidc, rust-cross-check, rust-cross, web, docs, docs-truth, markdown, shell]
+    needs: [changes, commit-lint, rust, rust-advisories, rust-test, rust-containers, rust-kill-anywhere, rust-oidc, rust-cross-check, rust-cross, web, docs, docs-truth, markdown, shell, image, deploy]
     runs-on: ubuntu-latest
     steps:
       - name: Verify required jobs succeeded
@@ -976,7 +1038,8 @@ jobs:
                    "${{ needs.rust-oidc.result }}" "${{ needs.rust-cross-check.result }}" "${{ needs.rust-cross.result }}" \
                    "${{ needs.web.result }}" \
                    "${{ needs.docs.result }}" "${{ needs.docs-truth.result }}" \
-                   "${{ needs.markdown.result }}" "${{ needs.shell.result }}"; do
+                   "${{ needs.markdown.result }}" "${{ needs.shell.result }}" \
+                   "${{ needs.image.result }}" "${{ needs.deploy.result }}"; do
             if [ "$r" = "failure" ] || [ "$r" = "cancelled" ]; then
               echo "A required job did not pass (result: $r)."
               exit 1

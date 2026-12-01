@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the Capsule index against the blob store
+
+[Timer]
+OnCalendar=Sun *-*-* 04:17:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

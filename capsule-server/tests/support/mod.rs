@@ -81,6 +81,7 @@ use capsule_server::federation::{
     Subscription, SubscriptionStore,
 };
 use capsule_server::gc::memory::InMemoryCollection;
+use capsule_server::health::{CheckFuture, HealthContext, ReadinessCheck};
 use capsule_server::index::authority::{AuthorityFacts, AuthorityFault, WritePrecondition};
 use capsule_server::index::memory::InMemoryAssetIndex;
 use capsule_server::index::{
@@ -1661,6 +1662,35 @@ impl ChunkReadPace for SwitchableChunkPace {
             std::time::Duration::from_millis(self.stall_millis.load(Ordering::SeqCst)),
             self.min_bytes_per_second.load(Ordering::SeqCst),
         )
+    }
+}
+
+/// A readiness check a case can fail.
+#[derive(Debug, Default)]
+pub(crate) struct SwitchableReadiness {
+    unready: AtomicBool,
+}
+
+impl SwitchableReadiness {
+    /// Make the next evaluation fail, or hold.
+    pub(crate) fn set_unready(&self, unready: bool) {
+        self.unready.store(unready, Ordering::SeqCst);
+    }
+}
+
+impl ReadinessCheck for SwitchableReadiness {
+    fn name(&self) -> &'static str {
+        "switchable"
+    }
+
+    fn check(&self) -> CheckFuture<'_> {
+        Box::pin(async {
+            if self.unready.load(Ordering::SeqCst) {
+                Err(REFUSAL.to_owned())
+            } else {
+                Ok(())
+            }
+        })
     }
 }
 
@@ -4536,6 +4566,8 @@ pub(crate) struct Fixture {
     pub(crate) chunk_pace: Arc<SwitchableChunkPace>,
     /// The account activity log the server records to.
     pub(crate) activity: Arc<SwitchableActivity>,
+    /// What `GET /readyz` is answered from.
+    pub(crate) readiness: Arc<SwitchableReadiness>,
     /// The activity module the server records through, for [`Self::activity_settled`].
     activity_context: ActivityContext,
 }
@@ -4668,6 +4700,7 @@ impl Fixture {
         let provider: Arc<dyn IdentityProvider> = provider.unwrap_or_else(|| idp.clone());
         let activity = Arc::new(SwitchableActivity::new());
         let activity_context = ActivityContext::new(activity.clone(), clock.clone());
+        let readiness = Arc::new(SwitchableReadiness::default());
 
         // One index behind both modules, which is what makes "upload it, then read it back off
         // the feed" a test of the server rather than of two disconnected doubles.
@@ -4766,6 +4799,7 @@ impl Fixture {
             ),
             counters: CounterContext::new(counters.clone(), clock.clone()),
             activity: activity_context.clone(),
+            health: HealthContext::new(vec![readiness.clone()]),
             totp: TotpContext::new(totp.clone(), codes.clone()),
             oidc: OidcContext::new(OidcCollaborators {
                 provider,
@@ -4823,6 +4857,7 @@ impl Fixture {
             oidc_devices,
             chunk_pace,
             activity,
+            readiness,
             activity_context,
         }
     }
@@ -4957,6 +4992,7 @@ impl Fixture {
             ),
             counters: CounterContext::new(Arc::new(InMemoryCounters::new()), clock.clone()),
             activity: ActivityContext::new(Arc::new(InMemoryActivity::new()), clock.clone()),
+            health: HealthContext::new(Vec::new()),
             totp: TotpContext::new(
                 Arc::new(InMemoryTotp::new()),
                 Arc::new(TotpCodes::new("Capsule")),

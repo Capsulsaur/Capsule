@@ -76,13 +76,19 @@ jsonwebtoken = { workspace = true }
 # loop that has to make progress while a request is awaiting the disk, and `#[tokio::main]` is
 # the attribute that starts it. Kynos's `server` feature already unifies `net`/`signal`/`rt` in;
 # these two are named here rather than relied on through it, so a Kynos feature change cannot
-# silently take the binary's runtime away.
+# silently take the binary's runtime away. `net` and `signal` are the same case, for the health
+# check's socket and the stop listener; `sync` and `time` for readiness, which is one evaluation
+# at a time under a deadline.
 tokio = { workspace = true, features = [
   "fs",
   "io-util",
   "rt",
   "rt-multi-thread",
   "macros",
+  "net",
+  "signal",
+  "sync",
+  "time",
 ] }
 # The `.reason.json` a quarantined blob keeps beside it (design/filesystem/server.md). The
 # encoding belongs to the filesystem *adapter*, not to the port's record — which derives no
@@ -166,6 +172,15 @@ sea-orm = { workspace = true }
 # pin. Written to **stderr**, so
 # `gen-openapi` and the operator commands keep a parseable stdout.
 tracing-subscriber = { workspace = true }
+
+# `access(2)`, which the standard library does not expose: the readiness check asks whether the
+# blob root is writable without writing in it. Already in the lock file through `tempfile`.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1.1", features = ["fs"] }
+
+# `geteuid`, so the read-only blob root case can say it proves nothing when run as root.
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { version = "1.1", features = ["process"] }
 
 [build-dependencies]
 # The server's own copy of the generated calls a federated pull makes (#1116): `build.rs` lowers
