@@ -1,0 +1,22 @@
+---
+// Starlight Sidebar override: Starlight's own sidebar, with a script that
+// keeps the current page's groups open (src/lib/sidebar-reveal.mjs). It is
+// composed here rather than wrapped because the script must run between the
+// persister's two restores: after the toggled groups, or they would close
+// again, and before the scroll position, or opening would move it.
+// `aria-hidden` keeps VoiceOver from reading it, as on Starlight's scripts.
+
+import MobileMenuFooter from 'virtual:starlight/components/MobileMenuFooter';
+import SidebarPersister from '@astrojs/starlight/components/SidebarPersister.astro';
+import SidebarSublist from '@astrojs/starlight/components/SidebarSublist.astro';
+import { installScript } from '../lib/sidebar-reveal.mjs';
+
+const { sidebar } = Astro.locals.starlightRoute;
+---
+
+<SidebarPersister>
+  <SidebarSublist sublist={sidebar} />
+  <script is:inline aria-hidden="true" set:html={installScript()} />
+</SidebarPersister>
+
+<div class="md:sl-hidden"><MobileMenuFooter /></div>
