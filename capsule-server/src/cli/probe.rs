@@ -62,3 +62,6 @@ async fn ask(address: SocketAddr) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

@@ -1665,7 +1665,6 @@ impl ChunkReadPace for SwitchableChunkPace {
     }
 }
 
-/// An activity log that can be made to fail, or to hang, on demand.
 /// A readiness check a case can fail.
 #[derive(Debug, Default)]
 pub(crate) struct SwitchableReadiness {
@@ -1695,6 +1694,7 @@ impl ReadinessCheck for SwitchableReadiness {
     }
 }
 
+/// An activity log that can be made to fail, or to hang, on demand.
 #[derive(Debug, Default)]
 pub(crate) struct SwitchableActivity {
     inner: InMemoryActivity,

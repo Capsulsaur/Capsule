@@ -1,6 +1,6 @@
 //! The readiness rules, over scripted checks, a real directory and a real database.
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 
 use super::*;
 
@@ -127,8 +127,8 @@ async fn a_read_only_blob_root_is_not_ready() {
     assert!(held.is_err());
 }
 
-/// A migrated database is ready, one that lost a migration record is not, and neither is one
-/// that has gone away.
+/// A migrated database is ready, and so is one a newer binary migrated; one that lost a
+/// migration record is not. (`mise run test-image` stops a database under a running server.)
 #[tokio::test]
 async fn the_database_is_ready_while_its_schema_is_current() {
     use sea_orm::ConnectionTrait as _;
@@ -142,6 +142,18 @@ async fn the_database_is_ready_while_its_schema_is_current() {
 
     database
         .connection()
+        .execute_unprepared("INSERT INTO seaql_migrations VALUES ('m99991231_000001_newer', 0)")
+        .await
+        .expect("a newer migration is recorded");
+    assert_eq!(check.check().await, Ok(()));
+    database
+        .connection()
+        .execute_unprepared("DELETE FROM seaql_migrations WHERE version LIKE 'm9999%'")
+        .await
+        .expect("it is removed");
+
+    database
+        .connection()
         .execute_unprepared(
             "DELETE FROM seaql_migrations WHERE version = \
              (SELECT max(version) FROM seaql_migrations)",
@@ -149,4 +161,61 @@ async fn the_database_is_ready_while_its_schema_is_current() {
         .await
         .expect("the ledger row is removed");
     assert!(check.check().await.is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_caller_that_hangs_up_still_leaves_one_shared_answer() {
+    let check = Arc::new(Scripted {
+        takes: Duration::from_millis(500),
+        ..Scripted::default()
+    });
+    let health = HealthContext::new(vec![check.clone()]);
+
+    for _ in 0..20 {
+        let abandoned = tokio::time::timeout(Duration::from_millis(1), health.ready()).await;
+        assert!(abandoned.is_err(), "the caller left before the answer");
+    }
+    assert!(health.ready().await);
+    assert_eq!(check.asked.load(Ordering::SeqCst), 1);
+}
+
+/// One check that hangs does not stop another from being asked, so the log names both.
+#[tokio::test(start_paused = true)]
+async fn a_hung_check_does_not_hide_the_others() {
+    let hung = Arc::new(Scripted {
+        takes: Duration::from_hours(1),
+        ..Scripted::default()
+    });
+    let other = failing();
+    let health = HealthContext::new(vec![hung, other.clone()]);
+
+    assert!(!health.ready().await);
+    assert_eq!(other.asked.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_hung_filesystem_holds_one_thread_and_recovers() {
+    let check = BlobRootReady::new("/");
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let hung = check.ask(move |_| {
+        held.recv().expect("released");
+        Ok(())
+    });
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), hung)
+            .await
+            .is_err()
+    );
+    assert!(
+        check
+            .ask(|_| panic!("a second thread was taken"))
+            .await
+            .is_err()
+    );
+
+    release.send(()).expect("the thread is waiting");
+    while check.outstanding.load(Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(check.ask(|_| Ok(())).await, Ok(()));
 }

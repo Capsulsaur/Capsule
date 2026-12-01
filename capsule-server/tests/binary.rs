@@ -1040,6 +1040,12 @@ fn healthcheck_exits_zero_against_a_live_server_and_one_once_it_is_gone() {
         .expect("an address");
 
     assert_eq!(healthcheck(address).0, Some(0));
+    // The assembled readiness, on the in-memory arm: the blob root alone.
+    let ready = tokio::runtime::Runtime::new()
+        .expect("a runtime")
+        .block_on(reqwest::get(format!("{}/readyz", serving.base_url)))
+        .expect("an answer");
+    assert_eq!(ready.status(), reqwest::StatusCode::OK);
     // The image binds every interface; the check then goes through loopback.
     let unspecified = std::net::SocketAddr::new([0, 0, 0, 0].into(), address.port());
     assert_eq!(healthcheck(unspecified).0, Some(0));
@@ -1183,11 +1189,15 @@ fn a_second_signal_does_not_wait_for_the_drain() {
     assert!(child.try_wait().expect("waitable").is_none(), "draining");
     sigterm(&child);
     let deadline = Instant::now() + EXIT_TIMEOUT;
-    while child.try_wait().expect("waitable").is_none() {
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("waitable") {
+            break status;
+        }
         if Instant::now() > deadline {
             let _ = child.kill();
             panic!("a second signal did not stop the server");
         }
         std::thread::sleep(Duration::from_millis(25));
-    }
+    };
+    assert_eq!(status.code(), Some(1), "an unfinished drain is a failure");
 }

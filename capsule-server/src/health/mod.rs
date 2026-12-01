@@ -8,13 +8,14 @@
 //! # Safe to expose
 //!
 //! The routes take no credential, so a stranger may call them as fast as they like. One
-//! evaluation is therefore shared by every caller for [`CACHE_FOR`], runs one at a time, and is
-//! cut at [`DEADLINE`]. **Why** a server is not ready goes to the log and never to the response.
+//! evaluation is therefore shared by every caller for [`CACHE_FOR`], runs one at a time whether or
+//! not its caller waits, and is cut at [`DEADLINE`]. **Why** a server is not ready goes to the log and never to the response.
 
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use sea_orm::DatabaseConnection;
@@ -82,13 +83,39 @@ impl ReadinessCheck for DatabaseReady {
 #[derive(Debug)]
 pub struct BlobRootReady {
     root: std::path::PathBuf,
+    /// Whether a call has not come back. A filesystem that hangs holds a blocking thread for as
+    /// long as it hangs, so it is given one and not one per probe.
+    outstanding: Arc<AtomicBool>,
 }
 
 impl BlobRootReady {
     /// A check on `root`.
     #[must_use]
     pub fn new(root: impl Into<std::path::PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            outstanding: Arc::default(),
+        }
+    }
+
+    /// Ask `probe` about the root on a blocking thread, unless an earlier one is still there.
+    async fn ask(
+        &self,
+        probe: impl FnOnce(&std::path::Path) -> std::io::Result<()> + Send + 'static,
+    ) -> Result<(), String> {
+        if self.outstanding.swap(true, Ordering::SeqCst) {
+            return Err("an earlier check of the filesystem has not returned".to_owned());
+        }
+        let root = self.root.clone();
+        let outstanding = self.outstanding.clone();
+        tokio::task::spawn_blocking(move || {
+            let answer = probe(&root);
+            outstanding.store(false, Ordering::SeqCst);
+            answer
+        })
+        .await
+        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())
     }
 }
 
@@ -98,13 +125,7 @@ impl ReadinessCheck for BlobRootReady {
     }
 
     fn check(&self) -> CheckFuture<'_> {
-        let root = self.root.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || writable(&root))
-                .await
-                .map_err(|error| error.to_string())?
-                .map_err(|error| error.to_string())
-        })
+        Box::pin(self.ask(writable))
     }
 }
 
@@ -149,20 +170,28 @@ impl HealthContext {
     }
 
     /// Whether this process can serve, at most [`CACHE_FOR`] stale.
+    ///
+    /// On a task of its own, so a caller that hangs up neither abandons a query on a pooled
+    /// connection nor loses the answer the next caller would have shared.
     pub async fn ready(&self) -> bool {
+        let health = self.clone();
+        tokio::spawn(async move { health.cached().await })
+            .await
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, "the readiness evaluation did not complete");
+                false
+            })
+    }
+
+    /// The last evaluation while it is fresh, or a new one.
+    async fn cached(&self) -> bool {
         let mut last = self.last.lock().await;
         if let Some(held) = *last
             && held.at.elapsed() < CACHE_FOR
         {
             return held.ready;
         }
-
-        let ready = tokio::time::timeout(DEADLINE, self.evaluate())
-            .await
-            .unwrap_or_else(|_| {
-                tracing::warn!(deadline = ?DEADLINE, "the readiness checks did not finish in time");
-                false
-            });
+        let ready = self.evaluate().await;
         if last.is_some_and(|before| before.ready != ready) {
             tracing::info!(ready, "readiness changed");
         }
@@ -173,15 +202,22 @@ impl HealthContext {
         ready
     }
 
-    /// Run every check, logging each that fails.
+    /// Run every check at once, each under [`DEADLINE`], logging by name each that does not hold.
     async fn evaluate(&self) -> bool {
-        let mut ready = true;
+        let mut running = tokio::task::JoinSet::new();
         for check in self.checks.iter() {
-            if let Err(detail) = check.check().await {
-                tracing::warn!(check = check.name(), %detail, "a readiness check failed");
-                ready = false;
-            }
+            let check = Arc::clone(check);
+            running.spawn(async move {
+                let failed = match tokio::time::timeout(DEADLINE, check.check()).await {
+                    Ok(Ok(())) => return true,
+                    Ok(Err(detail)) => detail,
+                    Err(_) => format!("did not answer within {DEADLINE:?}"),
+                };
+                tracing::warn!(check = check.name(), detail = %failed, "a readiness check failed");
+                false
+            });
         }
+        let ready = running.join_all().await.into_iter().all(|held| held);
         tracing::trace!(ready, checks = self.checks.len(), "evaluated readiness");
         ready
     }
