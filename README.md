@@ -37,8 +37,8 @@ ones being worked on now:
 ## What works today
 
 The [design docs](https://capsule.justinchung.net/design/) state each contract as numbered rules, and mark every rule
-that is not built with the issue that tracks it. The table is generated from those marks. A built rule has code behind
-it; it has not necessarily been attacked yet, which is what the current phase is for.
+that is not built with the issue that tracks it. The table is generated from those marks. A rule is marked
+built by whoever wrote its page, and no check proves it: attacking those marks is what the current phase is for.
 
 <!-- status:begin -->
 
