@@ -43,6 +43,7 @@ pub type Regions = BTreeMap<Uuid, Lww<Option<Region>>>;
 
 /// A region's outline, in coordinates normalized to `[0, 1]` over the display orientation.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum RegionShape {
     /// A circle centred at `(cx, cy)` (fractions of width / height) with radius `r`, a fraction
@@ -128,6 +129,7 @@ impl RegionShape {
 
 /// One labelled region of an image.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Region {
     /// The outline.
     pub shape: RegionShape,

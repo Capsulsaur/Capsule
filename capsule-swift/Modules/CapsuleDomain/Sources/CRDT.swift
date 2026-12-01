@@ -49,7 +49,7 @@ extension Stamped: Hashable where Value: Hashable {}
 /// that strips the superseded log is in violation of *Threat Model — Forbidden
 /// Client Behaviors*.
 public struct Lww<Value: Sendable & Equatable>: Sendable, Equatable {
-    /// The cap on the superseded log — 16, matching `superseded_captions` in
+    /// The cap on the superseded log — 16, matching the `superseded` log in
     /// the sidecar schema.
     public static var supersededCap: Int { 16 }
 

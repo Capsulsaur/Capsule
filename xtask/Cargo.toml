@@ -8,7 +8,8 @@ publish.workspace = true
 [dependencies]
 # capsule-core (host, default features) seals the cross-language share-link KAT fixture
 # (`share-kat`) with the exact issuer encapsulation the browser (`capsule-wasm`) reopens.
-capsule-core = { path = "../capsule-core" }
+# `schema` describes the sidecar types for `metadata-schema`.
+capsule-core = { path = "../capsule-core", features = ["schema"] }
 # capsule-i18n owns the CLDR cardinal plural rules. The generator needs the same table the
 # runtime selects with — which categories a language can select decides which
 # `<item quantity=…>` arms Android may carry — and two copies of it in two crates would drift. The generator writes this crate's bundles; the committed output means there

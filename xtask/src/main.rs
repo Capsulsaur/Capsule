@@ -30,6 +30,8 @@
 //!   carry every declaration the native clients consume and dumps them into the committed
 //!   `capsule-sdk/bindings-surface.json` (see [`bindings_surface`]). `mise run gen-bindings`
 //!   runs it after generating the sources.
+//! - `metadata-schema [--check]` writes the description of the sidecar types the docs render to
+//!   the committed `capsule-core/metadata-schema.json` (see [`metadata_schema`]).
 //! - `bench-apps <import | compare | record>` normalizes the apps' responsiveness parity
 //!   benchmark reports, records per-device baselines and fails on a regression past one (see
 //!   [`bench_apps`]).
@@ -42,6 +44,7 @@ mod bindings_surface;
 mod drop_kat;
 mod i18n;
 mod i18n_guard;
+mod metadata_schema;
 mod screenshot;
 mod share_kat;
 mod test_layout;
@@ -56,7 +59,7 @@ use regex::{Captures, Regex};
 use semver::Version;
 use toml_edit::Item;
 
-const USAGE: &str = "usage: xtask <set-version <X.Y.Z> | i18n [--check | --todo <locale> | --stamp] | i18n-guard | translate-readme [--check | --extract] | share-kat [<out-path>] | drop-kat [<out-path>] | wasm-surface [--check] | bindings-surface [--check] | architecture-check | test-layout-check | bench-apps <import | compare | record> | screenshot-seed [--anchor YYYY-MM-DD] | screenshot-compose --input <png> --output <png>>";
+const USAGE: &str = "usage: xtask <set-version <X.Y.Z> | i18n [--check | --todo <locale> | --stamp] | i18n-guard | translate-readme [--check | --extract] | share-kat [<out-path>] | drop-kat [<out-path>] | wasm-surface [--check] | bindings-surface [--check] | metadata-schema [--check] | architecture-check | test-layout-check | bench-apps <import | compare | record> | screenshot-seed [--anchor YYYY-MM-DD] | screenshot-compose --input <png> --output <png>>";
 
 /// Default output path (repo-relative) for the share-link KAT fixture the bun test consumes.
 const SHARE_KAT_OUT: &str = "capsule-web/src/generated/share-kat.json";
@@ -106,6 +109,7 @@ fn main() -> Result<()> {
         }
         Some("wasm-surface") => wasm_surface::run(&repo_root(), check_flag(args.next())?),
         Some("bindings-surface") => bindings_surface::run(&repo_root(), check_flag(args.next())?),
+        Some("metadata-schema") => metadata_schema::run(&repo_root(), check_flag(args.next())?),
         Some("bench-apps") => bench_apps::run(args),
         Some("screenshot-seed") => screenshot::run_seed(&repo_root(), args),
         Some("screenshot-compose") => screenshot::run_compose(args),

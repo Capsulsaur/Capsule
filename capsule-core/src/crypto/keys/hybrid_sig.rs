@@ -319,11 +319,18 @@ impl std::fmt::Debug for HybridVerifyingKey {
 
 // ── serde: signatures and verifying keys serialize as CBOR byte strings ─────────
 
+/// A hybrid signature over the canonical map without its `signature` key.
 #[derive(Serialize, Deserialize)]
-struct SigWire {
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "HybridSignature"))]
+pub(crate) struct SigWire {
+    /// The classical half: Ed25519 (64 bytes), or DER-encoded ECDSA-P256.
     #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "schema", schemars(with = "crate::sidecar::schema::Bytes"))]
     ed: Vec<u8>,
+    /// The ML-DSA-65 half.
     #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "schema", schemars(with = "crate::sidecar::schema::Bytes"))]
     ml: Vec<u8>,
 }
 

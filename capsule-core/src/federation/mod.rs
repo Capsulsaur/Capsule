@@ -77,7 +77,7 @@ impl<'de> Deserialize<'de> for MemberHint {
 /// [Federation — The Album-Group Assertion]).
 ///
 /// The union of per-album assertions *is* the group; there is no shared mutable group object.
-/// `group_name` converges across participants by LWW exactly like `caption_lww`, so a concurrent
+/// `group_name` converges across participants by LWW exactly like `caption`, so a concurrent
 /// rename on two constituents reconciles to one name regardless of arrival order.
 ///
 /// [Federation — The Album-Group Assertion]: https://docs/design/federation/#the-album-group-assertion
@@ -86,7 +86,7 @@ pub struct AlbumGroupAssertion {
     /// The group this constituent asserts membership of (UUIDv7, minted by the creator).
     pub group_id: Uuid,
     /// The group's display name — an LWW register that converges across every participant's
-    /// assertion, like `caption_lww` (SSoT: Metadata — Collaborative Metadata).
+    /// assertion, like `caption` (SSoT: Metadata — Collaborative Metadata).
     pub group_name: Lww<String>,
     /// Advisory sibling hints — where the *other* constituents are claimed to live. Never
     /// trusted for admission; only used to know where to ask.

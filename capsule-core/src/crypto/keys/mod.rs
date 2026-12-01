@@ -39,6 +39,8 @@ pub use hardware::MockHardwareSigner;
 pub use hardware::{
     HardwareBackedSigner, HardwareKeyAgreement, HardwareSigner, HardwareSignerError,
 };
+#[cfg(feature = "schema")]
+pub(crate) use hybrid_sig::SigWire;
 pub use hybrid_sig::{ClassicalAlgorithm, HybridSignature, HybridSigningKey, HybridVerifyingKey};
 // Derandomized encapsulation: crate-internal, for the deterministic drop-seal known-answer path
 // (`drop::seal_drop_derand`). Never on the public API. Its eseed length is public, because

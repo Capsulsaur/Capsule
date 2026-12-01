@@ -18,9 +18,12 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The capture metadata of an as-imported GPS fix. A writer stores `None` rather than an
+/// What the original recorded about its GPS fix beyond the position (A7).
+///
+/// A writer stores `None` rather than an
 /// [`is_empty`](Self::is_empty) capture, so a fix with no extra data encodes as it always did.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct GpsCapture {
     /// Altitude of the fix.
@@ -29,14 +32,15 @@ pub struct GpsCapture {
     /// Horizontal accuracy of the fix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accuracy: Option<GpsAccuracy>,
-    /// The GPS receiver's own UTC time of the fix, RFC 3339. Independent of the camera clock,
+    /// The GPS receiver's own UTC time of the fix. Independent of the camera clock,
     /// which `capture_timestamp` comes from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(extend("x-type" = "RFC3339")))]
     pub gps_time: Option<String>,
     /// The direction the camera faced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direction: Option<Bearing>,
-    /// Why the stored datum may be wrong, so a client can mark the pin approximate.
+    /// Why the stored datum may be wrong, so a client can mark the pin approximate (J6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub datum_ambiguity: Option<DatumAmbiguity>,
 }
@@ -51,6 +55,7 @@ impl GpsCapture {
 
 /// An altitude in metres, with the surface it is measured from.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Altitude {
     /// Metres above (positive) or below (negative) the reference surface.
@@ -59,8 +64,9 @@ pub struct Altitude {
     pub reference: HeightReference,
 }
 
-/// The surface an [`Altitude`] is measured from (closed set).
+/// The surface an altitude is measured from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum HeightReference {
     /// Mean sea level (orthometric): EXIF `GPSAltitudeRef` 0 and 1.
@@ -71,6 +77,7 @@ pub enum HeightReference {
 
 /// A horizontal accuracy in metres, with what the number means.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct GpsAccuracy {
     /// The horizontal radius, in metres.
@@ -79,8 +86,9 @@ pub struct GpsAccuracy {
     pub kind: AccuracyKind,
 }
 
-/// The statistical meaning of a [`GpsAccuracy`] (closed set).
+/// The statistical meaning of a horizontal accuracy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum AccuracyKind {
     /// A stated bound the true position lies within: EXIF `GPSHPositioningError`.
@@ -95,6 +103,7 @@ pub enum AccuracyKind {
 
 /// A direction in degrees clockwise from north, `[0, 360)`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Bearing {
     /// Degrees clockwise from north.
@@ -104,8 +113,9 @@ pub struct Bearing {
     pub reference: Option<NorthReference>,
 }
 
-/// The north a [`Bearing`] is measured from (closed set).
+/// The north a direction is measured from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum NorthReference {
     /// Geographic north.
@@ -114,8 +124,9 @@ pub enum NorthReference {
     Magnetic,
 }
 
-/// Why a fix's stored datum may not be the one it was taken in (closed set).
+/// Why a fix's stored datum may not be the one it was taken in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum DatumAmbiguity {
     /// The file named no datum and the fix lies inside China, where a Chinese-market device may

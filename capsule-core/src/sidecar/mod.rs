@@ -4,7 +4,11 @@ pub mod gps_capture;
 pub(crate) mod label;
 pub(crate) mod library_config;
 pub mod library_version;
+#[cfg(feature = "schema")]
+pub mod planned;
 pub(crate) mod region;
+#[cfg(feature = "schema")]
+pub mod schema;
 pub mod shape;
 pub mod sidecar_v1;
 pub(crate) mod signed_doc;

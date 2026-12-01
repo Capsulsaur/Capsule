@@ -18,8 +18,10 @@ use uuid::Uuid;
 
 /// A per-device, per-(asset, OR-set) monotonic add identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AddId {
-    /// The issuing device (UUIDv4).
+    /// The issuing device.
+    #[cfg_attr(feature = "schema", schemars(extend("x-type" = "UUIDv4")))]
     pub device: Uuid,
     /// Monotonic counter, unique per `(device, asset, OR-set)`.
     pub counter: u64,
@@ -31,10 +33,13 @@ pub struct UnobservedRemove;
 
 /// An observed-remove set of `T`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OrSet_{T}", extend("x-crdt" = "or_set")))]
 pub struct OrSet<T: Ord + Clone> {
-    /// Observed adds: `add_id -> element`.
+    /// Observed adds: add id to element.
+    #[cfg_attr(feature = "schema", schemars(extend("x-key" = "AddId")))]
     adds: BTreeMap<AddId, T>,
-    /// Tombstoned `add_id`s.
+    /// Tombstoned add ids.
     removes: BTreeSet<AddId>,
 }
 

@@ -98,13 +98,13 @@ audit: none
 | AI tags                  | `tags_ai`, current generation only ([](/design/ai/#ai-output-containment))                               | vocabulary                                                  |
 | People                   | named people ([](/design/people/)); before people clusters ship, region labels are how a person is named | vocabulary                                                  |
 | Place names              | the place-name cache ([](/design/places/#place-names))                                                   | vocabulary                                                  |
-| Captions                 | `caption_lww`                                                                                            | caption FTS                                                 |
+| Captions                 | `caption`                                                                                                | caption FTS                                                 |
 | Recognised text          | the text-recognition output of the current model ([](/design/ai/#text-recognition))                      | text FTS                                                    |
 | Album                    | container album and its name                                                                             | vocabulary + `album_id`                                     |
 | Camera and lens          | `camera_id.model`, `capture_settings` ([](/design/metadata/#capture-settings))                           | vocabulary                                                  |
 | Dates                    | effective capture time, import time                                                                      | B-tree                                                      |
 | Media kind, content type | `content_type`, Live Photo stacks                                                                        | B-tree                                                      |
-| Rating, cull, favorite   | `rating_lww`, `cull`                                                                                     | B-tree                                                      |
+| Rating, cull, favorite   | `rating`, `cull`                                                                                         | B-tree                                                      |
 | Location                 | effective `gps`                                                                                          | the location index ([](/design/places/#the-location-index)) |
 
 - **X2.** Camera and lens become searchable only once the sidecar carries them ([](#known-gaps)).

@@ -27,6 +27,7 @@ pub const SIDECAR_SCHEMA_V1: u16 = 1;
 
 /// Pixel dimensions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Dimensions {
     /// Width in pixels.
     pub width: u32,
@@ -34,11 +35,13 @@ pub struct Dimensions {
     pub height: u32,
 }
 
-/// Low-quality image placeholder (image-derived; lives in the encrypted sidecar).
+/// Low-quality image placeholder, computed from the image.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Lqip {
     /// Chromahash bytes.
     #[serde(with = "serde_bytes")]
+    #[cfg_attr(feature = "schema", schemars(with = "super::schema::Bytes"))]
     pub chromahash: Vec<u8>,
     /// LQIP format version.
     pub format_version: u16,
@@ -46,41 +49,47 @@ pub struct Lqip {
     pub dominant_color: [u8; 3],
 }
 
-/// Camera identifier (fingerprinting surface — stripped on export by default).
+/// The camera body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CameraId {
     /// Camera model.
     pub model: String,
-    /// Per-device serial number.
+    /// Per-device serial number, empty when the original records none.
     pub serial: String,
 }
 
-/// The source of a GPS fix (closed enum per protocol version).
+/// The source of a GPS fix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum GpsSource {
     /// From the file's EXIF.
     Exif,
     /// User-entered.
     Manual,
-    /// Derived (e.g. from a nearby asset).
+    /// Computed from other evidence, such as a GPS track or a nearby asset (E4).
     Derived,
 }
 
-/// Geolocation, stored **verbatim in the datum the source supplied** (SSoT:
-/// [Metadata — Geolocation]). Never converted at rest; datum-tagged by [`datum`](Gps::datum).
+/// A position, stored **verbatim in the datum the source supplied**, never converted at rest
+/// (E5).
+///
+/// SSoT: [Metadata — Geolocation].
 ///
 /// [Metadata — Geolocation]: https://docs/design/metadata/#geolocation
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct Gps {
-    /// Latitude, in [`datum`](Gps::datum).
+    /// Latitude, in `datum`.
     pub lat: f64,
-    /// Longitude, in [`datum`](Gps::datum).
+    /// Longitude, in `datum`.
     pub lon: f64,
     /// Provenance of the fix.
     pub source: GpsSource,
-    /// The coordinate datum `lat`/`lon` are expressed in. **Wire-absent when
-    /// [`Wgs84`](GpsDatum::Wgs84)** (the default): a `Wgs84` fix omits this key so every
+    /// The datum `lat` and `lon` are in. Absent means `wgs84` (E5, E6).
+    ///
+    /// **Wire-absent when [`Wgs84`](GpsDatum::Wgs84)** (the default): a `Wgs84` fix omits this key so every
     /// pre-`datum` sidecar and known-answer vector stays byte-identical, and a `gps` value
     /// with no `datum` key decodes back to `Wgs84`. Additive optional key within sidecar
     /// schema v1 — no `sidecar_schema` bump. `datum` travels with `lat`/`lon` in one
@@ -91,6 +100,7 @@ pub struct Gps {
 
 /// An AI-suggested tag (kept in a structurally separate OR-set from user tags).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct AiTag {
     /// The tag text.
     pub tag: String,
@@ -102,6 +112,7 @@ pub struct AiTag {
 
 /// Role of an asset within a stack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum StackRole {
     /// The stack's representative ("best photo").
@@ -112,12 +123,14 @@ pub enum StackRole {
     Proxy,
 }
 
-/// Stack grouping for this asset (metadata-only; never touches asset bytes).
+/// Stack grouping for this asset. Metadata only; it never touches asset bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct StackMembership {
-    /// The stack id (UUIDv7).
+    /// The stack id.
+    #[cfg_attr(feature = "schema", schemars(extend("x-type" = "UUIDv7")))]
     pub stack_id: Uuid,
-    /// Closed stack-type enum.
+    /// What the stack groups.
     pub stack_type: StackType,
     /// This asset's role in the stack.
     pub role: StackRole,
@@ -125,9 +138,9 @@ pub struct StackMembership {
     pub member_index: Option<u32>,
 }
 
-/// Trinary culling flag (owner: Asset Organization — Culling). `Neutral` is the
-/// never-flagged state and the wire-absent default.
+/// Trinary culling flag ([Culling](/design/organization/#culling)).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum CullFlag {
     /// Marked as a keeper.
@@ -139,99 +152,237 @@ pub enum CullFlag {
     Reject,
 }
 
-/// The signed CBOR sidecar v1.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SidecarV1 {
-    /// Schema version — serialized as integer **field 0** (sorts first canonically).
-    pub sidecar_schema: u16,
-    /// Matches the asset's manifest.
-    pub crypto_suite_id: u16,
-    /// Asset id (UUIDv7).
-    pub uuid: Uuid,
-    /// Canonical plaintext digest.
-    pub hash: Hash32,
-    /// RFC3339 capture time **as imported**: what the original's own metadata (or the
-    /// exporter's record it was folded with) said when the asset entered the library. A
-    /// user's correction never overwrites it; it lands in
-    /// [`capture_timestamp_user`](Self::capture_timestamp_user), and
-    /// [`effective_capture_timestamp`](Self::effective_capture_timestamp) is the instant the
-    /// asset is dated by.
-    pub capture_timestamp: String,
-    /// The user's capture-time correction: an LWW register over an RFC3339 instant, written by
-    /// `Workspace::set_capture_timestamp`. Wire-absent when never written, so every sidecar
-    /// without a correction encodes byte-identically to before the field existed; an older
-    /// reader keeps it verbatim as an unknown key.
-    pub capture_timestamp_user: Lww<String>,
-    /// RFC3339 import time.
-    pub import_timestamp: String,
-    /// Closed content-type string per protocol version.
-    pub content_type: String,
-    /// Pixel dimensions, if known.
-    pub dimensions: Option<Dimensions>,
-    /// Display placeholder.
-    pub lqip: Option<Lqip>,
-    /// User tags (OR-set).
-    pub tags_user: OrSet<String>,
-    /// AI tags (separate OR-set; cannot overwrite user tags).
-    pub tags_ai: OrSet<AiTag>,
-    /// Caption LWW register (with superseded log).
-    pub caption: Lww<String>,
-    /// Rating LWW register.
-    pub rating: Lww<u8>,
-    /// Stack membership: an LWW register over `Option<StackMembership>` so stack
-    /// edits (join, move, leave = `None`) converge order-independently under the
-    /// same `(ts, device_id)` rule as caption/rating — grouping is convergent by
-    /// construction, not convention. Wire-absent default = the never-written
-    /// register (distinct from an explicit removal, which is a stamped `None`).
-    pub stack_membership: Lww<Option<StackMembership>>,
-    /// Labelled image regions: region id (UUIDv7) to its register, a stamped `None` being a
-    /// deleted region (owner: [Organization — Labels]). Merged by
-    /// [`merge_regions`](super::merge_regions), not as plain LWW. Wire-absent when empty, so
-    /// every sidecar without regions encodes byte-identically to before the field existed; an
-    /// older reader keeps it verbatim as an unknown key.
-    ///
-    /// [Organization — Labels]: https://docs/design/organization/#labels
-    pub regions: Regions,
-    /// Culling flag: LWW register over the trinary [`CullFlag`]. Wire-absent
-    /// default = never flagged (`Neutral`).
-    pub cull: Lww<CullFlag>,
-    /// Hidden flag: LWW register; hidden assets are excluded from default views
-    /// (owner: Asset Organization — Hidden Assets). Wire-absent default = visible.
-    pub hidden: Lww<bool>,
-    /// Camera identifier (export-stripped).
-    pub camera_id: Option<CameraId>,
-    /// Importing device id (UUIDv4; export-stripped).
-    pub device_id: Uuid,
-    /// Importing session id (UUIDv7; export-stripped).
-    pub session_id: Uuid,
-    /// Geolocation **as imported** (export-rounded). A user's location edit never overwrites
-    /// it; it lands in [`gps_user`](Self::gps_user), and
-    /// [`effective_gps`](Self::effective_gps) is the location the asset is placed at.
-    pub gps: Option<Gps>,
-    /// What the camera recorded about the as-imported [`gps`](Self::gps) fix beyond its
-    /// position — altitude, accuracy, GPS time, direction, datum ambiguity. Written once at
-    /// import; a top-level key (not inside `gps`) so a reader that predates it keeps it as an
-    /// unknown key and re-signs it intact. Wire-absent when `None` (stripped on export unless
-    /// full GPS is retained).
-    pub gps_capture: Option<GpsCapture>,
-    /// The user's location edit: an LWW register over `Option<Gps>`, written by
-    /// `Workspace::set_location` with [`GpsSource::Manual`]. A stamped `None` is an explicit
-    /// "no location", which hides an as-imported fix without erasing it. Wire-absent when never
-    /// written (export-rounded like `gps`).
-    pub gps_user: Lww<Option<Gps>>,
-    /// The **prior** provenance head — the record *preceding* the write that seals this sidecar,
-    /// always equal to that write's manifest `prior_provenance_hash` (SSoT:
-    /// [Metadata — Provenance Binding and Sealing Order]). Referencing the prior head (not the
-    /// sealing write's own record) keeps the binding well-founded — the manifest commits to this
-    /// sidecar's `metadata_blob_hash`, so a sidecar referencing that manifest would be a cycle.
-    /// Wire-absent (`None`) exactly on the initial `create`.
-    ///
-    /// [Metadata — Provenance Binding and Sealing Order]: https://docs/design/metadata/#provenance-binding-and-sealing-order
-    pub provenance_chain_hash: Option<Hash32>,
-    /// Unknown CBOR keys preserved verbatim (re-sorted canonically; covered by signature).
-    pub unknown: BTreeMap<String, Value>,
-    /// Hybrid signature over every byte above (the canonical map minus this field).
-    pub signature: Option<HybridSignature>,
+/// Declares the sidecar's keys once: the struct, its encoder, its decoder and, under `schema`,
+/// the description the docs are generated from all expand from the same rows, so a key cannot
+/// exist in one and not another. A row is
+/// `presence key: Type [as "wire scalar"]`, where presence is
+///
+/// - `required`: always written; a sidecar without it does not decode;
+/// - `optional`: an `Option`, absent from the wire when `None`;
+/// - `register`: absent from the wire when equal to its default, so a sidecar that never wrote
+///   it encodes byte-identically to before the key existed.
+///
+/// The first paragraph of a row's doc comment is published in the docs; later paragraphs are
+/// rustdoc only. `sidecar_schema`, `unknown` and `signature` have their own wire rules and are
+/// written out in the macro.
+macro_rules! sidecar_fields {
+    ($( group $group:literal { $(
+        $(#[doc = $doc:literal])+
+        $presence:ident $name:ident: $ty:ty $(as $scalar:literal)?,
+    )+ } )+) => {
+        /// The signed CBOR sidecar v1.
+        #[derive(Debug, Clone, PartialEq)]
+        pub struct SidecarV1 {
+            /// Schema version — serialized as integer **field 0** (sorts first canonically).
+            pub sidecar_schema: u16,
+            $($( $(#[doc = $doc])+ pub $name: $ty, )+)+
+            /// Unknown CBOR keys preserved verbatim (re-sorted canonically; covered by signature).
+            pub unknown: BTreeMap<String, Value>,
+            /// Hybrid signature over every byte above (the canonical map minus this field).
+            pub signature: Option<HybridSignature>,
+        }
+
+        impl SidecarV1 {
+            /// Build the CBOR map (as ordered entries) with `sidecar_schema` at integer key 0 and
+            /// every other field under a text key. If `include_signature`, the `signature` entry is
+            /// appended (used for the full record; excluded for signing bytes).
+            fn to_entries(&self, include_signature: bool) -> Vec<(Value, Value)> {
+                // Field 0: schema version (integer key — sorts before all text keys).
+                let mut m: Vec<(Value, Value)> = vec![(
+                    Value::Integer(0u8.into()),
+                    Value::Integer(self.sidecar_schema.into()),
+                )];
+                $($( sidecar_fields!(@put $presence, m, self.$name, stringify!($name)); )+)+
+                // Merge preserved unknown fields (canonical encode re-sorts everything).
+                for (k, v) in &self.unknown {
+                    m.push((Value::Text(k.clone()), v.clone()));
+                }
+                if include_signature && let Some(sig) = &self.signature {
+                    m.push((Value::Text("signature".to_string()), to_value(sig)));
+                }
+                m
+            }
+
+            /// Build a sidecar from its schema version and text-keyed entries. Whatever no row
+            /// claims is unknown, and is preserved verbatim.
+            fn from_entries(
+                sidecar_schema: u16,
+                mut text: BTreeMap<String, Value>,
+            ) -> Result<Self, String> {
+                $($( let $name: $ty =
+                    sidecar_fields!(@take $presence, text, stringify!($name)); )+)+
+                let signature = take_optional(&mut text, "signature")?;
+                Ok(SidecarV1 {
+                    sidecar_schema,
+                    $($( $name, )+)+
+                    unknown: text,
+                    signature,
+                })
+            }
+        }
+
+        /// The sidecar's text keys, in declaration order.
+        #[cfg(feature = "schema")]
+        pub(super) fn field_rows(
+            generator: &mut schemars::SchemaGenerator,
+        ) -> Vec<super::schema::FieldRow> {
+            vec![$($( super::schema::FieldRow {
+                group: $group,
+                key: stringify!($name),
+                presence: stringify!($presence),
+                doc: concat!($($doc, "\n"),+),
+                scalar: sidecar_fields!(@scalar $($scalar)?),
+                schema: generator.subschema_for::<$ty>(),
+            }, )+)+]
+        }
+    };
+    (@put required, $m:ident, $v:expr, $k:expr) => {
+        $m.push((Value::Text($k.to_string()), to_value(&$v)))
+    };
+    (@put optional, $m:ident, $v:expr, $k:expr) => {
+        if let Some(inner) = &$v {
+            $m.push((Value::Text($k.to_string()), to_value(inner)));
+        }
+    };
+    (@put register, $m:ident, $v:expr, $k:expr) => {
+        if $v != Default::default() {
+            $m.push((Value::Text($k.to_string()), to_value(&$v)));
+        }
+    };
+    (@take required, $text:ident, $k:expr) => { take_required(&mut $text, $k)? };
+    (@take optional, $text:ident, $k:expr) => { take_optional(&mut $text, $k)? };
+    (@take register, $text:ident, $k:expr) => {
+        take_optional(&mut $text, $k)?.unwrap_or_default()
+    };
+    (@scalar) => { None };
+    (@scalar $scalar:literal) => { Some($scalar) };
+}
+
+sidecar_fields! {
+    group "Identity and import" {
+        /// The asset's cryptographic suite; matches its manifest.
+        required crypto_suite_id: u16,
+        /// Asset id, minted once at import.
+        required uuid: Uuid as "UUIDv7",
+        /// Canonical plaintext digest; algorithm and length are fixed by `crypto_suite_id`.
+        required hash: Hash32,
+        /// Capture time **as imported** (A1). A user's correction never overwrites it.
+        ///
+        /// RFC3339 capture time **as imported**: what the original's own metadata (or the
+        /// exporter's record it was folded with) said when the asset entered the library. A
+        /// user's correction never overwrites it; it lands in
+        /// [`capture_timestamp_user`](Self::capture_timestamp_user), and
+        /// [`effective_capture_timestamp`](Self::effective_capture_timestamp) is the instant the
+        /// asset is dated by.
+        required capture_timestamp: String as "RFC3339",
+        /// The user's capture-time correction (A2). Absent until first written.
+        ///
+        /// The user's capture-time correction: an LWW register over an RFC3339 instant, written by
+        /// `Workspace::set_capture_timestamp`. Wire-absent when never written, so every sidecar
+        /// without a correction encodes byte-identically to before the field existed; an older
+        /// reader keeps it verbatim as an unknown key.
+        register capture_timestamp_user: Lww<String> as "RFC3339",
+        /// Import time.
+        required import_timestamp: String as "RFC3339",
+        /// Canonical media type, from a closed set (E1, E2).
+        required content_type: String,
+        /// Pixel dimensions. Absent when unknown.
+        optional dimensions: Option<Dimensions>,
+    }
+    group "Display placeholder" {
+        /// Display placeholder ([LQIP](/design/thumbnails/#lqip)).
+        optional lqip: Option<Lqip>,
+    }
+    group "Collaborative metadata" {
+        /// User tags: the asset's labels (S1).
+        required tags_user: OrSet<String>,
+        /// AI tags, a separate set that can never overwrite a user tag (W1).
+        required tags_ai: OrSet<AiTag>,
+        /// Caption, at most 4096 bytes. Displaced values stay in the register's `superseded` log
+        /// (L6).
+        required caption: Lww<String>,
+        /// Rating.
+        required rating: Lww<u8>,
+    }
+    group "Organization" {
+        /// Stack this asset belongs to; leaving is a stamped `None` (L5). Absent until first
+        /// written.
+        ///
+        /// Stack membership: an LWW register over `Option<StackMembership>` so stack
+        /// edits (join, move, leave = `None`) converge order-independently under the
+        /// same `(ts, device_id)` rule as caption/rating — grouping is convergent by
+        /// construction, not convention. Wire-absent default = the never-written
+        /// register (distinct from an explicit removal, which is a stamped `None`).
+        register stack_membership: Lww<Option<StackMembership>>,
+        /// Labelled image regions by region id. Deleting one is a stamped `None`, and is final.
+        /// Merged as a semilattice, not as plain LWW (F1). Absent when empty.
+        ///
+        /// Labelled image regions: region id (UUIDv7) to its register, a stamped `None` being a
+        /// deleted region (owner: [Organization — Labels]). Merged by
+        /// [`merge_regions`](super::merge_regions), not as plain LWW. Wire-absent when empty, so
+        /// every sidecar without regions encodes byte-identically to before the field existed; an
+        /// older reader keeps it verbatim as an unknown key.
+        ///
+        /// [Organization — Labels]: https://docs/design/organization/#labels
+        register regions: Regions,
+        /// Culling flag. Absent means never flagged (`neutral`).
+        ///
+        /// Culling flag: LWW register over the trinary [`CullFlag`]. Wire-absent
+        /// default = never flagged (`Neutral`).
+        register cull: Lww<CullFlag>,
+        /// Whether the asset is hidden from default views. Absent means visible.
+        ///
+        /// Hidden flag: LWW register; hidden assets are excluded from default views
+        /// (owner: Asset Organization — Hidden Assets). Wire-absent default = visible.
+        register hidden: Lww<bool>,
+    }
+    group "Identifiers" {
+        /// Camera body (EXIF `Model` and `BodySerialNumber`). Serial emptied on export.
+        optional camera_id: Option<CameraId>,
+        /// Importing device. Nil on export.
+        required device_id: Uuid as "UUIDv4",
+        /// Authenticated import session. Nil on export.
+        required session_id: Uuid as "UUIDv7",
+    }
+    group "Geolocation" {
+        /// Location **as imported** (A1). A user's edit never overwrites it. Coarsened on export.
+        ///
+        /// Geolocation **as imported** (export-rounded). A user's location edit never overwrites
+        /// it; it lands in [`gps_user`](Self::gps_user), and
+        /// [`effective_gps`](Self::effective_gps) is the location the asset is placed at.
+        optional gps: Option<Gps>,
+        /// What the original recorded about the `gps` fix beyond its position (A7). Absent when it
+        /// recorded nothing. Stripped on export.
+        ///
+        /// What the camera recorded about the as-imported [`gps`](Self::gps) fix beyond its
+        /// position — altitude, accuracy, GPS time, direction, datum ambiguity. Written once at
+        /// import; a top-level key (not inside `gps`) so a reader that predates it keeps it as an
+        /// unknown key and re-signs it intact. Wire-absent when `None` (stripped on export unless
+        /// full GPS is retained).
+        optional gps_capture: Option<GpsCapture>,
+        /// The user's location edit, always `manual`. A stamped `None` means "no location" and
+        /// hides the imported fix without erasing it (A2, A3). Absent until first written.
+        /// Coarsened on export.
+        ///
+        /// The user's location edit: an LWW register over `Option<Gps>`, written by
+        /// `Workspace::set_location` with [`GpsSource::Manual`]. A stamped `None` is an explicit
+        /// "no location", which hides an as-imported fix without erasing it. Wire-absent when never
+        /// written (export-rounded like `gps`).
+        register gps_user: Lww<Option<Gps>>,
+    }
+    group "Provenance" {
+        /// The **prior** provenance chain head (P1, P2). Absent exactly on the initial `create`.
+        ///
+        /// The **prior** provenance head — the record *preceding* the write that seals this sidecar,
+        /// always equal to that write's manifest `prior_provenance_hash` (SSoT:
+        /// [Metadata — Provenance Binding and Sealing Order]). Referencing the prior head (not the
+        /// sealing write's own record) keeps the binding well-founded — the manifest commits to this
+        /// sidecar's `metadata_blob_hash`, so a sidecar referencing that manifest would be a cycle.
+        /// Wire-absent (`None`) exactly on the initial `create`.
+        ///
+        /// [Metadata — Provenance Binding and Sealing Order]: https://docs/design/metadata/#provenance-binding-and-sealing-order
+        optional provenance_chain_hash: Option<Hash32>,
+    }
 }
 
 fn to_value<T: Serialize>(v: &T) -> Value {
@@ -246,82 +397,29 @@ fn from_value<T: for<'de> Deserialize<'de>>(v: Value) -> Result<T, String> {
     ciborium::de::from_reader(buf.as_slice()).map_err(|e| e.to_string())
 }
 
-impl SidecarV1 {
-    /// Build the CBOR map (as ordered entries) with `sidecar_schema` at integer key 0 and
-    /// every other field under a text key. If `include_signature`, the `signature` entry is
-    /// appended (used for the full record; excluded for signing bytes).
-    fn to_entries(&self, include_signature: bool) -> Vec<(Value, Value)> {
-        let mut m: Vec<(Value, Value)> = Vec::new();
-        // Field 0: schema version (integer key — sorts before all text keys).
-        m.push((
-            Value::Integer(0u8.into()),
-            Value::Integer(self.sidecar_schema.into()),
-        ));
-
-        macro_rules! put {
-            ($k:literal, $v:expr) => {
-                m.push((Value::Text($k.to_string()), to_value(&$v)));
-            };
-        }
-        macro_rules! put_opt {
-            ($k:literal, $v:expr) => {
-                if let Some(inner) = &$v {
-                    m.push((Value::Text($k.to_string()), to_value(inner)));
-                }
-            };
-        }
-        put!("crypto_suite_id", self.crypto_suite_id);
-        put!("uuid", self.uuid);
-        put!("hash", self.hash);
-        put!("capture_timestamp", self.capture_timestamp);
-        if self.capture_timestamp_user != Lww::default() {
-            put!("capture_timestamp_user", self.capture_timestamp_user);
-        }
-        put!("import_timestamp", self.import_timestamp);
-        put!("content_type", self.content_type);
-        put_opt!("dimensions", self.dimensions);
-        put_opt!("lqip", self.lqip);
-        put!("tags_user", self.tags_user);
-        put!("tags_ai", self.tags_ai);
-        put!("caption", self.caption);
-        put!("rating", self.rating);
-        // Wire-absent default: a never-written register is omitted so pre-existing
-        // sidecars (and stackless assets) encode byte-identically.
-        if self.stack_membership != Lww::default() {
-            put!("stack_membership", self.stack_membership);
-        }
-        if !self.regions.is_empty() {
-            put!("regions", self.regions);
-        }
-        if self.cull != Lww::default() {
-            put!("cull", self.cull);
-        }
-        if self.hidden != Lww::default() {
-            put!("hidden", self.hidden);
-        }
-        put_opt!("camera_id", self.camera_id);
-        put!("device_id", self.device_id);
-        put!("session_id", self.session_id);
-        put_opt!("gps", self.gps);
-        // Encoded exactly as held, so a decoded record re-emits byte for byte; the importer is
-        // what keeps an empty capture `None`.
-        put_opt!("gps_capture", self.gps_capture);
-        if self.gps_user != Lww::default() {
-            put!("gps_user", self.gps_user);
-        }
-        // Wire-absent on the initial create (no prior head); present on every later write.
-        put_opt!("provenance_chain_hash", self.provenance_chain_hash);
-
-        // Merge preserved unknown fields (canonical encode re-sorts everything).
-        for (k, v) in &self.unknown {
-            m.push((Value::Text(k.clone()), v.clone()));
-        }
-        if include_signature && let Some(sig) = &self.signature {
-            m.push((Value::Text("signature".to_string()), to_value(sig)));
-        }
-        m
+/// Remove and decode `key`, absent or null being `None`.
+fn take_optional<T: for<'de> Deserialize<'de>>(
+    text: &mut BTreeMap<String, Value>,
+    key: &str,
+) -> Result<Option<T>, String> {
+    match text.remove(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => from_value(v).map(Some),
     }
+}
 
+/// Remove and decode `key`, which must be present.
+fn take_required<T: for<'de> Deserialize<'de>>(
+    text: &mut BTreeMap<String, Value>,
+    key: &str,
+) -> Result<T, String> {
+    from_value(
+        text.remove(key)
+            .ok_or_else(|| format!("missing field: {key}"))?,
+    )
+}
+
+impl SidecarV1 {
     /// The capture instant the asset is dated by: the user's correction when one was ever
     /// written, else the as-imported [`capture_timestamp`](Self::capture_timestamp).
     pub fn effective_capture_timestamp(&self) -> &str {
@@ -415,93 +513,7 @@ impl SidecarV1 {
             ));
         }
 
-        macro_rules! req {
-            ($k:literal, $t:ty) => {
-                from_value::<$t>(text.remove($k).ok_or(concat!("missing field: ", $k))?)?
-            };
-        }
-        macro_rules! opt {
-            ($k:literal, $t:ty) => {
-                match text.remove($k) {
-                    None | Some(Value::Null) => None,
-                    Some(v) => Some(from_value::<$t>(v)?),
-                }
-            };
-        }
-
-        let crypto_suite_id = req!("crypto_suite_id", u16);
-        let uuid = req!("uuid", Uuid);
-        let hash = req!("hash", Hash32);
-        let capture_timestamp = req!("capture_timestamp", String);
-        let capture_timestamp_user = match text.remove("capture_timestamp_user") {
-            None | Some(Value::Null) => Lww::new(),
-            Some(v) => from_value::<Lww<String>>(v)?,
-        };
-        let import_timestamp = req!("import_timestamp", String);
-        let content_type = req!("content_type", String);
-        let dimensions = opt!("dimensions", Dimensions);
-        let lqip = opt!("lqip", Lqip);
-        let tags_user = req!("tags_user", OrSet<String>);
-        let tags_ai = req!("tags_ai", OrSet<AiTag>);
-        let caption = req!("caption", Lww<String>);
-        let rating = req!("rating", Lww<u8>);
-        let stack_membership = match text.remove("stack_membership") {
-            None | Some(Value::Null) => Lww::new(),
-            Some(v) => from_value::<Lww<Option<StackMembership>>>(v)?,
-        };
-        let regions = match text.remove("regions") {
-            None | Some(Value::Null) => Regions::new(),
-            Some(v) => from_value::<Regions>(v)?,
-        };
-        let cull = match text.remove("cull") {
-            None | Some(Value::Null) => Lww::new(),
-            Some(v) => from_value::<Lww<CullFlag>>(v)?,
-        };
-        let hidden = match text.remove("hidden") {
-            None | Some(Value::Null) => Lww::new(),
-            Some(v) => from_value::<Lww<bool>>(v)?,
-        };
-        let camera_id = opt!("camera_id", CameraId);
-        let device_id = req!("device_id", Uuid);
-        let session_id = req!("session_id", Uuid);
-        let gps = opt!("gps", Gps);
-        let gps_capture = opt!("gps_capture", GpsCapture);
-        let gps_user = match text.remove("gps_user") {
-            None | Some(Value::Null) => Lww::new(),
-            Some(v) => from_value::<Lww<Option<Gps>>>(v)?,
-        };
-        let provenance_chain_hash = opt!("provenance_chain_hash", Hash32);
-        let signature = opt!("signature", HybridSignature);
-
-        Ok(SidecarV1 {
-            sidecar_schema,
-            crypto_suite_id,
-            uuid,
-            hash,
-            capture_timestamp,
-            capture_timestamp_user,
-            import_timestamp,
-            content_type,
-            dimensions,
-            lqip,
-            tags_user,
-            tags_ai,
-            caption,
-            rating,
-            stack_membership,
-            regions,
-            cull,
-            hidden,
-            camera_id,
-            device_id,
-            session_id,
-            gps,
-            gps_capture,
-            gps_user,
-            provenance_chain_hash,
-            unknown: text, // whatever remains is unknown — preserved verbatim
-            signature,
-        })
+        Self::from_entries(sidecar_schema, text)
     }
 }
 

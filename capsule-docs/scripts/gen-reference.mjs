@@ -67,6 +67,7 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { slugify } from './lib/markdown.mjs';
+import { schemaFindings } from './lib/metadata-schema.mjs';
 import {
     ARTIFACT_SOURCES,
     mtimes,
@@ -3044,6 +3045,15 @@ function checkFreshness(root) {
 function main() {
     // scripts/ -> capsule-docs/ -> repo root
     const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+    // Never skipped, unlike the freshness warning: a push that bypassed the Rust gate must not
+    // publish a schema the code no longer has.
+    const outdated = schemaFindings(root);
+    if (outdated.length > 0) {
+        for (const finding of outdated) {
+            process.stderr.write(`gen-reference: ${finding}\n`);
+        }
+        process.exit(1);
+    }
     const written = generate(root, { stale: checkFreshness(root) });
     process.stdout.write(
         `gen-reference: wrote ${written.length} page(s)\n${written.map((path) => `  ${path}`).join('\n')}\n`,

@@ -1,0 +1,1288 @@
+{
+  "schema": 1,
+  "schemars": "1.2.3",
+  "sources": {
+    "capsule-core/src/content_type.rs": "e095199a232d68dd868b6fa0b6b411a9a266c604a15f350972eb5e74ca01f07a",
+    "capsule-core/src/crypto/keys/hybrid_sig.rs": "4ffc875ff75fb55e6d321e74137aa94adecd70b48353c74ae4c7b2e0b7b4de89",
+    "capsule-core/src/domain/gps_datum.rs": "e4a213b51b92a7c787b6861469ec9e86120f09ac69a05003c8818f80313e42e2",
+    "capsule-core/src/domain/stack_type.rs": "bbc440b9b6b79717ba20d97fc6ae93bbc284f24de1e8ae65e0e737e4551708d7",
+    "capsule-core/src/metadata/crdt/lww.rs": "519b577e2b068afbd38578220847c0c77522c21d6d1c60ba40138a4b78c11903",
+    "capsule-core/src/metadata/crdt/or_set.rs": "b56c1cfce316e1cdedc963f2dc23738c677d1cf72d203b3829379029dcdee090",
+    "capsule-core/src/sidecar/gps_capture.rs": "692efd70301570fe396f016dbcc9f2c518067af5a64916103c7470f02b7a1438",
+    "capsule-core/src/sidecar/planned.rs": "c447d7863d938987ac30795ea29a9781772a9687da38334fca1b4e959ff237fd",
+    "capsule-core/src/sidecar/region.rs": "22214684cddc3faf925dc47112e287c06ff54e72f86366afee08f4620aab066c",
+    "capsule-core/src/sidecar/schema.rs": "0f198bdf40fec7dbd3b24d1c921fe2358f2ff407eeb88095b1ac307052e17586",
+    "capsule-core/src/sidecar/sidecar_v1.rs": "46e77e9a8c6f147c04c2db6794fca2df2d77a6d36494c58301805d7990dfe36e",
+    "xtask/src/metadata_schema.rs": "5821636de375adc329c7ee5768a11ee86eedd65ef8e30b1d80b838a2bbbf164d"
+  },
+  "types": [
+    {
+      "name": "SidecarV1",
+      "doc": "The signed CBOR sidecar, schema version 1.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "0",
+          "group": "Schema",
+          "type": "u16",
+          "presence": "required",
+          "doc": "`sidecar_schema`: integer **key 0**, readable before parsing the rest (V1). Currently 1.",
+          "status": "live"
+        },
+        {
+          "key": "crypto_suite_id",
+          "group": "Identity and import",
+          "type": "u16",
+          "presence": "required",
+          "doc": "The asset's cryptographic suite; matches its manifest.",
+          "status": "live"
+        },
+        {
+          "key": "uuid",
+          "group": "Identity and import",
+          "type": "UUIDv7",
+          "presence": "required",
+          "doc": "Asset id, minted once at import.",
+          "status": "live"
+        },
+        {
+          "key": "hash",
+          "group": "Identity and import",
+          "type": "bytes[32]",
+          "presence": "required",
+          "doc": "Canonical plaintext digest; algorithm and length are fixed by `crypto_suite_id`.",
+          "status": "live"
+        },
+        {
+          "key": "capture_timestamp",
+          "group": "Identity and import",
+          "type": "RFC3339",
+          "presence": "required",
+          "doc": "Capture time **as imported** (A1). A user's correction never overwrites it.",
+          "status": "live"
+        },
+        {
+          "key": "capture_timestamp_user",
+          "group": "Identity and import",
+          "type": "Lww<RFC3339>",
+          "presence": "register",
+          "doc": "The user's capture-time correction (A2). Absent until first written.",
+          "status": "live"
+        },
+        {
+          "key": "import_timestamp",
+          "group": "Identity and import",
+          "type": "RFC3339",
+          "presence": "required",
+          "doc": "Import time.",
+          "status": "live"
+        },
+        {
+          "key": "content_type",
+          "group": "Identity and import",
+          "type": "String",
+          "presence": "required",
+          "doc": "Canonical media type, from a closed set (E1, E2).",
+          "status": "live"
+        },
+        {
+          "key": "dimensions",
+          "group": "Identity and import",
+          "type": "Dimensions",
+          "presence": "optional",
+          "doc": "Pixel dimensions. Absent when unknown.",
+          "status": "live"
+        },
+        {
+          "key": "lqip",
+          "group": "Display placeholder",
+          "type": "Lqip",
+          "presence": "optional",
+          "doc": "Display placeholder ([LQIP](/design/thumbnails/#lqip)).",
+          "status": "live"
+        },
+        {
+          "key": "tags_user",
+          "group": "Collaborative metadata",
+          "type": "OrSet<String>",
+          "presence": "required",
+          "doc": "User tags: the asset's labels (S1).",
+          "status": "live"
+        },
+        {
+          "key": "tags_ai",
+          "group": "Collaborative metadata",
+          "type": "OrSet<AiTag>",
+          "presence": "required",
+          "doc": "AI tags, a separate set that can never overwrite a user tag (W1).",
+          "status": "live"
+        },
+        {
+          "key": "caption",
+          "group": "Collaborative metadata",
+          "type": "Lww<String>",
+          "presence": "required",
+          "doc": "Caption, at most 4096 bytes. Displaced values stay in the register's `superseded` log (L6).",
+          "status": "live"
+        },
+        {
+          "key": "rating",
+          "group": "Collaborative metadata",
+          "type": "Lww<u8>",
+          "presence": "required",
+          "doc": "Rating.",
+          "status": "live"
+        },
+        {
+          "key": "stack_membership",
+          "group": "Organization",
+          "type": "Lww<Option<StackMembership>>",
+          "presence": "register",
+          "doc": "Stack this asset belongs to; leaving is a stamped `None` (L5). Absent until first written.",
+          "status": "live"
+        },
+        {
+          "key": "regions",
+          "group": "Organization",
+          "type": "Map<UUIDv7, Lww<Option<Region>>>",
+          "presence": "register",
+          "doc": "Labelled image regions by region id. Deleting one is a stamped `None`, and is final. Merged as a semilattice, not as plain LWW (F1). Absent when empty.",
+          "status": "live"
+        },
+        {
+          "key": "cull",
+          "group": "Organization",
+          "type": "Lww<CullFlag>",
+          "presence": "register",
+          "doc": "Culling flag. Absent means never flagged (`neutral`).",
+          "status": "live"
+        },
+        {
+          "key": "hidden",
+          "group": "Organization",
+          "type": "Lww<bool>",
+          "presence": "register",
+          "doc": "Whether the asset is hidden from default views. Absent means visible.",
+          "status": "live"
+        },
+        {
+          "key": "camera_id",
+          "group": "Identifiers",
+          "type": "CameraId",
+          "presence": "optional",
+          "doc": "Camera body (EXIF `Model` and `BodySerialNumber`). Serial emptied on export.",
+          "status": "live"
+        },
+        {
+          "key": "device_id",
+          "group": "Identifiers",
+          "type": "UUIDv4",
+          "presence": "required",
+          "doc": "Importing device. Nil on export.",
+          "status": "live"
+        },
+        {
+          "key": "session_id",
+          "group": "Identifiers",
+          "type": "UUIDv7",
+          "presence": "required",
+          "doc": "Authenticated import session. Nil on export.",
+          "status": "live"
+        },
+        {
+          "key": "gps",
+          "group": "Geolocation",
+          "type": "Gps",
+          "presence": "optional",
+          "doc": "Location **as imported** (A1). A user's edit never overwrites it. Coarsened on export.",
+          "status": "live"
+        },
+        {
+          "key": "gps_capture",
+          "group": "Geolocation",
+          "type": "GpsCapture",
+          "presence": "optional",
+          "doc": "What the original recorded about the `gps` fix beyond its position (A7). Absent when it recorded nothing. Stripped on export.",
+          "status": "live"
+        },
+        {
+          "key": "gps_user",
+          "group": "Geolocation",
+          "type": "Lww<Option<Gps>>",
+          "presence": "register",
+          "doc": "The user's location edit, always `manual`. A stamped `None` means \"no location\" and hides the imported fix without erasing it (A2, A3). Absent until first written. Coarsened on export.",
+          "status": "live"
+        },
+        {
+          "key": "provenance_chain_hash",
+          "group": "Provenance",
+          "type": "bytes[32]",
+          "presence": "optional",
+          "doc": "The **prior** provenance chain head (P1, P2). Absent exactly on the initial `create`.",
+          "status": "live"
+        },
+        {
+          "key": "signature",
+          "group": "Signature",
+          "type": "HybridSignature",
+          "presence": "optional",
+          "doc": "Covers every other byte, unknown keys included (V3). Absent only on an unsigned copy (X4).",
+          "status": "live"
+        },
+        {
+          "key": "media_subtype",
+          "group": "Planned",
+          "type": "MediaSubtype",
+          "presence": "optional",
+          "doc": "The kind of capture, as imported (E3). Absent for an ordinary capture.",
+          "status": "planned"
+        },
+        {
+          "key": "original_filename",
+          "group": "Planned",
+          "type": "String",
+          "presence": "optional",
+          "doc": "The name the original had when it entered the library (N1–N5). Absent when unknown.",
+          "status": "planned"
+        },
+        {
+          "key": "capture_settings",
+          "group": "Planned",
+          "type": "CaptureSettings",
+          "presence": "optional",
+          "doc": "The lens and the exposure (K1–K6). Absent when the original records none.",
+          "status": "planned"
+        },
+        {
+          "key": "video",
+          "group": "Planned",
+          "type": "VideoInfo",
+          "presence": "optional",
+          "doc": "What a video's container says about its main video track (I1–I4).",
+          "status": "planned"
+        },
+        {
+          "key": "edits",
+          "group": "Planned",
+          "type": "Lww<Option<EditRecipe>>",
+          "presence": "register",
+          "doc": "The recipe a client applies when it renders (R1–R5). Reset is a stamped `None`. Absent until first written.",
+          "status": "planned"
+        },
+        {
+          "key": "sensitivity_ai",
+          "group": "Planned",
+          "type": "Lww<Option<Sensitivity>>",
+          "presence": "register",
+          "doc": "The sensitive-content flag (S3). Written by the AI only; a user can dismiss it. Absent until first written.",
+          "status": "planned"
+        }
+      ]
+    },
+    {
+      "name": "AccuracyKind",
+      "doc": "The statistical meaning of a horizontal accuracy.",
+      "status": "live",
+      "kind": "enum",
+      "values": [
+        {
+          "value": "bound",
+          "doc": "A stated bound the true position lies within: EXIF `GPSHPositioningError`."
+        },
+        {
+          "value": "one-sigma",
+          "doc": "One standard deviation."
+        },
+        {
+          "value": "cep50",
+          "doc": "The radius holding half the fixes."
+        },
+        {
+          "value": "unspecified",
+          "doc": "A radius whose level the source did not state."
+        }
+      ]
+    },
+    {
+      "name": "AddId",
+      "doc": "A per-device, per-(asset, OR-set) monotonic add identifier.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "device",
+          "type": "UUIDv4",
+          "presence": "required",
+          "doc": "The issuing device.",
+          "status": "live"
+        },
+        {
+          "key": "counter",
+          "type": "u64",
+          "presence": "required",
+          "doc": "Monotonic counter, unique per `(device, asset, OR-set)`.",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "AiTag",
+      "doc": "An AI-suggested tag (kept in a structurally separate OR-set from user tags).",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "tag",
+          "type": "String",
+          "presence": "required",
+          "doc": "The tag text.",
+          "status": "live"
+        },
+        {
+          "key": "model_id",
+          "type": "String",
+          "presence": "required",
+          "doc": "The model that produced it.",
+          "status": "live"
+        },
+        {
+          "key": "model_version",
+          "type": "String",
+          "presence": "required",
+          "doc": "The model version.",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "Altitude",
+      "doc": "An altitude in metres, with the surface it is measured from.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "m",
+          "type": "f64",
+          "presence": "required",
+          "doc": "Metres above (positive) or below (negative) the reference surface.",
+          "status": "live"
+        },
+        {
+          "key": "reference",
+          "type": "HeightReference",
+          "presence": "required",
+          "doc": "The surface `m` is measured from.",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "Bearing",
+      "doc": "A direction in degrees clockwise from north, `[0, 360)`.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "deg",
+          "type": "f64",
+          "presence": "required",
+          "doc": "Degrees clockwise from north.",
+          "status": "live"
+        },
+        {
+          "key": "reference",
+          "type": "NorthReference",
+          "presence": "optional",
+          "doc": "Which north `deg` is measured from; absent when the source did not say.",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "CameraId",
+      "doc": "The camera body.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "model",
+          "type": "String",
+          "presence": "required",
+          "doc": "Camera model.",
+          "status": "live"
+        },
+        {
+          "key": "serial",
+          "type": "String",
+          "presence": "required",
+          "doc": "Per-device serial number, empty when the original records none.",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "CaptureSettings",
+      "doc": "The lens and the exposure, from the original's EXIF. Every rational is kept as stored (K3) and every string cleaned and bounded (K4).",
+      "status": "planned",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "camera_make",
+          "type": "String",
+          "presence": "optional",
+          "doc": "EXIF `Make`.",
+          "status": "planned"
+        },
+        {
+          "key": "lens_make",
+          "type": "String",
+          "presence": "optional",
+          "doc": "EXIF `LensMake`.",
+          "status": "planned"
+        },
+        {
+          "key": "lens_model",
+          "type": "String",
+          "presence": "optional",
+          "doc": "EXIF `LensModel`.",
+          "status": "planned"
+        },
+        {
+          "key": "focal_length",
+          "type": "[u32; 2]",
+          "presence": "optional",
+          "doc": "EXIF `FocalLength`: millimetres, the rational as stored.",
+          "status": "planned"
+        },
+        {
+          "key": "focal_length_35mm",
+          "type": "u32",
+          "presence": "optional",
+          "doc": "EXIF `FocalLengthIn35mmFilm`.",
+          "status": "planned"
+        },
+        {
+          "key": "f_number",
+          "type": "[u32; 2]",
+          "presence": "optional",
+          "doc": "EXIF `FNumber`: the rational as stored.",
+          "status": "planned"
+        },
+        {
+          "key": "exposure_time",
+          "type": "[u32; 2]",
+          "presence": "optional",
+          "doc": "EXIF `ExposureTime`: seconds, the rational as stored.",
+          "status": "planned"
+        },
+        {
+          "key": "iso",
+          "type": "u32",
+          "presence": "optional",
+          "doc": "EXIF `PhotographicSensitivity`.",
+          "status": "planned"
+        },
+        {
+          "key": "exposure_bias",
+          "type": "[i32; 2]",
+          "presence": "optional",
+          "doc": "EXIF `ExposureBiasValue`: EV, the signed rational as stored.",
+          "status": "planned"
+        },
+        {
+          "key": "flash_fired",
+          "type": "bool",
+          "presence": "optional",
+          "doc": "EXIF `Flash`, bit 0.",
+          "status": "planned"
+        }
+      ]
+    },
+    {
+      "name": "CropRect",
+      "doc": "A rectangle in normalized coordinates.",
+      "status": "planned",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "x",
+          "type": "f32",
+          "presence": "required",
+          "doc": "Left edge.",
+          "status": "planned"
+        },
+        {
+          "key": "y",
+          "type": "f32",
+          "presence": "required",
+          "doc": "Top edge.",
+          "status": "planned"
+        },
+        {
+          "key": "w",
+          "type": "f32",
+          "presence": "required",
+          "doc": "Width.",
+          "status": "planned"
+        },
+        {
+          "key": "h",
+          "type": "f32",
+          "presence": "required",
+          "doc": "Height.",
+          "status": "planned"
+        }
+      ]
+    },
+    {
+      "name": "CullFlag",
+      "doc": "Trinary culling flag ([Culling](/design/organization/#culling)).",
+      "status": "live",
+      "kind": "enum",
+      "values": [
+        {
+          "value": "pick",
+          "doc": "Marked as a keeper."
+        },
+        {
+          "value": "neutral",
+          "doc": "Not yet culled either way (default)."
+        },
+        {
+          "value": "reject",
+          "doc": "Marked for rejection (filtered out, candidate for batch delete)."
+        }
+      ]
+    },
+    {
+      "name": "DatumAmbiguity",
+      "doc": "Why a fix's stored datum may not be the one it was taken in.",
+      "status": "live",
+      "kind": "enum",
+      "values": [
+        {
+          "value": "possibly-gcj02",
+          "doc": "The file named no datum and the fix lies inside China, where a Chinese-market device may have written GCJ-02: the fix is stored as WGS-84, but may be offset by up to ~700 m."
+        }
+      ]
+    },
+    {
+      "name": "Dimensions",
+      "doc": "Pixel dimensions.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "width",
+          "type": "u32",
+          "presence": "required",
+          "doc": "Width in pixels.",
+          "status": "live"
+        },
+        {
+          "key": "height",
+          "type": "u32",
+          "presence": "required",
+          "doc": "Height in pixels.",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "EditRecipe",
+      "doc": "A recipe the client applies when it renders. Unknown keys are preserved.",
+      "status": "planned",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "recipe_version",
+          "type": "u16",
+          "presence": "required",
+          "doc": "**Field 0.** Currently 1.",
+          "status": "planned"
+        },
+        {
+          "key": "crop",
+          "type": "CropRect",
+          "presence": "optional",
+          "doc": "The crop, in `[0, 1]` of the original's display-oriented frame.",
+          "status": "planned"
+        },
+        {
+          "key": "rotate_quarter_turns",
+          "type": "u8",
+          "presence": "required",
+          "doc": "Clockwise quarter turns, 0 to 3, applied after the original's own orientation.",
+          "status": "planned"
+        },
+        {
+          "key": "mirror",
+          "type": "bool",
+          "presence": "required",
+          "doc": "Mirrored horizontally, applied last.",
+          "status": "planned"
+        }
+      ]
+    },
+    {
+      "name": "Gps",
+      "doc": "A position, stored **verbatim in the datum the source supplied**, never converted at rest (E5).",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "lat",
+          "type": "f64",
+          "presence": "required",
+          "doc": "Latitude, in `datum`.",
+          "status": "live"
+        },
+        {
+          "key": "lon",
+          "type": "f64",
+          "presence": "required",
+          "doc": "Longitude, in `datum`.",
+          "status": "live"
+        },
+        {
+          "key": "source",
+          "type": "GpsSource",
+          "presence": "required",
+          "doc": "Provenance of the fix.",
+          "status": "live"
+        },
+        {
+          "key": "datum",
+          "type": "GpsDatum",
+          "presence": "optional",
+          "doc": "The datum `lat` and `lon` are in. Absent means `wgs84` (E5, E6).",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "GpsAccuracy",
+      "doc": "A horizontal accuracy in metres, with what the number means.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "m",
+          "type": "f64",
+          "presence": "required",
+          "doc": "The horizontal radius, in metres.",
+          "status": "live"
+        },
+        {
+          "key": "kind",
+          "type": "AccuracyKind",
+          "presence": "required",
+          "doc": "The statistical meaning of `m`.",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "GpsCapture",
+      "doc": "What the original recorded about its GPS fix beyond the position (A7).",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "alt",
+          "type": "Altitude",
+          "presence": "optional",
+          "doc": "Altitude of the fix.",
+          "status": "live"
+        },
+        {
+          "key": "accuracy",
+          "type": "GpsAccuracy",
+          "presence": "optional",
+          "doc": "Horizontal accuracy of the fix.",
+          "status": "live"
+        },
+        {
+          "key": "gps_time",
+          "type": "RFC3339",
+          "presence": "optional",
+          "doc": "The GPS receiver's own UTC time of the fix. Independent of the camera clock, which `capture_timestamp` comes from.",
+          "status": "live"
+        },
+        {
+          "key": "direction",
+          "type": "Bearing",
+          "presence": "optional",
+          "doc": "The direction the camera faced.",
+          "status": "live"
+        },
+        {
+          "key": "datum_ambiguity",
+          "type": "DatumAmbiguity",
+          "presence": "optional",
+          "doc": "Why the stored datum may be wrong, so a client can mark the pin approximate (J6).",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "GpsDatum",
+      "doc": "The coordinate datum a stored GPS fix is expressed in.",
+      "status": "live",
+      "kind": "enum",
+      "values": [
+        {
+          "value": "wgs84",
+          "doc": "The near-universal camera datum, and the wire-absent default."
+        },
+        {
+          "value": "gcj02",
+          "doc": "China's legally mandated obfuscated datum — user-entered coordinates from Chinese maps arrive in it. Also the target datum a BD-09 input is folded to on entry."
+        }
+      ]
+    },
+    {
+      "name": "GpsSource",
+      "doc": "The source of a GPS fix.",
+      "status": "live",
+      "kind": "enum",
+      "values": [
+        {
+          "value": "exif",
+          "doc": "From the file's EXIF."
+        },
+        {
+          "value": "manual",
+          "doc": "User-entered."
+        },
+        {
+          "value": "derived",
+          "doc": "Computed from other evidence, such as a GPS track or a nearby asset (E4)."
+        }
+      ]
+    },
+    {
+      "name": "HeightReference",
+      "doc": "The surface an altitude is measured from.",
+      "status": "live",
+      "kind": "enum",
+      "values": [
+        {
+          "value": "msl",
+          "doc": "Mean sea level (orthometric): EXIF `GPSAltitudeRef` 0 and 1."
+        },
+        {
+          "value": "ellipsoid",
+          "doc": "The reference ellipsoid (ellipsoidal height): Exif 3.0 `GPSAltitudeRef` 2 and 3."
+        }
+      ]
+    },
+    {
+      "name": "HybridSignature",
+      "doc": "A hybrid signature over the canonical map without its `signature` key.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "ed",
+          "type": "bytes",
+          "presence": "required",
+          "doc": "The classical half: Ed25519 (64 bytes), or DER-encoded ECDSA-P256.",
+          "status": "live"
+        },
+        {
+          "key": "ml",
+          "type": "bytes",
+          "presence": "required",
+          "doc": "The ML-DSA-65 half.",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "LibrarySettingsV1",
+      "doc": "The per-owner library-settings document, deferred until after v1. Unknown keys are preserved.",
+      "status": "planned",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "settings_schema",
+          "type": "u16",
+          "presence": "required",
+          "doc": "**Field 0.** Currently 1.",
+          "status": "planned"
+        },
+        {
+          "key": "smart_albums",
+          "type": "Map<UUIDv7, Lww<Option<[SmartAlbumDefinition](/design/organization/#smart-album-definition-schema)>>>",
+          "presence": "required",
+          "doc": "Smart albums by id.",
+          "status": "planned"
+        },
+        {
+          "key": "scope_overrides",
+          "type": "Map<scope_id, Lww<Option<[AlbumId](/design/organization/#container-albums)>>>",
+          "presence": "required",
+          "doc": "Destination album by scope id.",
+          "status": "planned"
+        },
+        {
+          "key": "source_kind_defaults",
+          "type": "Map<SourceKind, Lww<Option<[AlbumId](/design/organization/#container-albums)>>>",
+          "presence": "required",
+          "doc": "Destination album by source kind.",
+          "status": "planned"
+        },
+        {
+          "key": "aggregated_album_covers",
+          "type": "Map<group_id, Lww<Option<[AssetId](/design/metadata/#identifiers)>>>",
+          "presence": "required",
+          "doc": "This viewer's cover for each aggregated album, by group id. Absent or `None` falls back to the newest constituent asset.",
+          "status": "planned"
+        },
+        {
+          "key": "people",
+          "type": "[PeopleSection](/design/people/#corrections)",
+          "presence": "required",
+          "doc": "People corrections.",
+          "status": "planned"
+        },
+        {
+          "key": "memories",
+          "type": "Map<memory_id, Lww<Option<[MemoryState](/design/memories/#synced-state)>>>",
+          "presence": "required",
+          "doc": "Memory state by memory id.",
+          "status": "planned"
+        }
+      ]
+    },
+    {
+      "name": "Lqip",
+      "doc": "Low-quality image placeholder, computed from the image.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "chromahash",
+          "type": "bytes",
+          "presence": "required",
+          "doc": "Chromahash bytes.",
+          "status": "live"
+        },
+        {
+          "key": "format_version",
+          "type": "u16",
+          "presence": "required",
+          "doc": "LQIP format version.",
+          "status": "live"
+        },
+        {
+          "key": "dominant_color",
+          "type": "[u8; 3]",
+          "presence": "required",
+          "doc": "Dominant color (RGB).",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "Lww<T>",
+      "doc": "An LWW register that also retains displaced values, newest-superseded first.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "current",
+          "type": "Option<Stamped<T>>",
+          "presence": "required",
+          "doc": "The current authoritative value, if any.",
+          "status": "live"
+        },
+        {
+          "key": "superseded",
+          "type": "Vec<Stamped<T>>",
+          "presence": "required",
+          "doc": "Displaced values, most recent first, at most 16.",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "MediaSubtype",
+      "doc": "The kind of capture, where it is not an ordinary one.",
+      "status": "planned",
+      "kind": "enum",
+      "values": [
+        {
+          "value": "screenshot",
+          "doc": "A screenshot."
+        },
+        {
+          "value": "screen_recording",
+          "doc": "A screen recording."
+        }
+      ]
+    },
+    {
+      "name": "NorthReference",
+      "doc": "The north a direction is measured from.",
+      "status": "live",
+      "kind": "enum",
+      "values": [
+        {
+          "value": "true",
+          "doc": "Geographic north."
+        },
+        {
+          "value": "magnetic",
+          "doc": "Magnetic north."
+        }
+      ]
+    },
+    {
+      "name": "OrSet<T>",
+      "doc": "An observed-remove set of `T`.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "adds",
+          "type": "Map<AddId, T>",
+          "presence": "required",
+          "doc": "Observed adds: add id to element.",
+          "status": "live"
+        },
+        {
+          "key": "removes",
+          "type": "Vec<AddId>",
+          "presence": "required",
+          "doc": "Tombstoned add ids.",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "Region",
+      "doc": "One labelled region of an image.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "shape",
+          "type": "RegionShape",
+          "presence": "required",
+          "doc": "The outline.",
+          "status": "live"
+        },
+        {
+          "key": "labels",
+          "type": "OrSet<String>",
+          "presence": "required",
+          "doc": "The region's labels.",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "RegionShape",
+      "doc": "A region's outline, in coordinates normalized to `[0, 1]` over the display orientation.",
+      "status": "live",
+      "kind": "union",
+      "variants": [
+        {
+          "key": "circle",
+          "doc": "A circle centred at `(cx, cy)` (fractions of width / height) with radius `r`, a fraction of the image's shorter side, `min(width, height)`, so it is round on any aspect ratio and `r = 0.5` centred is the inscribed circle.",
+          "fields": [
+            {
+              "key": "cx",
+              "type": "f32",
+              "presence": "required",
+              "doc": "Centre, horizontal.",
+              "status": "live"
+            },
+            {
+              "key": "cy",
+              "type": "f32",
+              "presence": "required",
+              "doc": "Centre, vertical.",
+              "status": "live"
+            },
+            {
+              "key": "r",
+              "type": "f32",
+              "presence": "required",
+              "doc": "Radius.",
+              "status": "live"
+            }
+          ]
+        },
+        {
+          "key": "rect",
+          "doc": "A rectangle with top-left `(x, y)`, width `w` and height `h`.",
+          "fields": [
+            {
+              "key": "h",
+              "type": "f32",
+              "presence": "required",
+              "doc": "Height.",
+              "status": "live"
+            },
+            {
+              "key": "w",
+              "type": "f32",
+              "presence": "required",
+              "doc": "Width.",
+              "status": "live"
+            },
+            {
+              "key": "x",
+              "type": "f32",
+              "presence": "required",
+              "doc": "Left edge.",
+              "status": "live"
+            },
+            {
+              "key": "y",
+              "type": "f32",
+              "presence": "required",
+              "doc": "Top edge.",
+              "status": "live"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Sensitivity",
+      "doc": "The sensitive-content flag ([Sensitive content](/design/ai/#sensitive-content)).",
+      "status": "planned",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "flagged",
+          "type": "bool",
+          "presence": "required",
+          "doc": "Whether the model flagged the asset, or `false` once a user dismissed it.",
+          "status": "planned"
+        },
+        {
+          "key": "model_id",
+          "type": "String",
+          "presence": "required",
+          "doc": "The model that flagged it.",
+          "status": "planned"
+        },
+        {
+          "key": "model_version",
+          "type": "String",
+          "presence": "required",
+          "doc": "The model's version.",
+          "status": "planned"
+        }
+      ]
+    },
+    {
+      "name": "StackMembership",
+      "doc": "Stack grouping for this asset. Metadata only; it never touches asset bytes.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "stack_id",
+          "type": "UUIDv7",
+          "presence": "required",
+          "doc": "The stack id.",
+          "status": "live"
+        },
+        {
+          "key": "stack_type",
+          "type": "StackType",
+          "presence": "required",
+          "doc": "What the stack groups.",
+          "status": "live"
+        },
+        {
+          "key": "role",
+          "type": "StackRole",
+          "presence": "required",
+          "doc": "This asset's role in the stack.",
+          "status": "live"
+        },
+        {
+          "key": "member_index",
+          "type": "Option<u32>",
+          "presence": "required",
+          "doc": "Ordering within the stack (burst sequence, chapter index).",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "StackRole",
+      "doc": "Role of an asset within a stack.",
+      "status": "live",
+      "kind": "enum",
+      "values": [
+        {
+          "value": "primary",
+          "doc": "The stack's representative (\"best photo\")."
+        },
+        {
+          "value": "member",
+          "doc": "An ordinary member."
+        },
+        {
+          "value": "proxy",
+          "doc": "A proxy/optimized variant."
+        }
+      ]
+    },
+    {
+      "name": "StackType",
+      "doc": "What a stack groups ([Stack Types](/design/organization/#stack-types)).",
+      "status": "live",
+      "kind": "enum",
+      "values": [
+        {
+          "value": "raw_jpeg",
+          "doc": "A RAW file and the JPEG shot with it."
+        },
+        {
+          "value": "burst",
+          "doc": "A burst of frames."
+        },
+        {
+          "value": "live_photo",
+          "doc": "A still and its motion clip."
+        },
+        {
+          "value": "portrait",
+          "doc": "A portrait and its depth or source frames."
+        },
+        {
+          "value": "smart_selection",
+          "doc": "A set grouped by smart selection."
+        },
+        {
+          "value": "hdr_bracket",
+          "doc": "An exposure bracket."
+        },
+        {
+          "value": "focus_stack",
+          "doc": "A focus bracket."
+        },
+        {
+          "value": "pixel_shift",
+          "doc": "A pixel-shift sequence."
+        },
+        {
+          "value": "panorama",
+          "doc": "The frames of a panorama."
+        },
+        {
+          "value": "proxy",
+          "doc": "An original and its proxy."
+        },
+        {
+          "value": "chaptered",
+          "doc": "A recording split into chapters."
+        },
+        {
+          "value": "dual_audio",
+          "doc": "A recording and its separately recorded audio."
+        },
+        {
+          "value": "custom",
+          "doc": "A grouping the user made."
+        }
+      ]
+    },
+    {
+      "name": "Stamped<T>",
+      "doc": "A timestamped, device-attributed value.",
+      "status": "live",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "value",
+          "type": "T",
+          "presence": "required",
+          "doc": "The value.",
+          "status": "live"
+        },
+        {
+          "key": "ts",
+          "type": "RFC3339",
+          "presence": "required",
+          "doc": "When the writer says it wrote. Audit-only (L4).",
+          "status": "live"
+        },
+        {
+          "key": "by",
+          "type": "UUIDv4",
+          "presence": "required",
+          "doc": "The writing device. Audit-only (L4).",
+          "status": "live"
+        }
+      ]
+    },
+    {
+      "name": "VideoInfo",
+      "doc": "What a video's container says about its main video track.",
+      "status": "planned",
+      "kind": "record",
+      "fields": [
+        {
+          "key": "codec",
+          "type": "String",
+          "presence": "optional",
+          "doc": "The container's codec identifier: an ISO BMFF sample entry (`hvc1`) or a Matroska CodecID (`V_VP9`).",
+          "status": "planned"
+        },
+        {
+          "key": "frame_rate",
+          "type": "[u32; 2]",
+          "presence": "optional",
+          "doc": "Frames per second, the rational as the container records it (30000/1001).",
+          "status": "planned"
+        },
+        {
+          "key": "duration_ms",
+          "type": "u64",
+          "presence": "optional",
+          "doc": "The presentation duration in milliseconds, rounded down.",
+          "status": "planned"
+        }
+      ]
+    }
+  ],
+  "content_types": {
+    "RAW": [
+      "image/x-adobe-dng",
+      "image/x-sony-arw",
+      "image/x-canon-cr2",
+      "image/x-canon-cr3",
+      "image/x-canon-crw",
+      "image/x-nikon-nef",
+      "image/x-fuji-raf"
+    ],
+    "images": [
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+      "image/gif",
+      "image/tiff",
+      "image/heic",
+      "image/avif",
+      "image/jxl",
+      "image/x-portable-anymap"
+    ],
+    "video": [
+      "video/mp4",
+      "video/quicktime",
+      "video/x-matroska",
+      "video/webm"
+    ]
+  }
+}

@@ -12,6 +12,38 @@
 //! lane's file-type table prefers for the type (`UTType.preferredFilenameExtension`), so an
 //! original an app wrote before the workspace adopted synced assets carries the same name.
 
+/// The still `content_type` values of the closed set (Metadata, E1).
+pub const IMAGE_TYPES: [&str; 9] = [
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+    "image/tiff",
+    "image/heic",
+    "image/avif",
+    "image/jxl",
+    "image/x-portable-anymap",
+];
+
+/// The RAW `content_type` values of the closed set: what search and smart albums call `raw`.
+pub const RAW_TYPES: [&str; 7] = [
+    "image/x-adobe-dng",
+    "image/x-sony-arw",
+    "image/x-canon-cr2",
+    "image/x-canon-cr3",
+    "image/x-canon-crw",
+    "image/x-nikon-nef",
+    "image/x-fuji-raf",
+];
+
+/// The video `content_type` values of the closed set.
+pub const VIDEO_TYPES: [&str; 4] = [
+    "video/mp4",
+    "video/quicktime",
+    "video/x-matroska",
+    "video/webm",
+];
+
 /// The extension an original of media type `content_type` is named by, without the dot.
 /// `bin` for a type the table does not list.
 #[must_use]
