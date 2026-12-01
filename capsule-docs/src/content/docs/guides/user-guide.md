@@ -1,10 +1,7 @@
 ---
 title: User Guide
 description: Day-to-day use of a Capsule library with the capsule CLI — import, back up, verify, organize, and delete safely.
-audit:
-  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
-  date: 2026-12-01
-  digest: sha256:4e09d5f24a8a2bbdedae2c2aa537e45df0987284f13e8880672b516cb1166f4b
+audit: none
 ---
 
 This guide covers the `capsule` CLI, the reference client. Commands marked _(planned)_ are on

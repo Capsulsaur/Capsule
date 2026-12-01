@@ -9,6 +9,7 @@
 // No import attribute on the JSON: Cloudflare Pages bundles the Functions with
 // its own wrangler 3, whose parser rejects `with { type: 'json' }`.
 import recordedJson from '../../public/versions.json';
+import { splitLocale, TRANSLATIONS_PUBLISHED } from './locales.mjs';
 import {
     aliasHost,
     branchForVersion,
@@ -159,6 +160,10 @@ async function proxy(request, target, indexable, project, deps) {
 export async function handle({ request, env, next }, deps) {
     const url = new URL(request.url);
     if (url.hostname !== (env.DOCS_HOST || DOCS_HOST)) return next();
+
+    const { locale, path } = splitLocale(url.pathname);
+    if (locale !== undefined && !TRANSLATIONS_PUBLISHED)
+        return redirect(`${path}${url.search}`);
 
     const project = env.PAGES_PROJECT || undefined;
     const recorded = releasedVersions(deps.recorded);

@@ -1,10 +1,7 @@
 ---
 title: Getting Started
 description: How to start using Capsule
-audit:
-  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
-  date: 2026-12-01
-  digest: sha256:4a475a8c928f1947caad5b4c062899f6ba8d293b481028183b77b82057a429e9
+audit: none
 ---
 
 <!-- pre-release-only -->

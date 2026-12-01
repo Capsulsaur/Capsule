@@ -1,11 +1,7 @@
 ---
 title: Cryptographic Primitives
 description: Single-source-of-truth inventory of every cryptographic primitive Capsule uses
-audit:
-  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
-  date: 2026-12-01
-  digest: sha256:e1ad95437c68f670a0cdd436c3ef6a7287ee5676eeb684e388879145813f634b
-  basis: sha256:5eac6ba753a4d8bb09a98fa7dbde2b1ee8102d3a8b38496d70d54402c4f56008
+audit: none
 ---
 
 - **I1.** This page is the single source of truth for primitives: other docs link here and never restate. Constants: `capsule-core/src/crypto/primitives.rs`.

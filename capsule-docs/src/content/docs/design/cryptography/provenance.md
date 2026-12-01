@@ -1,11 +1,7 @@
 ---
 title: Signed Manifests and Provenance
 description: Capsule's signed asset manifest, append-only provenance chains, and derivative provenance
-audit:
-  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
-  date: 2026-12-01
-  digest: sha256:b2a3e0c43a4e0562f8eec3f914b2cc974cee961f7447d13a27105a042f4ea507
-  basis: sha256:28a5fdebf96d5ed4f5560a26a5d1f8d3ecd6d41033287be8b4228e7055fd1108
+audit: none
 ---
 
 - **I1.** Every stored asset carries a client-signed **manifest**, and its manifests form an **append-only, hash-chained provenance log** (`capsule-core/src/crypto/provenance/`).

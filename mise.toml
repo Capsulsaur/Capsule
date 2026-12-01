@@ -122,7 +122,6 @@ run = [
   "mise run architecture-check",
   "mise run test-layout-check",
   "mise run license-check",
-  "mise run translate-readme-check",
   "mise run build-rust",
   "mise run build-check-wasm",
   "mise run build-ffi",

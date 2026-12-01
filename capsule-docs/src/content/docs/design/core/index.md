@@ -1,10 +1,7 @@
 ---
 title: Core
 description: "The stateless Rust every client shares: cryptography, metadata and media"
-audit:
-  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
-  date: 2026-12-01
-  digest: sha256:472af6dfe859b4c41a541ffbf26410f9133f96b92cc1c735565962176902d779
+audit: none
 ---
 
 `capsule-core` is stateless and does no I/O of its own. Every client links it, and the server links it without its client features.

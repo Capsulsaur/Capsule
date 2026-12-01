@@ -1,10 +1,7 @@
 ---
 title: Protocol
 description: The contracts between clients and servers, which no single component owns
-audit:
-  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
-  date: 2026-12-01
-  digest: sha256:308524407deafa4c64678e5a53f673c6a14da4f7b7d5a5b48f862cbd5868dbee
+audit: none
 ---
 
 The protocol is what crosses between components. No directory owns it: the server and the SDK each implement one side.

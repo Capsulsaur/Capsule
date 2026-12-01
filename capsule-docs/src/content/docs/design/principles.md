@@ -111,11 +111,7 @@ audit: none
 - **A1.** Every authored page carries a required `audit` frontmatter field pinning its last human audit. It holds either `audit: none`, an explicit statement that the page has never been audited, or a stamp:
 
 ```yaml
-audit:
-    commit: <40-hex sha> # the commit whose copy of the page was audited
-    date: YYYY-MM-DD # when, in UTC
-    digest: sha256:<64-hex> # of the page with this field removed
-    basis: sha256:<64-hex> # optional: of its docs-map row and the pages it directly needs
+audit: none
 ```
 
 - **A2.** The status a reader sees is never written down. The site computes it by comparing the stamped digest, and the basis where one is stamped, with the page and what it rests on as they are now:

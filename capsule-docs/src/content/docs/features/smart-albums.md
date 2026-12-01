@@ -1,10 +1,7 @@
 ---
 title: Smart Albums
 description: Albums defined by a query rather than a membership list
-audit:
-  commit: 5194a541fff70a6e70a614f23b2770cddba31f5f
-  date: 2026-12-01
-  digest: sha256:d93392efb295c9aa79ac0a697a7e2f6217557f62f97de0648348c464949a8a25
+audit: none
 ---
 
 A **smart album** is a saved query. Its contents are whatever currently matches, so nothing is
