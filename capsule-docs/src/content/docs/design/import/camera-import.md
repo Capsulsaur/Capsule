@@ -88,7 +88,7 @@ D4. An import given no address takes the one camera found. With none or several 
 
 ## The CLI Flow
 
-`capsule camera discover`, `capsule camera import` and `capsule camera identity` are the reference client, and their options are in the [CLI reference](/reference/cli/).
+`capsule camera discover`, `capsule camera import` and `capsule camera identity` are the reference client, and their options are in the CLI reference ([](/reference/cli/)).
 
 :::rules[Commands]{complete}
 

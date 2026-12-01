@@ -27,7 +27,7 @@ Peering is an accelerator and never a replacement for the server. A copy on anot
 
 ## Trust Model
 
-Both devices hold keys listed in the same signed [device directory](/design/cryptography/keys/#device-directory). Knowing who a peer is does not make its content trusted.
+Both devices hold keys listed in the same signed device directory ([](/design/cryptography/keys/#device-directory)). Knowing who a peer is does not make its content trusted.
 
 :::rules[Trust]{complete}
 
@@ -134,7 +134,7 @@ Artifact formats are versioned by [](/design/backup-recovery/#backup-artifact).
 
 ## Sync
 
-Sync adds no engine and no format. It moves a [backup artifact](/design/backup-recovery/#backup-artifact) cut to what the receiver lacks and ingests it through the restore path.
+Sync adds no engine and no format. It moves a backup artifact ([](/design/backup-recovery/#backup-artifact)) cut to what the receiver lacks and ingests it through the restore path.
 
 1. The receiver opens with its offer: the head record hash of every asset it holds, and its cursor. The offer is padded, so record sizes reveal only a coarse bucket.
 2. The sender cuts the artifact to the rest, within the receiver's synchronization scope, seals it and lists it.

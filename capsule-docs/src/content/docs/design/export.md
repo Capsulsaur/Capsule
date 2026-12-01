@@ -106,7 +106,7 @@ N3. `title` is the first line of the caption, or else `original`. `sequential` i
 
 N4. A name is NFC and UTF-8. Each of `<>:"/\|?*` and every control character becomes `_`, trailing dots and spaces and Windows device names are escaped, and a component is cut to 255 bytes at a character boundary, keeping the extension. No name is absolute, contains `..` or is a link.
 
-N5. Collisions are resolved case-insensitively in plan order: later names gain ` (2)`, ` (3)` before the extension, shared by a file group.
+N5. Collisions are resolved case-insensitively in plan order: later names gain `(2)` after a space, `(3)` before the extension, shared by a file group.
 
 N6. A folder is a sanitized album name, or a date from the effective capture time in the asset's own offset. An asset in several albums is written once in each, and the manifest records the copies.
 

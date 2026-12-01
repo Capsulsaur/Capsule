@@ -7,7 +7,7 @@ governs:
   - capsule-server/src/routes/activity.rs
 ---
 
-A user who sees an unfamiliar session wants to know whether it was theirs, and what else was done. The activity log is the owner's record of what was done to and with the account on this server: sign-ins, sign-outs, revocations, changes of credentials, device enrollment, and the links that open the account to someone else. It is not the [provenance chain](/design/cryptography/provenance/), which signs changes to library data, and not the [moderation record](/design/moderation/#the-moderation-record), which says what an operator did.
+A user who sees an unfamiliar session wants to know whether it was theirs, and what else was done. The activity log is the owner's record of what was done to and with the account on this server: sign-ins, sign-outs, revocations, changes of credentials, device enrollment, and the links that open the account to someone else. It is not the provenance chain ([](/design/cryptography/provenance/)), which signs changes to library data, and not the moderation record ([](/design/moderation/#the-moderation-record)), which says what an operator did.
 
 ## Threat
 

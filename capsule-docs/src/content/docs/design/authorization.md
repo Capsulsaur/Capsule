@@ -26,7 +26,7 @@ The server stores the data and is not trusted to decide what may change. A hosti
 
 ## Design
 
-Every transition is an [asset manifest](/design/cryptography/provenance/#asset-manifest), signed by the device and by the album's write key for its epoch, that names the previous link of the asset's provenance chain. Reader or former member, a person without the current write key cannot produce one. The chain is append-only, so each change stays visible and attributed.
+Every transition is an asset manifest ([](/design/cryptography/provenance/#asset-manifest)), signed by the device and by the album's write key for its epoch, that names the previous link of the asset's provenance chain. Reader or former member, a person without the current write key cannot produce one. The chain is append-only, so each change stays visible and attributed.
 
 ```mermaid title="One lifecycle write"
 sequenceDiagram
@@ -85,7 +85,7 @@ W3. The structural checks (invariants 16 to 18 and 25) decide before any row is 
 
 W4. A replay of an accepted manifest returns the identical answer and writes nothing.
 
-W5. The provenance append and the owner and album sequence numbers are one transaction, so an operation is visible on the [sync feed](/design/sync/) exactly when it is durable.
+W5. The provenance append and the owner and album sequence numbers are one transaction, so an operation is visible on the sync feed ([](/design/sync/)) exactly when it is durable.
 
 W6. The server carries out deletes and replaces. It never permits one that a manifest does not authorize.
 

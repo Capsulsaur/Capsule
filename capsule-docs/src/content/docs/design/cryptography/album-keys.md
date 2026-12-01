@@ -108,7 +108,7 @@ The seal of M4 is MLS's own labelled encryption, under the suite's X-Wing HPKE, 
 EncryptWithLabel(leaf_encryption_key, "capsule write-tier v1", album_id || amk_version, write_tier_private)
 ```
 
-MLS prefixes the label with `MLS 1.0 ` and uses it for nothing else, so a sealed write key cannot be replayed as a path secret or a Welcome secret, nor the reverse. Today the private half goes to the whole group in one message, because the code's writer set is every member.
+MLS prefixes the label with `MLS 1.0` and a space and uses it for nothing else, so a sealed write key cannot be replayed as a path secret or a Welcome secret, nor the reverse. Today the private half goes to the whole group in one message, because the code's writer set is every member.
 
 ## Who May Commit
 

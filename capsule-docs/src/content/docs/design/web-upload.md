@@ -18,7 +18,7 @@ A guest without an account wants to give a user photos through a browser. The gu
 
 The server must not read what guests send. A guest must not read the library or write into it. A leaked link must cost no more than some space. The files themselves are hostile input.
 
-**The bound on the first of these:** the guest's browser runs code the server serves, and that code sees the plaintext. Server-blindness holds against a server that serves honest code, exactly as for [share links](/design/share-links/).
+**The bound on the first of these:** the guest's browser runs code the server serves, and that code sees the plaintext. Server-blindness holds against a server that serves honest code, exactly as for share links ([](/design/share-links/)).
 
 The feature has four further limits today:
 
@@ -72,7 +72,7 @@ B1. A drop lives only in its owner's inbox and is served only to that account. I
 
 B2. A descriptor has no signature, album or provenance, and an attempt to name an album is refused. It is untrusted until a trusted client has decapsulated the key and checked every chunk.
 
-B3. A drop's bytes are external-origin input. Until a platform has the [sandboxed decoder](/design/clients/#sandboxed-decoder), they are decoded only by the memory-safe default codecs, at review and at adoption, and never by a platform decoder. A drop those codecs cannot decode is reviewed from its descriptor and adopted without derivatives.
+B3. A drop's bytes are external-origin input. Until a platform has the sandboxed decoder ([](/design/clients/#sandboxed-decoder)), they are decoded only by the memory-safe default codecs, at review and at adoption, and never by a platform decoder. A drop those codecs cannot decode is reviewed from its descriptor and adopted without derivatives.
 
 :::
 
@@ -106,7 +106,7 @@ P1. The server never receives the drop key's public half from the owner.
 
 ### 2. Seal and upload (web client)
 
-For each file the browser draws a random 32-byte key, encrypts under the ordinary [STREAM construction](/design/cryptography/encryption/#stream-construction), and encapsulates the key to the drop key. It uploads the ciphertext with the unsigned descriptor.
+For each file the browser draws a random 32-byte key, encrypts under the ordinary STREAM construction ([](/design/cryptography/encryption/#stream-construction)), and encapsulates the key to the drop key. It uploads the ciphertext with the unsigned descriptor.
 
 :::rules[Seal]{complete}
 

@@ -60,7 +60,7 @@ M3 (planned #1456). The client checks signature and chain, keeps verified entrie
 
 ::source{file="capsule-server/src/moderation/mod.rs" symbol="ModerationAction"}
 
-The [activity log](/design/activity-log/) is a separate record of the account's own security events.
+The activity log ([](/design/activity-log/)) is a separate record of the account's own security events.
 
 ## What Moderation Can Do (Operational Hooks)
 

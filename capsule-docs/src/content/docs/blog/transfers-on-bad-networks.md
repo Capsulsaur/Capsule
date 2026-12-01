@@ -76,7 +76,7 @@ Hashing and committing run detached, and the client polls for the outcome
 ## Cut on silence, not on time
 
 A slow link is not a broken one. The server cuts a chunk that stalls or falls below a minimum rate, and
-never one that has merely taken a long time ([](/design/networking/#adverse-network-posture)). The client
+never one that has merely taken a long time ([](/design/networking-adverse/#adverse-network-posture)). The client
 sizes each chunk to finish within a target duration at the speed it measures, and shorter when the link
 is behaving badly ([](/design/transfer/upload/#adaptive-chunk-sizing)). A lost request then costs at most
 one chunk.
@@ -96,7 +96,7 @@ cannot do what was wanted, adds a way to fail, or has no fallback on older HTTP.
 to see: a round trip to ask what to do about a bad network fails when the network does.
 
 The server can advise a chunk size and window sizes. The client clamps that advice to bounds compiled
-into it, and advice can only lower a window ([](/design/networking/#server-advice)).
+into it, and advice can only lower a window ([](/design/networking-adverse/#server-advice)).
 
 ## Downloads
 

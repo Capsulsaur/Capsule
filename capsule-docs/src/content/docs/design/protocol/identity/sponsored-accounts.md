@@ -23,7 +23,7 @@ The KEK also seals several secrets directly. Each needs a key of its own purpose
 
 The trust is explicit and one-way: the sponsor can read everything the sponsoree owns, and the sponsoree cannot verify what the sponsor does with it. Decryption by the sponsor happens on its own device and is **not observable**. Use sponsorship only where that trust already exists. A user who needs integrity independent of anyone holds a registered account.
 
-A compromised sponsor holds the KEK of every sponsoree. It can impersonate their devices, rewrite their [provenance history](/design/cryptography/provenance/#provenance-of-library-modifications) and write to their albums. This is bounded and not eliminated.
+A compromised sponsor holds the KEK of every sponsoree. It can impersonate their devices, rewrite their provenance history ([](/design/cryptography/provenance/#provenance-of-library-modifications)) and write to their albums. This is bounded and not eliminated.
 
 | Threat                                               | Bound                                                                             |
 | ---------------------------------------------------- | --------------------------------------------------------------------------------- |
@@ -138,7 +138,7 @@ Usage counts against the sponsor. A grant may set a cap below the sponsor's limi
 | The sponsor's master key       | Open: graduate by timeout, or the data is lost               |
 | Both                           | The data is lost                                             |
 
-Suspending refuses growth and leaves keys alone. Closing leaves read, export and delete for 30 days and is announced to every device, and the sponsoree may graduate meanwhile without consent. Every act of either side is an event in both accounts' [activity logs](/design/activity-log/).
+Suspending refuses growth and leaves keys alone. Closing leaves read, export and delete for 30 days and is announced to every device, and the sponsoree may graduate meanwhile without consent. Every act of either side is an event in both accounts' activity logs ([](/design/activity-log/)).
 
 ## Validation
 

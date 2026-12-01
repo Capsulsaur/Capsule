@@ -39,7 +39,7 @@ P3. The courier verifies the whole bundle and persists it durably before it ackn
 
 P4. Over the peer channel, a device serves only bundles it sealed itself, and an acknowledgement counts only from the device the bundle was sealed for. Integrity never rests on the carrier.
 
-P5. The origin releases an original only through [verify-before-destroy](/design/transfer/durability/#verify-before-destroy), over custody it fetched with its own session, for hashes it computed itself, with a read-back of its own copy. A receipt the courier relays is never consulted.
+P5. The origin releases an original only through verify-before-destroy ([](/design/transfer/durability/#verify-before-destroy)), over custody it fetched with its own session, for hashes it computed itself, with a read-back of its own copy. A receipt the courier relays is never consulted.
 
 P6. The courier deletes its copy only once its own session has fetched custody of every member, whoever uploaded them. A courier's copy is never visible as a library asset.
 

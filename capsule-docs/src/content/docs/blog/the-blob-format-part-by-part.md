@@ -138,4 +138,4 @@ Everything else is **to run**. Once the header is implemented we would measure:
 - the extra request a ranged reader makes when it has no manifest to rebuild the header from;
 - the share of stored bytes that is header, on a real library.
 
-No number will be quoted before then ([](/development/performance/#measurement-policy)).
+No number will be quoted before then ([](/development/performance/#m1)).

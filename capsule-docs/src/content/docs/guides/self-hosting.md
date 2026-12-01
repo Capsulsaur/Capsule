@@ -290,8 +290,8 @@ naming every missing variable at once, without:
 
 - **Guard the token key above all.** The database holds no bearer secret, so a leaked database
   or backup yields no session on its own; `JWT_ED25519_DER` is what turns such a leak into every
-  live session ([](/design/authentication/#session-token)). Refresh-token reuse detection
-  ([](/design/authentication/#token-lineage-and-reuse)) does not help against it, because a holder
+  live session ([](/design/sessions/#t4)). Refresh-token reuse detection
+  ([](/design/sessions/#token-lineage-and-reuse)) does not help against it, because a holder
   of the key mints tokens rather than replaying them. Keep it in your secret store, never in the
   database or in the backups of it, and rotate it after a suspected leak, which signs every device
   out.

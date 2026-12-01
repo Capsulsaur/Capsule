@@ -11,7 +11,7 @@ governs:
   - capsule-sdk/src/directory.rs
 ---
 
-Each device has its own signing and encryption keys, listed in the account's signed [device directory](/design/cryptography/keys/#device-directory). Two ceremonies put a device there. The first device creates the account's keys. Every later device is admitted by one that is already listed. Coming back after losing every device is recovery and not enrollment ([](/design/backup-recovery/)).
+Each device has its own signing and encryption keys, listed in the account's signed device directory ([](/design/cryptography/keys/#device-directory)). Two ceremonies put a device there. The first device creates the account's keys. Every later device is admitted by one that is already listed. Coming back after losing every device is recovery and not enrollment ([](/design/backup-recovery/)).
 
 ## Threat
 

@@ -62,7 +62,7 @@ K3 (planned #1365). An album link carries one file key per asset it covers and n
 
 K4. An album link covers the album's assets at issue, without those in the trash, and never grows. Assets added later need a new link.
 
-K5. The passphrase is never sent. The server stores only the wrapped scope, and the viewer unwraps it with the [password-based KDF](/design/cryptography/primitives/#password-based-kdf). Rate limits and the cost of Argon2id are what stand against guessing.
+K5. The passphrase is never sent. The server stores only the wrapped scope, and the viewer unwraps it with the password-based KDF ([](/design/cryptography/primitives/#password-based-kdf)). Rate limits and the cost of Argon2id are what stand against guessing.
 
 K6 (planned #1364). The record and the scope are signed by the sealing device under a context of their own.
 

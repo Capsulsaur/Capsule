@@ -14,7 +14,7 @@ A deployment may already have an identity provider and want its accounts, lifecy
 
 The provider decides who may sign in, so it is trusted for authentication. It is not trusted with keys: a provider sign-in opens a session and nothing more ([](/design/authentication/#a1)). The rest of the network is hostile. An attacker may try to make a victim's client finish the attacker's sign-in (login CSRF), to replay a token minted for another request, to steer the server to a different issuer (mix-up), or to fill the server with unfinished ceremonies.
 
-Two limits apply today. **The server ignores `auth_time` and sends no `max_age`**, so an old provider cookie counts as a fresh credential when the callback opens a session, which weakens every [freshness-gated operation](/design/authorization/#freshness-gated-operations) (O14). And a provider session has no way to prove itself again once its window has passed, so those operations stay closed to it until a new sign-in (O15).
+Two limits apply today. **The server ignores `auth_time` and sends no `max_age`**, so an old provider cookie counts as a fresh credential when the callback opens a session, which weakens every freshness-gated operation ([](/design/authorization/#freshness-gated-operations)) (O14). And a provider session has no way to prove itself again once its window has passed, so those operations stay closed to it until a new sign-in (O15).
 
 ## Design
 

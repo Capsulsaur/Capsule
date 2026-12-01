@@ -27,7 +27,7 @@ Four limits apply today, and each has an issue:
 
 ## Design
 
-The **master key** is held by the client and is the root of the account. Its identity key signs the [device directory](/design/cryptography/keys/#device-directory), which names the devices allowed to write. The server stores the public half as the account's **identity anchor**. Everything that changes who may write verifies under the anchor, and no credential the server checks can replace it.
+The **master key** is held by the client and is the root of the account. Its identity key signs the device directory ([](/design/cryptography/keys/#device-directory)), which names the devices allowed to write. The server stores the public half as the account's **identity anchor**. Everything that changes who may write verifies under the anchor, and no credential the server checks can replace it.
 
 ```mermaid title="What each secret can do"
 flowchart LR
@@ -50,7 +50,7 @@ A2. The server holds no password reset. A user who loses every device recovers t
 
 ## Account Types
 
-A **registered account** has its own identity and master key, and signs in with a password (and optionally TOTP) or through an identity provider. A **sponsored account** is a draft design that nothing implements ([](/design/protocol/identity/sponsored-accounts/)). Everyone else has no account: a [share link](/design/share-links/) carries keys in its secret, and an [upload link](/design/web-upload/) lets a guest deposit without read access.
+A **registered account** has its own identity and master key, and signs in with a password (and optionally TOTP) or through an identity provider. A **sponsored account** is a draft design that nothing implements ([](/design/protocol/identity/sponsored-accounts/)). Everyone else has no account: a share link ([](/design/share-links/)) carries keys in its secret, and an upload link ([](/design/web-upload/)) lets a guest deposit without read access.
 
 Registration takes an address and a password and answers with a token pair. It asks for no name and no invitation, because the server should store as little about a person as it can.
 
@@ -70,13 +70,13 @@ C4. An account with no published directory cannot write, so the client publishes
 
 ### The Identity Anchor
 
-The anchor is the public half of the [User IK](/design/cryptography/keys/#user-identity-keys-user-iks). Whoever sets it owns the account's write identity for good. The design therefore sets it in the same transaction that creates the account, with proof that the registrant holds the key. A provider-created account is an exception: its first sign-in happens before any client key exists. The window is accepted because taking it requires the provider credential, and on that path the provider is the account's root by the operator's choice.
+The anchor is the public half of the User IK ([](/design/cryptography/keys/#user-identity-keys-user-iks)). Whoever sets it owns the account's write identity for good. The design therefore sets it in the same transaction that creates the account, with proof that the registrant holds the key. A provider-created account is an exception: its first sign-in happens before any client key exists. The window is accepted because taking it requires the provider credential, and on that path the provider is the account's root by the operator's choice.
 
 :::rules[The anchor]{complete}
 
 I1. Every directory publish and every global sign-out verifies under the account's anchor. A publish under another key is refused.
 
-I2. No credential and no operator command replaces an anchor. It changes only through a recovery-signed [identity rotation](/design/cryptography/keys/#identity-rotation).
+I2. No credential and no operator command replaces an anchor. It changes only through a recovery-signed identity rotation ([](/design/cryptography/keys/#identity-rotation)).
 
 I3 (planned #1441). Registration carries the identity public key and a signature by it over a domain-separated message that names the address and this server's origin. A bad proof creates nothing.
 
@@ -158,7 +158,7 @@ L6. Re-authentication and password change are charged per session. A stranger's 
 
 :::
 
-One risk remains and is accepted. An attacker who knows an address and holds its delay at the cap from many sources can slow the first sign-in of a brand-new device to one attempt per cap. Refused sign-ins on an existing account reach its [activity log](/design/activity-log/).
+One risk remains and is accepted. An attacker who knows an address and holds its delay at the cap from many sources can slow the first sign-in of a brand-new device to one attempt per cap. Refused sign-ins on an existing account reach its activity log ([](/design/activity-log/)).
 
 ## Identity and Discovery
 
@@ -208,7 +208,7 @@ The advisory hash that groups the sessions of one physical device is on [](/desi
 
 ## Failure handling
 
-A directory or session store that cannot answer is a server error, never a refusal of the credential, and nothing is opened. An unknown address and a wrong password are the same answer. Passkeys do not exist in v1: building them is new work and reopens the [rustls-only rule](/design/networking/#transport-security), because the available library needs OpenSSL for attestation parsing.
+A directory or session store that cannot answer is a server error, never a refusal of the credential, and nothing is opened. An unknown address and a wrong password are the same answer. Passkeys do not exist in v1: building them is new work and reopens the rustls-only rule ([](/design/networking/#transport-security)), because the available library needs OpenSSL for attestation parsing.
 
 ## Validation
 

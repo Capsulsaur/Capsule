@@ -59,7 +59,7 @@ V4. A manifest the asset has already moved past, and a second create, are refuse
 
 V5. An asset's epoch never regresses along its chain. A record that binds no metadata blob cannot replace or roll back the one the asset holds.
 
-V6 (planned #1611). Assets from a server the user has not trusted are not loaded without explicit consent. A client decodes them only in the [sandboxed decoder](/design/clients/#sandboxed-decoder).
+V6 (planned #1611). Assets from a server the user has not trusted are not loaded without explicit consent. A client decodes them only in the sandboxed decoder ([](/design/clients/#sandboxed-decoder)).
 
 V7. The server never decodes media.
 
