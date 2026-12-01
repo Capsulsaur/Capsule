@@ -22,10 +22,10 @@ WORKDIR /src
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/src/target \
     cargo build --locked --release -p capsule-server -p capsule-server-migration \
     && install -D -t /out/usr/local/bin \
         target/release/capsule-server target/release/capsule-server-migration \
+    && rm -rf target \
     && install -D -m 0644 -t /out/usr/share/doc/capsule LICENSE NOTICE \
     # Rust's unwinder, which the base leaves out. At its own multiarch path, so the loader finds
     # it wherever the architecture keeps it.

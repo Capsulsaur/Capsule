@@ -23,6 +23,11 @@ on:
 permissions:
   contents: read
 
+# `mise run` must never install mise.toml's tools by itself: these jobs hold write tokens.
+env:
+  MISE_AUTO_INSTALL: "false"
+  MISE_TASK_RUN_AUTO_INSTALL: "false"
+
 jobs:
   detect:
     name: Detect release
@@ -293,6 +298,10 @@ jobs:
     needs: [detect, image-build, publish]
     if: ${{ needs.detect.outputs.release == 'true' }}
     runs-on: ubuntu-latest
+    # One at a time, so two releases cannot interleave their reads and writes of a tag.
+    concurrency:
+      group: image-publish
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
@@ -321,13 +330,19 @@ jobs:
           mapfile -t digests < <(find digests -type f -printf 'sha256:%f\n' | sort)
           [ "${#digests[@]}" = 2 ] || { echo "::error::expected two digests, got ${#digests[@]}"; exit 1; }
           # A re-run of this job finds its own tag, which is fine; any other image there is not.
-          if held="$(docker buildx imagetools inspect --raw "$IMAGE:$VERSION" 2>/dev/null)"; then
+          # Only a definite "not found" is an absent tag; any other failure to read it stops here.
+          if held="$(docker buildx imagetools inspect --raw "$IMAGE:$VERSION" 2>inspect.err)"; then
             mapfile -t found < <(jq -r '.manifests[].digest' <<<"$held" | sort)
             if [ "${found[*]}" != "${digests[*]}" ]; then
               echo "::error::$IMAGE:$VERSION already names another image; a released tag never moves"
               exit 1
             fi
           else
+            if ! grep -qiE 'not found|manifest unknown' inspect.err; then
+              cat inspect.err >&2
+              echo "::error::could not tell whether $IMAGE:$VERSION exists"
+              exit 1
+            fi
             docker buildx imagetools create --tag "$IMAGE:$VERSION" "${digests[@]/#/$IMAGE@}"
           fi
           digest="$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$IMAGE:$VERSION" | jq -r .digest)"
@@ -343,7 +358,18 @@ jobs:
         if: ${{ !contains(needs.detect.outputs.version, '-') }}
         env:
           DIGEST: ${{ steps.index.outputs.digest }}
-        run: docker buildx imagetools create --tag "$IMAGE:${VERSION%.*}" "$IMAGE@$DIGEST"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          minor="${VERSION%.*}"
+          # A late re-run of an older patch release must not move the tag back.
+          newest="$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$minor." --jq '.[].ref' \
+            | sed 's,^refs/tags/v,,' | grep -v -- - | sort -V | tail -n1)"
+          if [ "$newest" != "$VERSION" ]; then
+            echo "::notice::$minor stays on ${newest:-nothing}; $VERSION is not its newest release"
+            exit 0
+          fi
+          docker buildx imagetools create --tag "$IMAGE:$minor" "$IMAGE@$DIGEST"
 
   # Freezes this release's docs as the branch `docs/vX.Y`, which Cloudflare Pages builds as its
   # own deployment and production serves under /v/X.Y/ (capsule-docs/src/lib/docs-version.mjs).
