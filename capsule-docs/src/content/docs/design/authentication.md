@@ -174,13 +174,13 @@ D3 (planned #1612). Anonymous WebFinger returns only what the user opted into, b
 
 :::
 
-| Path under `.well-known/capsule/` | Contents | Owner |
-| --- | --- | --- |
-| `server-info` | API base, authentication and federation endpoints, server signing key, accepted protocol window | this page |
-| `moved/{user}` | Signed moved certificate; not built | [](#account-portability) |
-| `revoked-jti` | Federation capability revocations | [](/design/federation/#token-lifecycle-and-chain-of-trust) |
-| `deprecation` | Minimum-supported-client announcements | [](/design/threat-model/schema-rules/) |
-| `attestation-keys` | Storage-attestation keys and their append-only history | [](/design/transfer/durability/) |
+| Path under `.well-known/capsule/` | Contents                                                                                        | Owner                                                      |
+| --------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `server-info`                     | API base, authentication and federation endpoints, server signing key, accepted protocol window | this page                                                  |
+| `moved/{user}`                    | Signed moved certificate; not built                                                             | [](#account-portability)                                   |
+| `revoked-jti`                     | Federation capability revocations                                                               | [](/design/federation/#token-lifecycle-and-chain-of-trust) |
+| `deprecation`                     | Minimum-supported-client announcements                                                          | [](/design/threat-model/schema-rules/)                     |
+| `attestation-keys`                | Storage-attestation keys and their append-only history                                          | [](/design/transfer/durability/)                           |
 
 ## Account Portability
 

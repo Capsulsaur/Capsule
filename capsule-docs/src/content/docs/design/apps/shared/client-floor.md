@@ -4,10 +4,10 @@ description: The OS versions each client supports, the degraded modes, and why n
 maturity: tentative
 audit: none
 governs:
-    - capsule-swift/Project.swift
-    - capsule-android/build.gradle.kts
-    - mise-tasks/build-android
-    - .github/workflows/release.yml
+  - capsule-swift/Project.swift
+  - capsule-android/build.gradle.kts
+  - mise-tasks/build-android
+  - .github/workflows/release.yml
 ---
 
 A library kept for decades outlives the device it was made on, so what a client needs to run is a promise. Capsule promises an operating-system version and **no minimum hardware**. Hardware floors will be measured once v1 is stable. Until then no page, store listing or gate states one.
@@ -18,14 +18,14 @@ A weak device tempts a client into cutting corners where it must not: skipping a
 
 ## Supported Floor
 
-| Platform    | OS floor                           | Build                                  |
-| ----------- | ---------------------------------- | -------------------------------------- |
-| CLI         | The targets the release publishes  | x86-64 and arm64                       |
-| macOS       | 26.0                               | Apple silicon only                     |
-| iOS, iPadOS | 26.0                               | Whatever runs that version             |
-| Android     | API 26 (Android 8.0)               | arm64; x86-64 for emulator tests       |
-| Web         | Current and previous major browser | WebAssembly                            |
-| tvOS        | No target in the tree              | —                                      |
+| Platform    | OS floor                           | Build                            |
+| ----------- | ---------------------------------- | -------------------------------- |
+| CLI         | The targets the release publishes  | x86-64 and arm64                 |
+| macOS       | 26.0                               | Apple silicon only               |
+| iOS, iPadOS | 26.0                               | Whatever runs that version       |
+| Android     | API 26 (Android 8.0)               | arm64; x86-64 for emulator tests |
+| Web         | Current and previous major browser | WebAssembly                      |
+| tvOS        | No target in the tree              | —                                |
 
 :::rules[The floor]{complete}
 

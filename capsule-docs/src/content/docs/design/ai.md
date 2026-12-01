@@ -3,9 +3,9 @@ title: AI/ML Integrations
 description: On-device AI, its separation from user data, the versions and provenance of its outputs, and one canonical embedding per asset
 audit: none
 governs:
-    - capsule-core/src/ml
-    - capsule-core/src/domain/model_identity.rs
-    - capsule-library/src/db/vector.rs
+  - capsule-core/src/ml
+  - capsule-core/src/domain/model_identity.rs
+  - capsule-library/src/db/vector.rs
 ---
 
 Search by meaning, people and text in photos need a model to look at every photo. The server cannot, and sending photos elsewhere would end the encryption. So all inference runs on the user's devices, and only after the user opts in. What the models say then syncs, beside things the user wrote, between devices that may run different models.

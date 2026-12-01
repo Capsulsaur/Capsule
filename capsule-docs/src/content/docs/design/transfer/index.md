@@ -3,23 +3,23 @@ title: Transfer Protocol
 description: The bidirectional, content-addressed protocol that moves encrypted blob bytes between Capsule clients and their home server
 audit: none
 governs:
-    - capsule-server/src/upload
-    - capsule-server/src/serve
-    - capsule-sdk/src/upload.rs
-    - capsule-sdk/src/upload
-    - capsule-sdk/src/fetch.rs
-    - capsule-sdk/src/fetch
+  - capsule-server/src/upload
+  - capsule-server/src/serve
+  - capsule-sdk/src/upload.rs
+  - capsule-sdk/src/upload
+  - capsule-sdk/src/fetch.rs
+  - capsule-sdk/src/fetch
 ---
 
 A photo leaves a phone as ciphertext, crosses a connection that may die at any byte, and must then exist on a server's disk before the phone deletes it. The transfer protocol is the contract for that journey, in both directions. It is Capsule's own and claims no compatibility with a generic upload protocol.
 
-| Page                                  | Covers                                                                        |
-| ------------------------------------- | ----------------------------------------------------------------------------- |
-| [](/design/transfer/upload/)          | Upload sessions, chunk admission, finalization, error codes                   |
-| [](/design/transfer/upload-client/)   | The client half: recovery, source guards, chunk sizing, staged tiers, queues  |
-| [](/design/transfer/download/)        | Ranged fetch, who may fetch, what to show when a representation is missing    |
-| [](/design/transfer/durability/)      | When a client may release its own copy, storage verdicts, receipts            |
-| [](/design/transfer/scheduler/)       | Transfer order across both directions (unbuilt)                               |
+| Page                                | Covers                                                                       |
+| ----------------------------------- | ---------------------------------------------------------------------------- |
+| [](/design/transfer/upload/)        | Upload sessions, chunk admission, finalization, error codes                  |
+| [](/design/transfer/upload-client/) | The client half: recovery, source guards, chunk sizing, staged tiers, queues |
+| [](/design/transfer/download/)      | Ranged fetch, who may fetch, what to show when a representation is missing   |
+| [](/design/transfer/durability/)    | When a client may release its own copy, storage verdicts, receipts           |
+| [](/design/transfer/scheduler/)     | Transfer order across both directions (unbuilt)                              |
 
 The metadata feed that tells a client what exists is [](/design/sync/). Wire shapes are the OpenAPI contract ([](/reference/api/)); these pages fix the semantics a schema cannot express.
 
@@ -187,19 +187,19 @@ D2. Wall-clock disagreement is never a divergence. Every deadline the server sta
 
 :::
 
-| Client believes                           | Server holds                                         | Found by                                                  | Resolution                                                                                           |
-| ----------------------------------------- | ---------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| A chunk is committed                      | No record of it (lost in a crash)                    | `HEAD` reports less                                       | Re-send; each loss charges the recovery budget                                                       |
-| A session is live                         | Nothing, or a failed session                         | `404 session_not_found`, or `HEAD`                        | Re-create it and restart the blob                                                                    |
-| Nothing (it crashed after create)         | A live session                                       | `GET /v1/upload/sessions`                                 | Resume it, or cancel it if the asset was deleted                                                     |
-| Finalization is pending                   | A terminal outcome                                   | `HEAD`                                                    | Take the outcome                                                                                     |
-| The asset is stored (it has a receipt)    | The blob is missing                                  | A non-durable verdict or a failed fetch                   | Repair above; otherwise the receipt is proof of loss                                                 |
-| Its sync cursor is valid                  | A rebuilt index in a new epoch                       | `error.sync.cursor_stale`                                 | Resync from zero, discard nothing, re-announce ([](/design/filesystem/ledger/#sync-epoch-and-client-re-announce)) |
-| A blob is cached on disk                  | —                                                    | The file is missing or fails its hash                     | Evict the entry and fetch again                                                                      |
-| Its upload queue                          | —                                                    | The queue was lost                                        | Rebuild from the local index, the feed and the session list                                          |
-| A trashed asset is restorable             | Its window closed on the server's clock              | `410` on fetch                                            | Degrade to the held representation                                                                   |
-| Its quota admits an upload                | The account is over its limit                        | `error.quota.exceeded`                                    | Pause and show it                                                                                    |
-| A courier is uploading its hand-off       | It never started                                     | Today only the origin's own deadline                      | Re-queue the upload ([](/design/peering/#delegation))                                                |
+| Client believes                        | Server holds                            | Found by                                | Resolution                                                                                                        |
+| -------------------------------------- | --------------------------------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| A chunk is committed                   | No record of it (lost in a crash)       | `HEAD` reports less                     | Re-send; each loss charges the recovery budget                                                                    |
+| A session is live                      | Nothing, or a failed session            | `404 session_not_found`, or `HEAD`      | Re-create it and restart the blob                                                                                 |
+| Nothing (it crashed after create)      | A live session                          | `GET /v1/upload/sessions`               | Resume it, or cancel it if the asset was deleted                                                                  |
+| Finalization is pending                | A terminal outcome                      | `HEAD`                                  | Take the outcome                                                                                                  |
+| The asset is stored (it has a receipt) | The blob is missing                     | A non-durable verdict or a failed fetch | Repair above; otherwise the receipt is proof of loss                                                              |
+| Its sync cursor is valid               | A rebuilt index in a new epoch          | `error.sync.cursor_stale`               | Resync from zero, discard nothing, re-announce ([](/design/filesystem/ledger/#sync-epoch-and-client-re-announce)) |
+| A blob is cached on disk               | —                                       | The file is missing or fails its hash   | Evict the entry and fetch again                                                                                   |
+| Its upload queue                       | —                                       | The queue was lost                      | Rebuild from the local index, the feed and the session list                                                       |
+| A trashed asset is restorable          | Its window closed on the server's clock | `410` on fetch                          | Degrade to the held representation                                                                                |
+| Its quota admits an upload             | The account is over its limit           | `error.quota.exceeded`                  | Pause and show it                                                                                                 |
+| A courier is uploading its hand-off    | It never started                        | Today only the origin's own deadline    | Re-queue the upload ([](/design/peering/#delegation))                                                             |
 
 ## Validation
 

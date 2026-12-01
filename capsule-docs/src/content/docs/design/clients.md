@@ -3,16 +3,16 @@ title: Clients
 description: What every client must check, where untrusted bytes are decoded, what the platforms share, and the limits a reader must know first
 audit: none
 governs:
-    - capsule-core/src/crypto/verify_asset.rs
-    - capsule-library/src/lifecycle/sync_apply.rs
-    - capsule-sdk/src/net
-    - capsule-cli/src/show.rs
-    - capsule-cli/src/tui
-    - capsule-web/src
-    - capsule-swift
-    - capsule-android
-    - xtask/src/bench_apps.rs
-    - mise-tasks/bench-apps
+  - capsule-core/src/crypto/verify_asset.rs
+  - capsule-library/src/lifecycle/sync_apply.rs
+  - capsule-sdk/src/net
+  - capsule-cli/src/show.rs
+  - capsule-cli/src/tui
+  - capsule-web/src
+  - capsule-swift
+  - capsule-android
+  - xtask/src/bench_apps.rs
+  - mise-tasks/bench-apps
 ---
 
 End-to-end encryption moves the work that matters onto the client. The server cannot read a photo, so the client alone decides whether a record is genuine, and it alone opens files that other people made. Four limits come before everything else on this page.
@@ -119,14 +119,14 @@ Clients are native: SwiftUI on Apple platforms, Jetpack Compose on Android, with
 
 A tier is an order of work, not a rank. Nothing after the first tier starts before the core has been through the [](/development/cycle/).
 
-| Tier           | Platforms               | Meaning                                                    |
-| -------------- | ----------------------- | ---------------------------------------------------------- |
-| 1              | CLI and TUI             | The reference client: every feature lands here first       |
-| 2              | macOS                   | The first app                                              |
-| 3              | iOS, iPadOS             | iPadOS is the large-screen adaptation                      |
-| 4              | Android phone, tablet   | The tablet is the large-screen adaptation                  |
-| Limited subset | Web, tvOS               | Viewing and sharing only                                   |
-| Deferred       | Windows, Linux apps     | Not started                                                |
+| Tier           | Platforms             | Meaning                                              |
+| -------------- | --------------------- | ---------------------------------------------------- |
+| 1              | CLI and TUI           | The reference client: every feature lands here first |
+| 2              | macOS                 | The first app                                        |
+| 3              | iOS, iPadOS           | iPadOS is the large-screen adaptation                |
+| 4              | Android phone, tablet | The tablet is the large-screen adaptation            |
+| Limited subset | Web, tvOS             | Viewing and sharing only                             |
+| Deferred       | Windows, Linux apps   | Not started                                          |
 
 ### What Clients Share
 

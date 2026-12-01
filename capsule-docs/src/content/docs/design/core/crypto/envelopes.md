@@ -27,24 +27,24 @@ A server stores most envelopes and can serve one where another belongs: one albu
 
 Every nonce is 12 random bytes drawn for that seal, and the list is closed: a new envelope adds a row.
 
-| #   | Envelope                                     | Key                                                                                  | Bound by                                                           |
-| --- | -------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| 1   | File key of an adopted drop                  | AMK ([](/design/cryptography/encryption/#asset-key-derivation))                      | File id and nonce in the salt, and both manifest signatures         |
-| 2   | A drop's `K`, to the Drop Key                | The X-Wing shared secret, used directly: its combiner is the only KDF                | The KEM ciphertext                                                 |
-| 3   | Share scope                                  | Link secret, `share-scope-wrap/v1`                                                   | The link's opaque id in the salt                                   |
-| 4   | Share passphrase layer                       | Argon2id of the passphrase                                                           | It contains row 3                                                  |
-| 5   | Sealed identity                              | Master key, `identity-escrow`                                                        | `user_id`                                                          |
-| 6   | Album key escrow                             | Master key, `album-escrow`                                                           | `album_id`                                                         |
-| 7   | ML-DSA seed of a hardware device             | Master key, `device-signer-seed`                                                     | `device_id`                                                        |
-| 8   | Identity seeds in the account file           | Master key, `account-identity`                                                       | `user_id`                                                          |
-| 9   | Software DSK seeds                           | Master key, `device-signing`                                                         | `device_id`                                                        |
-| 10  | Software DEK seed                            | Master key, `device-encryption`                                                      | `device_id`                                                        |
-| 11  | Album store                                  | Master key, `album-store`                                                            | `device_id`                                                        |
-| 12  | Drop Key seed                                | Master key, `drop-key`                                                               | `link_id`                                                          |
-| 13  | Master key, in the escrow and the account file | Argon2id of the recovery secret, or of the library passphrase                      | The secret, and salt and parameters                                |
-| 14  | Backup's AMK ledger                          | The backup's ledger key ([](/design/backup-recovery/#container-format))              | Its hash in the backup's manifest, and the backup's salt           |
-| 15  | Write-tier private half (planned)            | The writer's leaf key ([](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it)) | Album, epoch and MLS label                                  |
-| 16  | The enrollment channel (planned)             | Not specified ([#1514](https://github.com/Capsulsaurus/Capsule/issues/1514))         | Not specified                                                      |
+| #   | Envelope                                       | Key                                                                                           | Bound by                                                    |
+| --- | ---------------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| 1   | File key of an adopted drop                    | AMK ([](/design/cryptography/encryption/#asset-key-derivation))                               | File id and nonce in the salt, and both manifest signatures |
+| 2   | A drop's `K`, to the Drop Key                  | The X-Wing shared secret, used directly: its combiner is the only KDF                         | The KEM ciphertext                                          |
+| 3   | Share scope                                    | Link secret, `share-scope-wrap/v1`                                                            | The link's opaque id in the salt                            |
+| 4   | Share passphrase layer                         | Argon2id of the passphrase                                                                    | It contains row 3                                           |
+| 5   | Sealed identity                                | Master key, `identity-escrow`                                                                 | `user_id`                                                   |
+| 6   | Album key escrow                               | Master key, `album-escrow`                                                                    | `album_id`                                                  |
+| 7   | ML-DSA seed of a hardware device               | Master key, `device-signer-seed`                                                              | `device_id`                                                 |
+| 8   | Identity seeds in the account file             | Master key, `account-identity`                                                                | `user_id`                                                   |
+| 9   | Software DSK seeds                             | Master key, `device-signing`                                                                  | `device_id`                                                 |
+| 10  | Software DEK seed                              | Master key, `device-encryption`                                                               | `device_id`                                                 |
+| 11  | Album store                                    | Master key, `album-store`                                                                     | `device_id`                                                 |
+| 12  | Drop Key seed                                  | Master key, `drop-key`                                                                        | `link_id`                                                   |
+| 13  | Master key, in the escrow and the account file | Argon2id of the recovery secret, or of the library passphrase                                 | The secret, and salt and parameters                         |
+| 14  | Backup's AMK ledger                            | The backup's ledger key ([](/design/backup-recovery/#container-format))                       | Its hash in the backup's manifest, and the backup's salt    |
+| 15  | Write-tier private half (planned)              | The writer's leaf key ([](/design/cryptography/album-keys/#key-delivery-and-who-may-send-it)) | Album, epoch and MLS label                                  |
+| 16  | The enrollment channel (planned)               | Not specified ([#1514](https://github.com/Capsulsaurus/Capsule/issues/1514))                  | Not specified                                               |
 
 ```mermaid title="Who can open what"
 flowchart LR

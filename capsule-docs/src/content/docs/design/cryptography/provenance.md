@@ -14,7 +14,7 @@ When a photo goes missing, or changes, someone must be able to say afterwards wh
 
 An attacker may hold a device's keys and sign valid records. A server may drop, reorder or re-serve old records, or re-encode one. A buggy client may overwrite good data. The limits:
 
-- **A new reader cannot see that the end is missing.** A chain shows that nothing was removed *before* its head. A device that has never seen the asset has no head to compare, so a server can serve it a shorter history that verifies. The server's receipts and a device that has seen more are the only remedies.
+- **A new reader cannot see that the end is missing.** A chain shows that nothing was removed _before_ its head. A device that has never seen the asset has no head to compare, so a server can serve it a shorter history that verifies. The server's receipts and a device that has seen more are the only remedies.
 - **Authorship is a device, not a photographer.** A signature says which device sealed the file, and not who took the photo or when.
 - **Records are not domain-separated.** The signed bytes carry a version string and no context label of their own ([#1507](https://github.com/Capsulsaurus/Capsule/issues/1507)).
 - **The manifest is readable by the server.** It holds no secret, and shows the owner, album, device, size, action and times.
@@ -174,12 +174,12 @@ D7 (planned #1363). The server verifies a derivative manifest's device signature
 
 ## Failure Modes
 
-| Failure                                   | Contained by                                          | Outcome                                              |
-| ----------------------------------------- | ----------------------------------------------------- | ---------------------------------------------------- |
-| An old, valid manifest is served again    | The chain, at client and server                       | Quarantine                                           |
-| A suite is downgraded                     | Both signatures                                       | Quarantine                                           |
-| A derivative is poisoned                  | Its chain and signatures                              | Refused. The existing derivative is kept             |
-| A blob's header disagrees with its manifest | [](/design/cryptography/encryption/#header-and-manifest-agreement), planned | Refused at upload                  |
+| Failure                                     | Contained by                                                                | Outcome                                  |
+| ------------------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------- |
+| An old, valid manifest is served again      | The chain, at client and server                                             | Quarantine                               |
+| A suite is downgraded                       | Both signatures                                                             | Quarantine                               |
+| A derivative is poisoned                    | Its chain and signatures                                                    | Refused. The existing derivative is kept |
+| A blob's header disagrees with its manifest | [](/design/cryptography/encryption/#header-and-manifest-agreement), planned | Refused at upload                        |
 
 ## Validation
 

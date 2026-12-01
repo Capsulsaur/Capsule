@@ -3,12 +3,12 @@ title: Server Operations
 description: The services a server requires, its clock, schema migrations, integrity scrub, and the bound on everything that grows
 audit: none
 governs:
-    - capsule-server/src/postgres
-    - capsule-server/src/store/sweep.rs
-    - capsule-server/src/scrub
-    - capsule-server/src/boot.rs
-    - capsule-server/src/health
-    - capsule-server/migration/src
+  - capsule-server/src/postgres
+  - capsule-server/src/store/sweep.rs
+  - capsule-server/src/scrub
+  - capsule-server/src/boot.rs
+  - capsule-server/src/health
+  - capsule-server/migration/src
 ---
 
 A self-hosted server is run by someone who is not watching it. It must refuse to start when it would be unsafe, tell the operator what is wrong without guessing who is to blame, and not fill a disk by itself.
@@ -109,16 +109,16 @@ G2 (planned #1598). Rows that only answer a replayed lifecycle write (`applied_m
 
 :::
 
-| Store                  | Grows with                    | Bound                                                                                            |
-| ---------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------ |
-| `blobs/`               | Finalized blobs               | Referenced blobs; the rest are collected                                                         |
-| `ledger/`              | Every write                   | Never rewritten; grows with the owner's lifetime writes and goes with the account                |
-| `custody_receipts`     | Blob finalizations            | One row each                                                                                     |
-| `applied_manifests`    | Lifecycle writes              | G2                                                                                               |
-| `asset_superseded`     | Edits                         | Until purge, or a checkpoint ([](/design/filesystem/server/#u3))                                 |
-| `moderation_events`    | Operator actions              | The account's lifetime, as evidence ([](/design/moderation/#the-moderation-record))              |
-| `activity_events`      | Account events                | Bounded by age and count ([](/design/activity-log/#retention))                                   |
-| `quarantine/`          | Objects set aside             | [](/design/filesystem/server/#quarantine-retention)                                              |
+| Store               | Grows with         | Bound                                                                               |
+| ------------------- | ------------------ | ----------------------------------------------------------------------------------- |
+| `blobs/`            | Finalized blobs    | Referenced blobs; the rest are collected                                            |
+| `ledger/`           | Every write        | Never rewritten; grows with the owner's lifetime writes and goes with the account   |
+| `custody_receipts`  | Blob finalizations | One row each                                                                        |
+| `applied_manifests` | Lifecycle writes   | G2                                                                                  |
+| `asset_superseded`  | Edits              | Until purge, or a checkpoint ([](/design/filesystem/server/#u3))                    |
+| `moderation_events` | Operator actions   | The account's lifetime, as evidence ([](/design/moderation/#the-moderation-record)) |
+| `activity_events`   | Account events     | Bounded by age and count ([](/design/activity-log/#retention))                      |
+| `quarantine/`       | Objects set aside  | [](/design/filesystem/server/#quarantine-retention)                                 |
 
 ## Per-Blob Overhead
 

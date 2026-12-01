@@ -3,10 +3,11 @@ title: Thumbnails and Previews
 description: Why every file is kept whatever can decode it, which derivatives are made, how hostile files are bounded, and the placeholder
 audit: none
 governs:
-    - capsule-core/src/media
-    - capsule-core/src/lqip
-    - capsule-core/src/derivative_format.rs
-    - capsule-library/src/lifecycle/derivatives.rs
+  - capsule-core/src/content_type.rs
+  - capsule-core/src/media
+  - capsule-core/src/lqip
+  - capsule-core/src/derivative_format.rs
+  - capsule-library/src/lifecycle/derivatives.rs
 ---
 
 A grid of ten thousand photos cannot download ten thousand originals, and a server that holds only ciphertext cannot make small versions of them. So the importing device makes them, seals them and signs them. That puts third-party image decoders, fed files from anywhere, on the device that holds the keys.

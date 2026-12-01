@@ -149,14 +149,14 @@ Reading needs an AMK. Writing needs a separate key, which the album attests per 
 
 ## Key Rotation and Revocation
 
-| What                | How                                                                                                                   |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| File key            | Every encryption has a new one ([](/design/cryptography/encryption/#re-keying-on-rewrite))                             |
-| Album key           | A new epoch ([](/design/cryptography/album-keys/#rotation))                                                            |
-| Device              | Revoked in the directory, then removed from its groups ([](/design/cryptography/devices/#revocation))                  |
-| Recovery secret     | The escrow is wrapped again under the new secret. The master key is unchanged                                         |
-| Master key          | T1                                                                                                                    |
-| Identity key        | [](#identity-rotation)                                                                                                |
+| What            | How                                                                                                   |
+| --------------- | ----------------------------------------------------------------------------------------------------- |
+| File key        | Every encryption has a new one ([](/design/cryptography/encryption/#re-keying-on-rewrite))            |
+| Album key       | A new epoch ([](/design/cryptography/album-keys/#rotation))                                           |
+| Device          | Revoked in the directory, then removed from its groups ([](/design/cryptography/devices/#revocation)) |
+| Recovery secret | The escrow is wrapped again under the new secret. The master key is unchanged                         |
+| Master key      | T1                                                                                                    |
+| Identity key    | [](#identity-rotation)                                                                                |
 
 :::rules[Master-key rotation]{complete planned="#1583"}
 
@@ -250,17 +250,17 @@ Keys that sign releases belong to the project and no user holds them. The only o
 
 Paths are the numbered [](/design/backup-recovery/#recovery-paths).
 
-| Failure                                | What limits it                                                                    | Recovery                                                       |
-| -------------------------------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| A device is lost                       | Device keys are disposable                                                        | Enroll again (path 1 or 2)                                     |
-| A device is compromised                | Nothing: it holds the account                                                     | [](#master-key-compromise)                                     |
-| The master key leaks                   | Nothing: it opens the identity                                                    | [](#master-key-compromise)                                     |
-| An AMK is lost                         | Escrow and backup hold it                                                         | Path 3 or 4                                                    |
-| An AMK or write key leaks              | One epoch of one album                                                            | A new epoch, which the old key neither reads nor signs         |
-| A write key is lost                    | Reading is unaffected                                                             | The next epoch mints one                                       |
-| The server is compromised              | It holds no key and authorizes nothing                                            | Fetch from another copy; re-verify                             |
-| One half of a hybrid is broken         | The other half holds                                                              | A new suite                                                    |
-| A server serves hostile Argon2 cost    | [](/design/cryptography/primitives/#password-based-kdf), unenforced today          | Refuse before any work                                         |
+| Failure                             | What limits it                                                            | Recovery                                               |
+| ----------------------------------- | ------------------------------------------------------------------------- | ------------------------------------------------------ |
+| A device is lost                    | Device keys are disposable                                                | Enroll again (path 1 or 2)                             |
+| A device is compromised             | Nothing: it holds the account                                             | [](#master-key-compromise)                             |
+| The master key leaks                | Nothing: it opens the identity                                            | [](#master-key-compromise)                             |
+| An AMK is lost                      | Escrow and backup hold it                                                 | Path 3 or 4                                            |
+| An AMK or write key leaks           | One epoch of one album                                                    | A new epoch, which the old key neither reads nor signs |
+| A write key is lost                 | Reading is unaffected                                                     | The next epoch mints one                               |
+| The server is compromised           | It holds no key and authorizes nothing                                    | Fetch from another copy; re-verify                     |
+| One half of a hybrid is broken      | The other half holds                                                      | A new suite                                            |
+| A server serves hostile Argon2 cost | [](/design/cryptography/primitives/#password-based-kdf), unenforced today | Refuse before any work                                 |
 
 ## Validation
 

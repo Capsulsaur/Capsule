@@ -64,21 +64,21 @@ K4. No album schema carries a plaintext title.
 
 Each surface's operations are its generated reference page, and its design is the page that owns it.
 
-| Surface | Operations | Design |
-| --- | --- | --- |
-| Version and handshake | [](/reference/api/version/) | [](/design/versioning/) |
-| Health probes | [](/reference/api/health/) | [](/guides/self-hosting/#container-image) |
-| Server discovery | [](/reference/api/well-known/) | [](/design/authentication/) |
-| Authentication, sessions, devices | [](/reference/api/auth/) | [](/design/authentication/), [](/design/oidc/), [](/design/sessions/), [](/design/device-enrollment/) |
-| Resumable upload | [](/reference/api/upload/) | [](/design/transfer/upload/) |
-| Lifecycle writes, roster | [](/reference/api/albums/) | [](/design/authorization/#the-lifecycle-write-surface), [](/design/cryptography/mls/) |
-| Sync feed, blob fetch | [](/reference/api/sync/) | [](/design/sync/), [](/design/transfer/download/) |
-| Storage verification | [](/reference/api/storage/) | [](/design/transfer/durability/) |
-| Share links | [](/reference/api/shares/) | [](/design/share-links/) |
-| Guest drops | [](/reference/api/drops/) | [](/design/web-upload/) |
-| Quota | [](/reference/api/quota/) | [](/design/quota/) |
-| Moderation | [](/reference/api/moderation/) | [](/design/moderation/) |
-| Federation | [](/reference/api/federation/) | [](/design/federation/), [](/design/federation-pull/) |
+| Surface                           | Operations                     | Design                                                                                                |
+| --------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------- |
+| Version and handshake             | [](/reference/api/version/)    | [](/design/versioning/)                                                                               |
+| Health probes                     | [](/reference/api/health/)     | [](/guides/self-hosting/#container-image)                                                             |
+| Server discovery                  | [](/reference/api/well-known/) | [](/design/authentication/)                                                                           |
+| Authentication, sessions, devices | [](/reference/api/auth/)       | [](/design/authentication/), [](/design/oidc/), [](/design/sessions/), [](/design/device-enrollment/) |
+| Resumable upload                  | [](/reference/api/upload/)     | [](/design/transfer/upload/)                                                                          |
+| Lifecycle writes, roster          | [](/reference/api/albums/)     | [](/design/authorization/#the-lifecycle-write-surface), [](/design/cryptography/mls/)                 |
+| Sync feed, blob fetch             | [](/reference/api/sync/)       | [](/design/sync/), [](/design/transfer/download/)                                                     |
+| Storage verification              | [](/reference/api/storage/)    | [](/design/transfer/durability/)                                                                      |
+| Share links                       | [](/reference/api/shares/)     | [](/design/share-links/)                                                                              |
+| Guest drops                       | [](/reference/api/drops/)      | [](/design/web-upload/)                                                                               |
+| Quota                             | [](/reference/api/quota/)      | [](/design/quota/)                                                                                    |
+| Moderation                        | [](/reference/api/moderation/) | [](/design/moderation/)                                                                               |
+| Federation                        | [](/reference/api/federation/) | [](/design/federation/), [](/design/federation-pull/)                                                 |
 
 ## Validation
 

@@ -3,10 +3,10 @@ title: Notifications
 description: How a device tells its own user things a key-free server cannot know, and why v1 has no push
 audit: none
 governs:
-    - capsule-core/src/notify
-    - capsule-sdk/src/ffi/notify.rs
-    - capsule-android/src/main/kotlin/com/justin13888/capsule/alerts
-    - capsule-swift/Modules/CapsuleAlerts
+  - capsule-core/src/notify
+  - capsule-sdk/src/ffi/notify.rs
+  - capsule-android/src/main/kotlin/com/justin13888/capsule/alerts
+  - capsule-swift/Modules/CapsuleAlerts
 ---
 
 A server that holds only ciphertext can tell a client that something changed, never what. So it cannot write a notification, and every alert a user reads is composed on their own device. The hard case is the alert that matters most: "your photos have not synced for two weeks" is true exactly when the system has given the app no time to say so.

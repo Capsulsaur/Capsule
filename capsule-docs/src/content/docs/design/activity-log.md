@@ -107,12 +107,12 @@ S4. No blob request makes a store write of its own or waits on one.
 
 ## Failure handling
 
-| Failure | Effect |
-| --- | --- |
-| Store cannot record | Event lost and logged; the act stands |
-| Store down during a refused sign-in | The answer is unchanged |
-| Restart | Open windows are forgotten, so the next event is written again |
-| Flood of the count bound | Older events leave the log; the request log still has them |
+| Failure                             | Effect                                                         |
+| ----------------------------------- | -------------------------------------------------------------- |
+| Store cannot record                 | Event lost and logged; the act stands                          |
+| Store down during a refused sign-in | The answer is unchanged                                        |
+| Restart                             | Open windows are forgotten, so the next event is written again |
+| Flood of the count bound            | Older events leave the log; the request log still has them     |
 
 ## Validation
 

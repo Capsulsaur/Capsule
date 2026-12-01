@@ -23,21 +23,21 @@ classes found so far.
 
 ## Severity
 
-| Severity | Meaning                                                                                    |
-| -------- | ------------------------------------------------------------------------------------------ |
-| Critical | Silent and irreparable loss, or disclosure of plaintext or keys                             |
-| High     | A wrong write accepted, a defense bypassed, or loss that someone can still notice           |
-| Medium   | Transient harm: a quarantine, a refusal, a cost or a crash                                  |
-| Low      | Degraded behavior with nothing lost                                                         |
+| Severity | Meaning                                                                           |
+| -------- | --------------------------------------------------------------------------------- |
+| Critical | Silent and irreparable loss, or disclosure of plaintext or keys                   |
+| High     | A wrong write accepted, a defense bypassed, or loss that someone can still notice |
+| Medium   | Transient harm: a quarantine, a refusal, a cost or a crash                        |
+| Low      | Degraded behavior with nothing lost                                               |
 
 Severity is what happens if the fault exists. It says nothing about how likely that is, which nobody has measured.
 
-| Severity | Risks |
-| -------- | ----- |
-| Critical | [](#r1) Wrong content address<br/>[](#r2) Sealed bytes that do not open<br/>[](#r3) Wrong STREAM geometry<br/>[](#r4) Nonce prefix reuse<br/>[](#r9) Server clock jumps<br/>[](#r10) What fsync means<br/>[](#r11) Garbage collection deletes attested bytes<br/>[](#r19) `verify_asset` fails open<br/>[](#r20) The plaintext library in OS backups |
-| High | [](#r5) Key derivation that differs between implementations<br/>[](#r6) Two plaintext dedup hashes<br/>[](#r7) Serialization drift<br/>[](#r12) Registers ordered by self-asserted time<br/>[](#r17) Archives a user's tool cannot read<br/>[](#r21) Trusted-contact release before the notice period ends<br/>[](#r22) MLS receivers do not verify the hybrid leaf binding<br/>[](#r23) Unaudited primitives and in-tree combiners<br/>[](#r24) Signatures without a context |
-| Medium | [](#r8) The protocol date is restated<br/>[](#r13) Metadata sealing order<br/>[](#r14) The network path is never reported<br/>[](#r15) Decompression bombs and hostile sizes |
-| Low | [](#r16) Search index corruption<br/>[](#r18) Hand-off judged on device clocks |
+| Severity | Risks                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Critical | [](#r1) Wrong content address<br/>[](#r2) Sealed bytes that do not open<br/>[](#r3) Wrong STREAM geometry<br/>[](#r4) Nonce prefix reuse<br/>[](#r9) Server clock jumps<br/>[](#r10) What fsync means<br/>[](#r11) Garbage collection deletes attested bytes<br/>[](#r19) `verify_asset` fails open<br/>[](#r20) The plaintext library in OS backups                                                                                                                          |
+| High     | [](#r5) Key derivation that differs between implementations<br/>[](#r6) Two plaintext dedup hashes<br/>[](#r7) Serialization drift<br/>[](#r12) Registers ordered by self-asserted time<br/>[](#r17) Archives a user's tool cannot read<br/>[](#r21) Trusted-contact release before the notice period ends<br/>[](#r22) MLS receivers do not verify the hybrid leaf binding<br/>[](#r23) Unaudited primitives and in-tree combiners<br/>[](#r24) Signatures without a context |
+| Medium   | [](#r8) The protocol date is restated<br/>[](#r13) Metadata sealing order<br/>[](#r14) The network path is never reported<br/>[](#r15) Decompression bombs and hostile sizes                                                                                                                                                                                                                                                                                                  |
+| Low      | [](#r16) Search index corruption<br/>[](#r18) Hand-off judged on device clocks                                                                                                                                                                                                                                                                                                                                                                                                |
 
 ## Rules
 

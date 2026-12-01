@@ -3,10 +3,10 @@ title: Quota
 description: What storage costs whom, what a full account may still do, and how the count stays honest
 audit: none
 governs:
-    - capsule-server/src/quota
-    - capsule-server/src/upload/reservation.rs
-    - capsule-server/src/routes/quota.rs
-    - capsule-server/src/federation/pull/pulled
+  - capsule-server/src/quota
+  - capsule-server/src/upload/reservation.rs
+  - capsule-server/src/routes/quota.rs
+  - capsule-server/src/federation/pull/pulled
 ---
 
 A server has one disk and many accounts, and cannot tell a photo from noise. Quota decides who pays for which bytes, and must do it without three things going wrong: an account that cannot delete its way back under its limit, a count that drifts from what is stored, and a charge that tells one account what another holds.

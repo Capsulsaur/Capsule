@@ -168,13 +168,13 @@ Adoption rewraps a 32-byte key and keeps the one copy of the ciphertext, instead
 
 ## Failure handling
 
-| Failure | Bound |
-| --- | --- |
-| Leaked link | Caps, quota, budgets and revocation; it never reaches the library |
+| Failure                            | Bound                                                                |
+| ---------------------------------- | -------------------------------------------------------------------- |
+| Leaked link                        | Caps, quota, budgets and revocation; it never reaches the library    |
 | Guest-chosen encryption parameters | Refused unless the drop is the canonical encryption of its plaintext |
-| Weak key chosen by a guest | Compromises that asset only |
-| Full disk under a guest's chunk | A distinct refusal, and a retry lands |
-| Stage lost acknowledged bytes | The session fails and the link gets its reservation back |
+| Weak key chosen by a guest         | Compromises that asset only                                          |
+| Full disk under a guest's chunk    | A distinct refusal, and a retry lands                                |
+| Stage lost acknowledged bytes      | The session fails and the link gets its reservation back             |
 
 ## Validation
 

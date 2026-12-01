@@ -3,11 +3,11 @@ title: Upload
 description: Resumable, content-addressed upload sessions, chunk admission, finalization, and the error codes a client branches on
 audit: none
 governs:
-    - capsule-server/src/upload
-    - capsule-server/src/routes/upload.rs
-    - capsule-server/src/routes/sessions.rs
-    - capsule-server/src/store/upload.rs
-    - capsule-server/src/blob
+  - capsule-server/src/upload
+  - capsule-server/src/routes/upload.rs
+  - capsule-server/src/routes/sessions.rs
+  - capsule-server/src/store/upload.rs
+  - capsule-server/src/blob
 ---
 
 An upload is a large secret crossing an unreliable link to a server that cannot read it. It must survive losing the connection at any byte, resume without trusting either side's memory, and end in exactly one of two ways: the bytes the client declared are stored and receipted, or nothing is. This page is the wire protocol and the server's half. How a client plans and recovers is [](/design/transfer/upload-client/).

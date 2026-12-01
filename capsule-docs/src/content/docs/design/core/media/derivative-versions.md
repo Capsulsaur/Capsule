@@ -4,10 +4,10 @@ description: The generator tuple in derivative manifests and the user-started ru
 maturity: tentative
 audit: none
 governs:
-    - capsule-core/src/media/derivative.rs
-    - capsule-core/src/crypto/provenance/manifest.rs
-    - capsule-library/src/lifecycle/derivatives.rs
-    - capsule-core/src/ml/regen.rs
+  - capsule-core/src/media/derivative.rs
+  - capsule-core/src/crypto/provenance/manifest.rs
+  - capsule-library/src/lifecycle/derivatives.rs
+  - capsule-core/src/ml/regen.rs
 ---
 
 Encoders improve, and a library then holds thumbnails of several generations. A client that cannot tell them apart either never improves one or regenerates everything, spending the user's battery, quota and upload without asking. This page gives a derivative a recorded generator, and gives the user alone the decision to replace it. Almost none of it is built.

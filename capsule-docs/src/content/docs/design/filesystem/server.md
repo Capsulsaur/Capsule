@@ -3,18 +3,18 @@ title: Server Filesystem
 description: How the server stores blobs it cannot read, commits them without a window for loss, and deletes them only when nothing can need them
 audit: none
 governs:
-    - capsule-server/src/blob
-    - capsule-server/src/gc
-    - capsule-server/src/index
-    - capsule-server/src/store
+  - capsule-server/src/blob
+  - capsule-server/src/gc
+  - capsule-server/src/index
+  - capsule-server/src/store
 ---
 
 The server holds ciphertext blobs and a key-free index that maps assets to them. It can never look at a photo to decide whether it matters, whether two are alike, or whether one is damaged. So every decision about bytes must follow from their hash, their signed manifest, or a row that names them. This page covers how blobs reach the disk and how they leave it.
 
-| Page                                   | Covers                                                                                          |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| [](/design/filesystem/ledger/)         | The owner ledger, rebuilding the index from it, and recovering what it cannot prove             |
-| [](/design/filesystem/operations/)     | Required services, the clock, migrations, the integrity scrub, growth                           |
+| Page                               | Covers                                                                              |
+| ---------------------------------- | ----------------------------------------------------------------------------------- |
+| [](/design/filesystem/ledger/)     | The owner ledger, rebuilding the index from it, and recovering what it cannot prove |
+| [](/design/filesystem/operations/) | Required services, the clock, migrations, the integrity scrub, growth               |
 
 ## Failure it answers
 

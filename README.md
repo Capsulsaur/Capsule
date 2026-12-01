@@ -42,6 +42,20 @@ it; it has not necessarily been attacked yet, which is what the current phase is
 
 <!-- status:begin -->
 
+| Part | Rules built | Rules planned |
+| --- | ---: | ---: |
+| Cryptography | 119 | 88 |
+| API & Networking | 22 | 11 |
+| Identity | 34 | 32 |
+| Transfer & Sync | 150 | 49 |
+| Sharing | 49 | 13 |
+| Federation | 27 | 1 |
+| Local Storage | 29 | 18 |
+| Organization & Recovery | 39 | 21 |
+| Server Storage | 20 | 13 |
+| Server Access | 23 | 11 |
+| Peering | 28 | 2 |
+
 <!-- status:end -->
 
 ## Security model in brief

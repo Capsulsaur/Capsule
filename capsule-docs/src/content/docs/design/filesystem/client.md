@@ -3,12 +3,12 @@ title: Client Filesystem
 description: How a client lays out a library on disk, what protects it there, and how space is reclaimed without losing a photo
 audit: none
 governs:
-    - capsule-library/src/library
-    - capsule-library/src/db
-    - capsule-library/src/lifecycle/open.rs
-    - capsule-library/src/account.rs
-    - capsule-sdk/src/cache_budget.rs
-    - capsule-cli/src/cache.rs
+  - capsule-library/src/library
+  - capsule-library/src/db
+  - capsule-library/src/lifecycle/open.rs
+  - capsule-library/src/account.rs
+  - capsule-sdk/src/cache_budget.rs
+  - capsule-cli/src/cache.rs
 ---
 
 **Originals and sidecars on a device are plaintext, by design.** Encryption protects a library everywhere except on the devices that hold its keys. On those, a photo is an ordinary file that any image viewer can open, so the library outlives Capsule, a forgotten passphrase cannot lock its owner out of files on their own disk, and recovery needs no server.
@@ -23,15 +23,15 @@ Operating-system backups would copy that plaintext to someone else's cloud, so t
 
 The names are a contract: a rebuild assumes exactly these.
 
-| Path                                            | Holds                                                                                    | Protection | Status                 |
-| ----------------------------------------------- | ---------------------------------------------------------------------------------------- | ---------- | ---------------------- |
-| `media/{YYYY}/{YYYY-MM}/{uuid}.{ext}`           | The original, if it is on this device                                                    | Plaintext  | Canonical              |
-| `media/…/{uuid}.cbor`                           | Signed metadata sidecar ([](/design/metadata/#sidecar-schema-v1))                        | Plaintext  | Canonical              |
-| `media/…/{uuid}.provenance.cbor`                | Signed, append-only provenance chain                                                     | Plaintext  | Canonical, never deleted |
-| `cache/`                                        | Thumbnails, previews, sealed metadata, transcodes                                        | Mixed      | Deletable at any time  |
-| `index/library.sqlite`                          | Query index over the sidecars                                                            | Plaintext  | Migrated in place      |
-| `.library/docs/{albums,stacks}/{uuid}.cbor`     | Signed label records ([](/design/organization/#labels))                                  | Plaintext  | Canonical              |
-| `.library/` (version, config, lock, key files)  | Library state; key files are sealed                                                      | Mixed      | Canonical              |
+| Path                                           | Holds                                                             | Protection | Status                   |
+| ---------------------------------------------- | ----------------------------------------------------------------- | ---------- | ------------------------ |
+| `media/{YYYY}/{YYYY-MM}/{uuid}.{ext}`          | The original, if it is on this device                             | Plaintext  | Canonical                |
+| `media/…/{uuid}.cbor`                          | Signed metadata sidecar ([](/design/metadata/#sidecar-schema-v1)) | Plaintext  | Canonical                |
+| `media/…/{uuid}.provenance.cbor`               | Signed, append-only provenance chain                              | Plaintext  | Canonical, never deleted |
+| `cache/`                                       | Thumbnails, previews, sealed metadata, transcodes                 | Mixed      | Deletable at any time    |
+| `index/library.sqlite`                         | Query index over the sidecars                                     | Plaintext  | Migrated in place        |
+| `.library/docs/{albums,stacks}/{uuid}.cbor`    | Signed label records ([](/design/organization/#labels))           | Plaintext  | Canonical                |
+| `.library/` (version, config, lock, key files) | Library state; key files are sealed                               | Mixed      | Canonical                |
 
 :::rules[Layout]{complete}
 

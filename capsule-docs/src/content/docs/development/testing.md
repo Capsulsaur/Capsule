@@ -5,6 +5,7 @@ audit: none
 governs:
   - capsule-e2e/**
   - capsule-sdk/tests/**
+  - capsule-sdk/src/testmock.rs
   - capsule-core/tests/**
   - capsule-core/fuzz/**
   - capsule-server/fuzz/**
@@ -79,15 +80,15 @@ C4. After the first release, the previous release's CLI runs against the new ser
 
 ## What each layer proves
 
-| Layer | Proves |
-| --- | --- |
-| `capsule-core` | Formats, merges and signatures hold over generated input, and cryptography matches known answers |
-| `capsule-sdk` | Upload, fetch and restore reach the right end state under the fault schedules above |
-| `capsule-server` | Every adapter passes its port's suite, and a killed server loses nothing that it acknowledged |
-| `capsule-cli` | JSON documents and exit codes are snapshots of the real binary |
-| TUI | Reducer states and rendered frames |
-| `capsule-e2e` | The real client and server converge after an interruption |
-| Federation | Two in-process servers with distinct keys pull over a real TLS handshake, with test-only routing |
+| Layer            | Proves                                                                                           |
+| ---------------- | ------------------------------------------------------------------------------------------------ |
+| `capsule-core`   | Formats, merges and signatures hold over generated input, and cryptography matches known answers |
+| `capsule-sdk`    | Upload, fetch and restore reach the right end state under the fault schedules above              |
+| `capsule-server` | Every adapter passes its port's suite, and a killed server loses nothing that it acknowledged    |
+| `capsule-cli`    | JSON documents and exit codes are snapshots of the real binary                                   |
+| TUI              | Reducer states and rendered frames                                                               |
+| `capsule-e2e`    | The real client and server converge after an interruption                                        |
+| Federation       | Two in-process servers with distinct keys pull over a real TLS handshake, with test-only routing |
 
 ## Validation
 

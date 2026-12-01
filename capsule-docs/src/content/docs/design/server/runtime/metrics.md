@@ -4,10 +4,10 @@ description: The metric catalogue for server and client, with the privacy rules 
 maturity: tentative
 audit: none
 governs:
-    - capsule-server/src/request_span.rs
-    - capsule-server/src/health
-    - capsule-server/src/routes/health.rs
-    - capsule-sdk/src/events.rs
+  - capsule-server/src/request_span.rs
+  - capsule-server/src/health
+  - capsule-server/src/routes/health.rs
+  - capsule-sdk/src/events.rs
 ---
 
 An operator needs to know that uploads fail, a disk fills or a scrub found rot, before a user does. Metrics tell them, and they are also the easiest place to leak: a per-account counter is a diary. This page is the closed catalogue of what may be measured and the rules that keep it from describing anyone.
@@ -144,7 +144,7 @@ Read through the diagnostics snapshot and `--json`. Never scraped or uploaded. L
 
 | Name                                     | Type | Unit  | Labels             | Target                                                                  |
 | ---------------------------------------- | ---- | ----- | ------------------ | ----------------------------------------------------------------------- |
-| Chain timings                            | H    | s     | `format`           | [](/development/performance/) owns them         |
+| Chain timings                            | H    | s     | `format`           | [](/development/performance/) owns them                                 |
 | `import_assets_total`                    | C    | 1     | `outcome`          | Failed share; tm                                                        |
 | `import_stage_seconds`                   | H    | s     | `stage`, `format`  | tm                                                                      |
 | `derivatives_deferred`                   | G    | 1     | `reason`           | —                                                                       |

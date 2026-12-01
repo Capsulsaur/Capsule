@@ -34,7 +34,7 @@ K2 (planned #1357). Unbuilt behaviour always carries its issue.
 
 - A block is `{complete}` or `{open="what is missing"}`. Labels are one or two letters, numbered from 1 without gaps in reading order. A nested `K1.1` is a true sub-case. A blank line surrounds every rule.
 - Only a normative, testable statement has a label. Explanation is prose.
-- Link a rule as `[](/design/x/#k1)`. Never cite a label as text from another page, and never reuse a label for a different meaning: move its line in `capsule-docs/rule-ledger.tsv` when a rule goes.
+- Link a rule with empty text, to `/design/x/#k1`. Never cite a label as text from another page, and never reuse a label for a different meaning: move its line in `capsule-docs/rule-ledger.tsv` when a rule goes.
 - `invariant N` numbers on Versioning, Transfer and Validation are cited from code and never renumbered.
 
 ### Pages and code

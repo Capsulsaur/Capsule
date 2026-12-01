@@ -3,13 +3,13 @@ title: Upload Client
 description: How a client recovers an interrupted upload, guards its source, sizes chunks, stages tiers and queues work across servers
 audit: none
 governs:
-    - capsule-sdk/src/upload.rs
-    - capsule-sdk/src/upload
-    - capsule-sdk/src/staged.rs
-    - capsule-sdk/src/push.rs
-    - capsule-core/src/import/upload.rs
-    - capsule-library/src/lifecycle/reseal.rs
-    - capsule-library/src/lifecycle/upload.rs
+  - capsule-sdk/src/upload.rs
+  - capsule-sdk/src/upload
+  - capsule-sdk/src/staged.rs
+  - capsule-sdk/src/push.rs
+  - capsule-core/src/import/upload.rs
+  - capsule-library/src/lifecycle/reseal.rs
+  - capsule-library/src/lifecycle/upload.rs
 ---
 
 The server's half of an upload is strict and passive. Everything adaptive is the client's: what to send next, when to wait, when to give up, and what never to send at all. This page is that half; the protocol it drives is [](/design/transfer/upload/).
@@ -38,24 +38,24 @@ flowchart TB
 
 The client re-plans from the committed set it reads, never from its own record of what it sent.
 
-| Code                                                                             | Action                                                                                                                        |
-| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `error.upload.range_conflict`                                                    | Re-plan from the committed set it carries, or `HEAD`, after its `Retry-After`                                                 |
-| `error.upload.too_fragmented`                                                    | Let ranges in flight finish, wait, re-plan from the lowest gap                                                                |
-| `error.upload.too_many_in_flight`                                                | Wait, then narrow the session's window                                                                                        |
-| `error.upload.content_hash_mismatch`                                             | Source changed: fail the blob and cancel. Affirmed unchanged: re-create once. Not affirmable: fail and send nothing again     |
-| a lost answer                                                                    | Read `HEAD` before sending anything                                                                                           |
-| `error.upload.session_not_found`, or `404` on `HEAD`                             | Re-create the session, restart the blob                                                                                       |
-| `error.upload.checksum_mismatch`                                                 | Re-send the same chunk                                                                                                        |
-| `error.upload.chunk_timeout`                                                     | Re-send the same offset with a shorter range                                                                                  |
-| `error.upload.duplicate_blob`                                                    | Resolve as a merge                                                                                                            |
-| `error.upload.replace_incomplete`                                                | Upload the rest of the bundle, retry the manifest                                                                             |
-| `error.upload.stale_revival`                                                     | Re-read the asset and rebase                                                                                                  |
-| `error.protocol.version_unsupported`                                             | Stop; prompt to update                                                                                                        |
-| `error.quota.exceeded`, `error.quota.suspended`                                  | Pause; show the remediable state                                                                                              |
-| `error.upload.rate_limited`, `unavailable`, `storage_full`                       | Back off, then resume from `HEAD`                                                                                             |
-| `error.upload.storage_inconsistent`, and any other `5xx`, `408` or `425`         | Back off, then resume from `HEAD`                                                                                             |
-| other `4xx`                                                                      | Fail the blob; never retry unchanged                                                                                          |
+| Code                                                                     | Action                                                                                                                    |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `error.upload.range_conflict`                                            | Re-plan from the committed set it carries, or `HEAD`, after its `Retry-After`                                             |
+| `error.upload.too_fragmented`                                            | Let ranges in flight finish, wait, re-plan from the lowest gap                                                            |
+| `error.upload.too_many_in_flight`                                        | Wait, then narrow the session's window                                                                                    |
+| `error.upload.content_hash_mismatch`                                     | Source changed: fail the blob and cancel. Affirmed unchanged: re-create once. Not affirmable: fail and send nothing again |
+| a lost answer                                                            | Read `HEAD` before sending anything                                                                                       |
+| `error.upload.session_not_found`, or `404` on `HEAD`                     | Re-create the session, restart the blob                                                                                   |
+| `error.upload.checksum_mismatch`                                         | Re-send the same chunk                                                                                                    |
+| `error.upload.chunk_timeout`                                             | Re-send the same offset with a shorter range                                                                              |
+| `error.upload.duplicate_blob`                                            | Resolve as a merge                                                                                                        |
+| `error.upload.replace_incomplete`                                        | Upload the rest of the bundle, retry the manifest                                                                         |
+| `error.upload.stale_revival`                                             | Re-read the asset and rebase                                                                                              |
+| `error.protocol.version_unsupported`                                     | Stop; prompt to update                                                                                                    |
+| `error.quota.exceeded`, `error.quota.suspended`                          | Pause; show the remediable state                                                                                          |
+| `error.upload.rate_limited`, `unavailable`, `storage_full`               | Back off, then resume from `HEAD`                                                                                         |
+| `error.upload.storage_inconsistent`, and any other `5xx`, `408` or `425` | Back off, then resume from `HEAD`                                                                                         |
+| other `4xx`                                                              | Fail the blob; never retry unchanged                                                                                      |
 
 :::rules[Recovery]{complete}
 
@@ -123,11 +123,11 @@ A3. It fills the lowest gap first, so within its window it never meets the fragm
 
 On a metered plan what matters most is that the _index_ of what exists leaves the device. The per-device policy orders sessions: `full` opens all of a bundle at once, and `staged` opens them in tiers.
 
-| Tier              | Roles                               | Opens when                  |
-| ----------------- | ----------------------------------- | --------------------------- |
-| **T0 — index**    | provenance and metadata             | the index tier is admitted  |
-| **T1 — preview**  | derivatives and their manifests     | bulk transfers are admitted |
-| **T2 — original** | original                            | bulk transfers are admitted |
+| Tier              | Roles                           | Opens when                  |
+| ----------------- | ------------------------------- | --------------------------- |
+| **T0 — index**    | provenance and metadata         | the index tier is admitted  |
+| **T1 — preview**  | derivatives and their manifests | bulk transfers are admitted |
+| **T2 — original** | original                        | bulk transfers are admitted |
 
 :::rules[Staged uploads]{complete}
 

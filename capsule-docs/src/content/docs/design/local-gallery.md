@@ -3,9 +3,9 @@ title: Local Gallery
 description: What every native app does with no server, and what protects its photos on the device
 audit: none
 governs:
-    - capsule-library/src/library/auth_gate.rs
-    - capsule-library/src/library
-    - capsule-library/src/lifecycle/open.rs
+  - capsule-library/src/library/auth_gate.rs
+  - capsule-library/src/library
+  - capsule-library/src/lifecycle/open.rs
 ---
 
 A photo library that stops working when a server does is not the user's. Every native app is a **complete local gallery first** and a synced client second. The layout is [](/design/filesystem/client/) and the app behaviour [](/design/clients/); this page owns the requirements.

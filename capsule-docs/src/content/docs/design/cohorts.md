@@ -19,13 +19,13 @@ The value is asserted by the client and cannot be verified, so anyone can forge 
 
 Each platform has one primary identifier. The promise is that the hash survives a reinstall of the app everywhere and a reset only on macOS. A phone that was reset is a new cohort.
 
-| Platform | Primary identifier | Survives app reinstall | Survives OS reinstall | Survives factory reset |
-| --- | --- | --- | --- | --- |
-| iOS | Keychain random 128-bit seed, this device only, not synchronized | yes, not guaranteed | no | no |
-| Android | SSAID, scoped to the signing key | yes | no | no |
-| macOS | `IOPlatformUUID` | yes | yes | yes |
-| Windows | `MachineGuid` | yes | no | no |
-| Linux | `/etc/machine-id`, only ever hashed | yes | no | no |
+| Platform | Primary identifier                                               | Survives app reinstall | Survives OS reinstall | Survives factory reset |
+| -------- | ---------------------------------------------------------------- | ---------------------- | --------------------- | ---------------------- |
+| iOS      | Keychain random 128-bit seed, this device only, not synchronized | yes, not guaranteed    | no                    | no                     |
+| Android  | SSAID, scoped to the signing key                                 | yes                    | no                    | no                     |
+| macOS    | `IOPlatformUUID`                                                 | yes                    | yes                   | yes                    |
+| Windows  | `MachineGuid`                                                    | yes                    | no                    | no                     |
+| Linux    | `/etc/machine-id`, only ever hashed                              | yes                    | no                    | no                     |
 
 Only the Linux and macOS identifiers are read today.
 

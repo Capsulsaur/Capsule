@@ -3,12 +3,12 @@ title: Sync
 description: The metadata feed that tells a client what changed, and the checks that stop a server from rewinding or reviving it
 audit: none
 governs:
-    - capsule-server/src/sync
-    - capsule-server/src/routes/sync.rs
-    - capsule-sdk/src/sync.rs
-    - capsule-sdk/src/sync
-    - capsule-library/src/lifecycle/sync_apply.rs
-    - capsule-cli/src/syncstore.rs
+  - capsule-server/src/sync
+  - capsule-server/src/routes/sync.rs
+  - capsule-sdk/src/sync.rs
+  - capsule-sdk/src/sync
+  - capsule-library/src/lifecycle/sync_apply.rs
+  - capsule-cli/src/syncstore.rs
 ---
 
 Every device must learn what every other device did, from a server that cannot read any of it and might replay, reorder or hide it. The sync feed is that channel. A client holds one opaque cursor, reads everything after it, verifies each signed record, and only then decides which bytes to fetch ([](/design/transfer/download/)). When sync runs is [](/design/transfer/auto-sync/).

@@ -3,8 +3,8 @@ title: Auto Sync
 description: When a device syncs by itself, on which connections, and what a background transfer must never depend on
 audit: none
 governs:
-    - capsule-sdk/src/net/path.rs
-    - capsule-sdk/src/net.rs
+  - capsule-sdk/src/net/path.rs
+  - capsule-sdk/src/net.rs
 ---
 
 A photo that has not left the phone is one dropped phone away from lost, but a backup that spends the user's data plan gets turned off. Auto sync is the policy between the two: what may run by itself, on which connection, and what a user is told when it has not run for too long. What sync moves is [](/design/sync/).

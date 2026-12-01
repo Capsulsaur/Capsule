@@ -11,12 +11,15 @@ governs: none # the pages below govern the code
 
 ## Network Path
 
-No page yet.
+| Page                          | Owns           |
+| ----------------------------- | -------------- |
+| [](/design/sdk/network-path/) | SDK guarantees |
 
 ## Peering
 
-| Page                 | Owns                        |
-| -------------------- | --------------------------- |
-| [](/design/peering/) | LAN discovery; Peer channel |
+| Page                            | Owns                        |
+| ------------------------------- | --------------------------- |
+| [](/design/peering/)            | LAN discovery; Peer channel |
+| [](/design/peering-delegation/) | Upload delegation           |
 
 <!-- map:end -->

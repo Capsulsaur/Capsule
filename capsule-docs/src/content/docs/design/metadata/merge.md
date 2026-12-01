@@ -127,14 +127,14 @@ non-secret pointer on the server ([](/design/organization/#the-default-album)).
 Grouping is where two devices disagree most visibly, because the same album then looks different on each. The requirement
 is [](/design/metadata/#f1); this is how each structure meets it, and the list is closed.
 
-| Structure                                        | Mechanism                                                        | Why it converges                                                                     | Today                                             |
-| ------------------------------------------------ | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------- |
-| Tags                                             | OR-set                                                           | Union of adds and of removes                                                         | Holds, given unique add ids                       |
-| Regions                                          | Map of registers, each with a set of labels                      | A delete is final; live writes keep the later shape and the union of labels          | Holds over the code's register order              |
-| Single values                                    | Register                                                         | Depends on [](#register-order)                                                       | Converges by clock, and a wrong clock wins        |
-| Smart albums, unnamed people, aggregated albums  | Computed views                                                   | Nothing is stored: membership is a function of the inputs                            | Not built, aggregated albums excepted             |
-| People corrections                               | Registers in the settings document                               | People are a function of faces and corrections                                       | Not built                                         |
-| Album membership                                 | One home album and ordered lifecycle operations                  | A replayed move does nothing; concurrent moves are ordered by MLS commits            | Not on MLS yet ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)) |
+| Structure                                       | Mechanism                                       | Why it converges                                                            | Today                                                                         |
+| ----------------------------------------------- | ----------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Tags                                            | OR-set                                          | Union of adds and of removes                                                | Holds, given unique add ids                                                   |
+| Regions                                         | Map of registers, each with a set of labels     | A delete is final; live writes keep the later shape and the union of labels | Holds over the code's register order                                          |
+| Single values                                   | Register                                        | Depends on [](#register-order)                                              | Converges by clock, and a wrong clock wins                                    |
+| Smart albums, unnamed people, aggregated albums | Computed views                                  | Nothing is stored: membership is a function of the inputs                   | Not built, aggregated albums excepted                                         |
+| People corrections                              | Registers in the settings document              | People are a function of faces and corrections                              | Not built                                                                     |
+| Album membership                                | One home album and ordered lifecycle operations | A replayed move does nothing; concurrent moves are ordered by MLS commits   | Not on MLS yet ([#1359](https://github.com/Capsulsaurus/Capsule/issues/1359)) |
 
 :::rules[Grouping]{complete}
 

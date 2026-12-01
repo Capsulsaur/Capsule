@@ -3,8 +3,8 @@ title: Library
 description: "A client’s local state: the catalog, the files on disk, import and recovery"
 audit: none
 governs:
-    - capsule-library/src
-    - ptpip-rs/src
+  - capsule-library/src
+  - ptpip-rs/src
 ---
 
 `capsule-library` holds a client’s local state over the core: the catalog, the library on disk, import, export and organization. `ptpip-rs` reads cameras.

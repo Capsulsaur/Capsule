@@ -22,18 +22,18 @@ Three failures are in view. An algorithm is broken later: hybrids and a suite id
 
 ## Primitives Inventory
 
-| Primitive                                  | Choice                                                                | Standard                                                    | Used for                                                                  |
-| ------------------------------------------ | --------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------- |
-| [](#cryptographic-hash)                    | SHA-256                                                               | FIPS 180-4                                                  | Content addresses, chain links                                            |
-| [](#key-derivation)                        | HKDF-SHA512                                                           | RFC 5869                                                    | Every derived key                                                         |
-| [](#password-based-kdf)                    | Argon2id                                                              | RFC 9106                                                    | Secrets a person types                                                    |
-| [](#bulk-aead)                             | AES-256-GCM, with STREAM for files                                    | SP 800-38D                                                  | All user data, and key wraps                                              |
-| [](#mls-control-aead)                      | ChaCha20-Poly1305                                                     | RFC 8439                                                    | MLS messages                                                              |
-| [](#signature-scheme)                      | Ed25519 or ECDSA P-256, **and** ML-DSA-65                             | RFC 8032, FIPS 186-5, FIPS 204                              | Identity, devices, manifests, write authority                             |
-| [](#kem)                                   | X25519 or P-256, **and** ML-KEM-768                                   | RFC 7748, FIPS 203, `draft-connolly-cfrg-xwing-kem`         | Device and Drop keys; MLS                                                 |
-| [](#mls-ciphersuite)                       | `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519`, codepoint `0x004D`   | RFC 9420                                                    | Group key agreement                                                       |
-| [](#randomness)                            | The operating system's generator                                      |                                                             | Keys, salts, nonces                                                       |
-| [](/design/networking/#transport-security) | TLS 1.3                                                               | RFC 8446                                                    | Transport                                                                 |
+| Primitive                                  | Choice                                                              | Standard                                            | Used for                                      |
+| ------------------------------------------ | ------------------------------------------------------------------- | --------------------------------------------------- | --------------------------------------------- |
+| [](#cryptographic-hash)                    | SHA-256                                                             | FIPS 180-4                                          | Content addresses, chain links                |
+| [](#key-derivation)                        | HKDF-SHA512                                                         | RFC 5869                                            | Every derived key                             |
+| [](#password-based-kdf)                    | Argon2id                                                            | RFC 9106                                            | Secrets a person types                        |
+| [](#bulk-aead)                             | AES-256-GCM, with STREAM for files                                  | SP 800-38D                                          | All user data, and key wraps                  |
+| [](#mls-control-aead)                      | ChaCha20-Poly1305                                                   | RFC 8439                                            | MLS messages                                  |
+| [](#signature-scheme)                      | Ed25519 or ECDSA P-256, **and** ML-DSA-65                           | RFC 8032, FIPS 186-5, FIPS 204                      | Identity, devices, manifests, write authority |
+| [](#kem)                                   | X25519 or P-256, **and** ML-KEM-768                                 | RFC 7748, FIPS 203, `draft-connolly-cfrg-xwing-kem` | Device and Drop keys; MLS                     |
+| [](#mls-ciphersuite)                       | `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519`, codepoint `0x004D` | RFC 9420                                            | Group key agreement                           |
+| [](#randomness)                            | The operating system's generator                                    |                                                     | Keys, salts, nonces                           |
+| [](/design/networking/#transport-security) | TLS 1.3                                                             | RFC 8446                                            | Transport                                     |
 
 ## Versioning Identifiers
 

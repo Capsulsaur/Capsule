@@ -23,11 +23,11 @@ nobody needed. Which behaviour is right depends on what is being read, so the fi
 
 There are three layers, and a fourth would need its own row here:
 
-| Layer          | What it is                                              | An unknown field                                          |
-| -------------- | ------------------------------------------------------- | --------------------------------------------------------- |
-| Request body   | The JSON a client sends to one operation                | Refused: the server would otherwise ignore what was asked |
-| Response body  | The JSON a server answers with                          | Not an error, so a newer server never breaks an old client |
-| Signed record  | Canonical CBOR: sidecars, manifests, directories, and so on | Kept, re-emitted and covered by the signature          |
+| Layer         | What it is                                                  | An unknown field                                           |
+| ------------- | ----------------------------------------------------------- | ---------------------------------------------------------- |
+| Request body  | The JSON a client sends to one operation                    | Refused: the server would otherwise ignore what was asked  |
+| Response body | The JSON a server answers with                              | Not an error, so a newer server never breaks an old client |
+| Signed record | Canonical CBOR: sidecars, manifests, directories, and so on | Kept, re-emitted and covered by the signature              |
 
 :::rules[Layers]{complete}
 

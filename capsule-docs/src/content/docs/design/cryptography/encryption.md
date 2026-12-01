@@ -19,10 +19,10 @@ The server holds every blob and may alter, swap, truncate or replace them. A mem
 
 ## Two Constructions
 
-| Payload                                                                                   | Construction                                           |
-| ----------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| A file: an original, a derivative, a guest drop                                           | [](#stream-construction), so any size fits in memory   |
-| A small record, always fetched whole: metadata, album documents, share records            | Single-shot AES-256-GCM ([](#metadata-blob-wire-format)) |
+| Payload                                                                        | Construction                                             |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| A file: an original, a derivative, a guest drop                                | [](#stream-construction), so any size fits in memory     |
+| A small record, always fetched whole: metadata, album documents, share records | Single-shot AES-256-GCM ([](#metadata-blob-wire-format)) |
 
 ```mermaid title="Sealing a file and opening it again"
 sequenceDiagram
@@ -127,14 +127,14 @@ D2 (planned #1357). "All of its bytes" includes the header. Blob length is 56 pl
 
 A blob that will not open is in exactly one state, decided by the first test that fails, and each state has one action. The difference matters to the user. A corrupt copy is fetched again, a missing key is waited for, and a file sealed badly by its author can only be repaired by that author.
 
-| #   | State                    | First failing test                                                                             | What the client does                                                                                                                                                                                                                                                       |
-| --- | ------------------------ | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | **Corrupt**              | SHA-256 is not the expected address. With no expected address, a wrong `magic`                  | Never decrypt. Discard, fetch from another copy ([](/design/backup-recovery/#recovery-paths), path 6), report the holder. With a valid receipt, see R4                                                                                                                      |
-| 2   | **Unsupported**          | `magic` is right, and the version, kind or suite is unknown                                    | Never delete. Keep blob and records, ask for an update ([](/design/versioning/#system-invariants) 2 and 5)                                                                                                                                                                  |
-| 3   | **Bad structure**        | The address matches, and `magic`, reserved bytes or agreement with the manifest is wrong       | As 6                                                                                                                                                                                                                                                                       |
-| 4   | **Key not held**         | No AMK for the epoch, or no share key                                                          | Within the attested range: _pending_, obtain the key and retry. Outside the album's history entitlement: a placeholder and not an error. Above the attested ceiling: terminal reject                                                                                         |
-| 5   | **Wrong key**            | The derived commitment differs                                                                 | Do not decrypt. Get the AMK again from the authority or the escrow and retry once. A mismatch that survives is a key divergence: show it and run [](/design/mls-resilience/#group-re-keying-ceremony)                                                                        |
-| 6   | **Sealed bad at source** | The commitment matches and a tag fails                                                         | Fetching again cannot help. Mark the asset unreadable, show it against its device, and report to the uploader, who re-seals with a `replace` if it has the plaintext. A derivative is regenerated with a `derivative-replace`                                                |
+| #   | State                    | First failing test                                                                       | What the client does                                                                                                                                                                                                          |
+| --- | ------------------------ | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **Corrupt**              | SHA-256 is not the expected address. With no expected address, a wrong `magic`           | Never decrypt. Discard, fetch from another copy ([](/design/backup-recovery/#recovery-paths), path 6), report the holder. With a valid receipt, see R4                                                                        |
+| 2   | **Unsupported**          | `magic` is right, and the version, kind or suite is unknown                              | Never delete. Keep blob and records, ask for an update ([](/design/versioning/#system-invariants) 2 and 5)                                                                                                                    |
+| 3   | **Bad structure**        | The address matches, and `magic`, reserved bytes or agreement with the manifest is wrong | As 6                                                                                                                                                                                                                          |
+| 4   | **Key not held**         | No AMK for the epoch, or no share key                                                    | Within the attested range: _pending_, obtain the key and retry. Outside the album's history entitlement: a placeholder and not an error. Above the attested ceiling: terminal reject                                          |
+| 5   | **Wrong key**            | The derived commitment differs                                                           | Do not decrypt. Get the AMK again from the authority or the escrow and retry once. A mismatch that survives is a key divergence: show it and run [](/design/mls-resilience/#group-re-keying-ceremony)                         |
+| 6   | **Sealed bad at source** | The commitment matches and a tag fails                                                   | Fetching again cannot help. Mark the asset unreadable, show it against its device, and report to the uploader, who re-seals with a `replace` if it has the plaintext. A derivative is regenerated with a `derivative-replace` |
 
 :::rules[Reading]{complete planned="#1357"}
 
@@ -247,12 +247,12 @@ W6. A mismatch aborts the blob with a typed source-changed error before any byte
 
 ### Metadata Encryption
 
-| Data                                                                                       | What the server has                                          |
-| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------ |
-| The metadata blob: the whole sidecar, with the dominant colour and [](/design/thumbnails/#lqip) | Ciphertext under a key of the AMK                            |
-| Album and stack documents, group assertions                                                 | Ciphertext under a key of the AMK                            |
-| AI embeddings                                                                              | Ciphertext. They are plaintext on the device, derived and local |
-| Owner id, blob hash, blob size, and the signed manifest                                     | Plaintext                                                    |
+| Data                                                                                            | What the server has                                             |
+| ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| The metadata blob: the whole sidecar, with the dominant colour and [](/design/thumbnails/#lqip) | Ciphertext under a key of the AMK                               |
+| Album and stack documents, group assertions                                                     | Ciphertext under a key of the AMK                               |
+| AI embeddings                                                                                   | Ciphertext. They are plaintext on the device, derived and local |
+| Owner id, blob hash, blob size, and the signed manifest                                         | Plaintext                                                       |
 
 The plaintext of a metadata blob is the signed sidecar in canonical CBOR ([](/design/metadata/#canonical-cbor-encoding)), byte for byte, so that the local copy and the stored one can be compared.
 
@@ -297,14 +297,14 @@ Q4 (planned #1409). The server refuses at finalize a manifest that repeats an ea
 
 ## Failure Modes
 
-| Failure                                          | Recovery                                                                              |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------- |
-| Corruption, truncation, reordering, a swapped blob | State 1                                                                               |
-| An unknown format                                | State 2                                                                               |
-| A missing key, a wrong or forged one             | State 4 or 5                                                                          |
-| Sealed badly by the uploader                     | State 6                                                                               |
-| A nonce was reused                               | Re-seal with a `replace` under a fresh prefix. Exposure is confined to that file key   |
-| Sealed bytes do not open (W1)                    | The write aborts and the source is kept                                               |
+| Failure                                            | Recovery                                                                             |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Corruption, truncation, reordering, a swapped blob | State 1                                                                              |
+| An unknown format                                  | State 2                                                                              |
+| A missing key, a wrong or forged one               | State 4 or 5                                                                         |
+| Sealed badly by the uploader                       | State 6                                                                              |
+| A nonce was reused                                 | Re-seal with a `replace` under a fresh prefix. Exposure is confined to that file key |
+| Sealed bytes do not open (W1)                      | The write aborts and the source is kept                                              |
 
 ## Validation
 

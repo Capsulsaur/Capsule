@@ -3,12 +3,12 @@ title: Platform Integrations
 description: Where decrypted content stops and the operating system begins, why system backup is a leak today, and which integrations each app offers
 audit: none
 governs:
-    - capsule-android/src/main/AndroidManifest.xml
-    - capsule-android/src/main/kotlin/com/justin13888/capsule/workspace/WorkspaceGraph.kt
-    - capsule-swift/Project.swift
-    - capsule-swift/Modules/CapsuleNavigation
-    - capsule-swift/Modules/ManagedStore/Sources/ManagedLibraryLayout.swift
-    - capsule-swift/Modules/AssetKit
+  - capsule-android/src/main/AndroidManifest.xml
+  - capsule-android/src/main/kotlin/com/justin13888/capsule/workspace/WorkspaceGraph.kt
+  - capsule-swift/Project.swift
+  - capsule-swift/Modules/CapsuleNavigation
+  - capsule-swift/Modules/ManagedStore/Sources/ManagedLibraryLayout.swift
+  - capsule-swift/Modules/AssetKit
 ---
 
 The library is end-to-end encrypted between devices, and on a device it is open to be used. Everything the operating system offers there, from search and widgets to assistants and backup, asks for a copy of that open content. This page says what may cross, and starts with what can cross today by mistake.

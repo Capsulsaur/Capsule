@@ -144,7 +144,6 @@ jobs:
               - 'capsule-docs/src/content/docs/**'
               - 'capsule-docs/astro.config.mjs'
               - 'capsule-docs/endpoint-census-allowlist.txt'
-              - 'capsule-docs/planned-modules.txt'
               - 'capsule-docs/public/versions.json'
               - 'capsule-docs/src/lib/**'
               - 'capsule-server/openapi.json'

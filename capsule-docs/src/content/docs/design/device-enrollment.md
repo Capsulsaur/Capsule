@@ -151,18 +151,18 @@ Recovery from another device reuses the channel and the key transfer, but replac
 
 ## Failure handling
 
-| Failure | Outcome |
-| --- | --- |
-| Abandoned midway | The code expires and nothing is persisted |
-| Safety codes differ | Abort, nothing signed |
-| Stolen session token | Cannot issue a code |
-| Counter store unreachable at redemption | Refused; B retries later |
-| Fallback budget spent by a flood | Typing waits for the next minute, scanning still works |
-| Directory cannot be persisted after a cross-sign | The directory is unchanged |
-| Crash between registering and publishing | Planned: the persisted keys resume setup under the same anchor |
-| Crash before the recovery secret is typed back | Planned: a new secret replaces the pinned key and any escrow ([](#u1)) |
-| Server unreachable at publish | The device keys stay valid locally and the publish is retried |
-| Never published | Planned: the account is swept ([](/design/authentication/#i6)) |
+| Failure                                          | Outcome                                                                |
+| ------------------------------------------------ | ---------------------------------------------------------------------- |
+| Abandoned midway                                 | The code expires and nothing is persisted                              |
+| Safety codes differ                              | Abort, nothing signed                                                  |
+| Stolen session token                             | Cannot issue a code                                                    |
+| Counter store unreachable at redemption          | Refused; B retries later                                               |
+| Fallback budget spent by a flood                 | Typing waits for the next minute, scanning still works                 |
+| Directory cannot be persisted after a cross-sign | The directory is unchanged                                             |
+| Crash between registering and publishing         | Planned: the persisted keys resume setup under the same anchor         |
+| Crash before the recovery secret is typed back   | Planned: a new secret replaces the pinned key and any escrow ([](#u1)) |
+| Server unreachable at publish                    | The device keys stay valid locally and the publish is retried          |
+| Never published                                  | Planned: the account is swept ([](/design/authentication/#i6))         |
 
 ## Validation
 

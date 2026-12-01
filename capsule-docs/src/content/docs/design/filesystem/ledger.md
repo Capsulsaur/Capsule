@@ -3,10 +3,10 @@ title: Owner Ledger and Rebuild
 description: The signed, append-only log that lets a server rebuild its index from blobs alone, and what it cannot prove
 audit: none
 governs:
-    - capsule-server/src/ledger
-    - capsule-server/src/sync/reannounce.rs
-    - capsule-server/src/sync/reannounce
-    - capsule-sdk/src/sync/reannounce.rs
+  - capsule-server/src/ledger
+  - capsule-server/src/sync/reannounce.rs
+  - capsule-server/src/sync/reannounce
+  - capsule-sdk/src/sync/reannounce.rs
 ---
 
 A blob names everything about a photo except two facts: who owns it, and in what order the server accepted it. If those lived only in PostgreSQL, losing the database would turn a library into a heap of anonymous files. The owner ledger writes them beside the blobs, so the index is a projection that can be rebuilt rather than the only copy.

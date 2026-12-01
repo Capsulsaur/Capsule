@@ -3,16 +3,16 @@ title: Durability
 description: The gate a client passes before releasing a local original, and the verdict, receipt and proof of loss behind it
 audit: none
 governs:
-    - capsule-library/src/library/storage_verify.rs
-    - capsule-library/src/library/key_pins.rs
-    - capsule-library/src/library/receipts.rs
-    - capsule-library/src/library/attestations.rs
-    - capsule-sdk/src/verify.rs
-    - capsule-core/src/crypto/receipts.rs
-    - capsule-core/src/crypto/storage_attestation.rs
-    - capsule-server/src/verify
-    - capsule-server/src/attestation
-    - capsule-server/src/routes/storage.rs
+  - capsule-library/src/library/storage_verify.rs
+  - capsule-library/src/library/key_pins.rs
+  - capsule-library/src/library/receipts.rs
+  - capsule-library/src/library/attestations.rs
+  - capsule-sdk/src/verify.rs
+  - capsule-core/src/crypto/receipts.rs
+  - capsule-core/src/crypto/storage_attestation.rs
+  - capsule-server/src/verify
+  - capsule-server/src/attestation
+  - capsule-server/src/routes/storage.rs
 ---
 
 A phone with a full disk must be able to delete an original once it is safely stored elsewhere. That delete cannot be undone, and the server it trusts cannot see what it is storing. Finalization's `Completed` is one acknowledgement at one moment, and a valid signature says nothing about whether bytes are still on a disk. This page is the rule a client follows before it destroys anything.

@@ -10,6 +10,7 @@
         "MD041": false, // first line need not be a top-level heading (badges/frontmatter)
         "MD024": { "siblings_only": true }, // duplicate headings OK across different sections
         "MD036": false, // emphasis-as-heading is sometimes intentional
+        "MD051": false, // rule anchors (#k1) are not headings; check-docs-truth and the site build check links
         "MD026": false, // trailing punctuation in headings (e.g. "Why?") is fine
         "MD060": false // table pipe visual alignment is cosmetic; renderers handle layout
     },

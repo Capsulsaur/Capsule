@@ -777,12 +777,12 @@ key's salt are one UUIDv7, minted once at import and never re-minted. Validators
 
 :::
 
-| Identifier              | Form                                                         | Meaning                                                               |
-| ----------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------- |
-| `camera_id`             | Device model plus a per-device identifier such as the serial | Camera body                                                           |
-| `device_id`             | UUIDv4, so it leaks no creation order                        | Generated on the importing device                                     |
+| Identifier              | Form                                                         | Meaning                                                    |
+| ----------------------- | ------------------------------------------------------------ | ---------------------------------------------------------- |
+| `camera_id`             | Device model plus a per-device identifier such as the serial | Camera body                                                |
+| `device_id`             | UUIDv4, so it leaks no creation order                        | Generated on the importing device                          |
 | `session_id`            | UUIDv7                                                       | Authenticated import session ([](/design/authentication/)) |
-| `stack_id`, `import_id` | UUIDv7                                                       |                                                                       |
+| `stack_id`, `import_id` | UUIDv7                                                       |                                                            |
 
 ## Privacy on Export
 
@@ -914,13 +914,13 @@ as-imported fix only, never a pin the user set.
 
 ## Failure Modes
 
-| Failure                                  | Detected or contained by                          | Recovery                      |
-| ---------------------------------------- | ------------------------------------------------- | ----------------------------- |
-| Two encoders disagree                    | The signature and the blob hash                   | Byte-identical re-encode      |
-| An old client strips unknown fields      | The signature covers them                         | Quarantine                    |
-| A sidecar newer than the client          | Key 0                                             | Kept verbatim until an update |
-| A sidecar that does not match its hash   | [](/design/threat-model/validation/#c6)           | Quarantine                    |
-| A sidecar that does not decode on disk   | The index rebuild, which warns and skips it       | The file is left in place     |
+| Failure                                | Detected or contained by                    | Recovery                      |
+| -------------------------------------- | ------------------------------------------- | ----------------------------- |
+| Two encoders disagree                  | The signature and the blob hash             | Byte-identical re-encode      |
+| An old client strips unknown fields    | The signature covers them                   | Quarantine                    |
+| A sidecar newer than the client        | Key 0                                       | Kept verbatim until an update |
+| A sidecar that does not match its hash | [](/design/threat-model/validation/#c6)     | Quarantine                    |
+| A sidecar that does not decode on disk | The index rebuild, which warns and skips it | The file is left in place     |
 
 ## Validation
 

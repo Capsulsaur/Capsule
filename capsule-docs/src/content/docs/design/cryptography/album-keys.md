@@ -25,11 +25,11 @@ The server delivers messages and may forge, reorder or withhold them. A reader w
 
 Reading and writing use different material, so that being able to see an album never implies being able to change it.
 
-| Material                                                | Comes from                                                        | Held by      | Used to                              |
-| ------------------------------------------------------- | ----------------------------------------------------------------- | ------------ | ------------------------------------ |
-| **AMK**, 32 bytes per epoch                             | The epoch ([](#where-an-amk-comes-from))                          | Every member | Read                                 |
-| **Write-tier key**, a hybrid signing key per epoch      | Drawn at random by whoever opens the epoch, public half attested  | Writers      | Sign manifests                       |
-| **Admin authority**                                     | The owner's devices                                               | The owner    | Change membership and roles          |
+| Material                                           | Comes from                                                       | Held by      | Used to                     |
+| -------------------------------------------------- | ---------------------------------------------------------------- | ------------ | --------------------------- |
+| **AMK**, 32 bytes per epoch                        | The epoch ([](#where-an-amk-comes-from))                         | Every member | Read                        |
+| **Write-tier key**, a hybrid signing key per epoch | Drawn at random by whoever opens the epoch, public half attested | Writers      | Sign manifests              |
+| **Admin authority**                                | The owner's devices                                              | The owner    | Change membership and roles |
 
 :::rules[Album keys]{complete}
 
@@ -82,11 +82,11 @@ sequenceDiagram
     J->>J: sender is not the committer, refuse and show
 ```
 
-| Message                  | Accepted only from                                                            | Receiver checks                                                                                                                                       |
-| ------------------------ | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `AlbumKeyDistribution`   | Any member                                                                    | The bytes equal the receiver's own export. It is a receipt and carries no authority                                                                    |
-| `WriteTierDistribution`  | The leaf that committed the epoch                                             | The private half derives the public half the commit attested. A joiner takes the attestation from its Welcome, whose GroupInfo the committer signed     |
-| `AlbumHistoryBundle`     | The leaf that added the receiver, which signed its Welcome's GroupInfo        | Entries are strictly below the receiver's ceiling and within the album's history policy                                                                |
+| Message                 | Accepted only from                                                     | Receiver checks                                                                                                                                     |
+| ----------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AlbumKeyDistribution`  | Any member                                                             | The bytes equal the receiver's own export. It is a receipt and carries no authority                                                                 |
+| `WriteTierDistribution` | The leaf that committed the epoch                                      | The private half derives the public half the commit attested. A joiner takes the attestation from its Welcome, whose GroupInfo the committer signed |
+| `AlbumHistoryBundle`    | The leaf that added the receiver, which signed its Welcome's GroupInfo | Entries are strictly below the receiver's ceiling and within the album's history policy                                                             |
 
 :::rules[Delivery]{complete}
 
@@ -142,13 +142,13 @@ In an album without a group, the owner's device attests the new epoch under the 
 
 ## Failure Handling
 
-| Failure                                             | Outcome                                                                                                     |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| A delivery disagrees with the receiver's own export | Refused                                                                                                     |
-| Two devices hold different keys for one epoch       | Neither escrow replaces the other. Both are kept and the divergence is reported                              |
-| An escrow was served under another album's id       | Refused by name                                                                                             |
-| An escrow does not open                             | Left alone: replacing what cannot be read could destroy epochs this device cannot see                        |
-| An AMK has not arrived                              | The asset is _pending_ ([](/design/cryptography/write-authorization/#three-outcomes))                        |
+| Failure                                             | Outcome                                                                               |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| A delivery disagrees with the receiver's own export | Refused                                                                               |
+| Two devices hold different keys for one epoch       | Neither escrow replaces the other. Both are kept and the divergence is reported       |
+| An escrow was served under another album's id       | Refused by name                                                                       |
+| An escrow does not open                             | Left alone: replacing what cannot be read could destroy epochs this device cannot see |
+| An AMK has not arrived                              | The asset is _pending_ ([](/design/cryptography/write-authorization/#three-outcomes)) |
 
 ## Validation
 

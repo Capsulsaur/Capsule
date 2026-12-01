@@ -3,11 +3,11 @@ title: Download
 description: Tiered, ranged blob fetch, who may fetch which bytes, how a client verifies them, and what it shows when they are missing
 audit: none
 governs:
-    - capsule-server/src/serve
-    - capsule-server/src/routes/blob.rs
-    - capsule-sdk/src/fetch.rs
-    - capsule-sdk/src/fetch
-    - capsule-sdk/src/ffi/ladder.rs
+  - capsule-server/src/serve
+  - capsule-server/src/routes/blob.rs
+  - capsule-sdk/src/fetch.rs
+  - capsule-sdk/src/fetch
+  - capsule-sdk/src/ffi/ladder.rs
 ---
 
 A library of a hundred thousand photos cannot be downloaded to show a grid. A client fetches the smallest representation that serves what the user is looking at, and treats every byte it receives as hostile until it verifies. It learns _what_ exists from the sync feed ([](/design/sync/)); this page covers fetching it.
@@ -92,12 +92,12 @@ O3. The collector and the index rebuild treat the missing original as expected, 
 
 ## Fallback Ladder
 
-| Failure                                                             | Client                                                                                      |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Transient: a network drop, `5xx`                                    | Retry with backoff, resuming by `Range`                                                     |
-| `403`: an authorization change                                      | Re-sync the album's membership, then degrade                                                |
-| Permanent: `410`, a purged origin, an unreachable home server       | Degrade to the best held representation and show "full resolution unavailable"              |
-| `409 error.blob.pending_upload`                                     | Show the awaiting-original badge; fetch again when the feed flips                           |
+| Failure                                                       | Client                                                                         |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Transient: a network drop, `5xx`                              | Retry with backoff, resuming by `Range`                                        |
+| `403`: an authorization change                                | Re-sync the album's membership, then degrade                                   |
+| Permanent: `410`, a purged origin, an unreachable home server | Degrade to the best held representation and show "full resolution unavailable" |
+| `409 error.blob.pending_upload`                               | Show the awaiting-original badge; fetch again when the feed flips              |
 
 :::rules[Degrading]{complete}
 

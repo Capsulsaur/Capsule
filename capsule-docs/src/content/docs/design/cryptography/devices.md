@@ -31,10 +31,10 @@ The server can serve an old directory, hide a revocation, or offer a device key 
 
 ## Device Keys
 
-| Key                      | Classical half             | Post-quantum half | Purpose                                    |
-| ------------------------ | -------------------------- | ----------------- | ------------------------------------------ |
-| Device signing key (DSK) | Ed25519, or P-256 in hardware | ML-DSA-65      | Signs manifests as this device             |
-| Device encryption key (DEK) | X25519, or P-256 in hardware | ML-KEM-768    | Receives encapsulated keys                 |
+| Key                         | Classical half                | Post-quantum half | Purpose                        |
+| --------------------------- | ----------------------------- | ----------------- | ------------------------------ |
+| Device signing key (DSK)    | Ed25519, or P-256 in hardware | ML-DSA-65         | Signs manifests as this device |
+| Device encryption key (DEK) | X25519, or P-256 in hardware  | ML-KEM-768        | Receives encapsulated keys     |
 
 Secure elements generate P-256 keys that cannot be exported, and none holds a post-quantum key. So the classical half lives in the element (Secure Enclave, StrongBox or a TPM through Windows TBS) and the post-quantum half is software, sealed at rest. A thief with a copy of the storage and the master key has the second half and not the first, and both are needed. A device without a usable element, or with a TPM 1.2, uses software for both and says so. RSA is not supported.
 
@@ -153,13 +153,13 @@ Revoking a device does not undo what it holds. It had the master key, so a lost 
 
 ## Failure Handling
 
-| Failure                                  | Outcome                                                          |
-| ---------------------------------------- | ---------------------------------------------------------------- |
-| The server serves an older directory     | Peering refuses it. Elsewhere see D4                             |
-| The directory does not verify            | Refused before the caller sees it                                |
-| A publish under another identity key     | `403`, with no detail                                            |
-| The secure element refuses or is absent  | An error that names it, never a software signature               |
-| A relay swaps enrollment keys            | The codes differ, or the commitment does not open                |
+| Failure                                 | Outcome                                            |
+| --------------------------------------- | -------------------------------------------------- |
+| The server serves an older directory    | Peering refuses it. Elsewhere see D4               |
+| The directory does not verify           | Refused before the caller sees it                  |
+| A publish under another identity key    | `403`, with no detail                              |
+| The secure element refuses or is absent | An error that names it, never a software signature |
+| A relay swaps enrollment keys           | The codes differ, or the commitment does not open  |
 
 ## Validation
 

@@ -74,11 +74,11 @@ W9. Accepting an asset does not make it safe to delete the original. That needs 
 
 A verifier with two answers would either drop photos whose key is late or accept ones that are forged. There are three.
 
-| Outcome              | When                                                                                                             | What the client does                                               |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| **Accept**           | Every step passes and the AMK is held                                                                            | Acknowledge                                                        |
-| **Terminal reject**  | Any step fails: wrong album, suite, structure, hash, device, epoch, write key or chain; or an older or malformed schema | Quarantine and show, never drop in silence                   |
-| **Pending**          | Everything authorizes and the AMK has not arrived, or the schema is a later one                                  | Keep it verbatim and try again                                     |
+| Outcome             | When                                                                                                                    | What the client does                       |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| **Accept**          | Every step passes and the AMK is held                                                                                   | Acknowledge                                |
+| **Terminal reject** | Any step fails: wrong album, suite, structure, hash, device, epoch, write key or chain; or an older or malformed schema | Quarantine and show, never drop in silence |
+| **Pending**         | Everything authorizes and the AMK has not arrived, or the schema is a later one                                         | Keep it verbatim and try again             |
 
 ::source{file="capsule-core/src/crypto/verify_asset.rs" symbol="RejectReason"}
 
@@ -132,14 +132,14 @@ C4. A client releases a local original only once its create is admitted.
 
 ## Failure Handling
 
-| Failure                                        | Outcome                                                                               |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------- |
-| A reader signs, or a removed writer signs later | Terminal reject: the write signature fails                                            |
-| A fabricated future epoch                      | Terminal reject: above the ceiling                                                    |
-| An old version served as new                   | Terminal reject: not the chain head                                                   |
-| A derivative of another asset                  | Terminal reject: `source_asset_id` is another                                          |
-| The AMK is late                                | Pending                                                                               |
-| The album was recovered with no authority      | A typed refusal: its assets are readable and cannot be verified as authorized          |
+| Failure                                         | Outcome                                                                       |
+| ----------------------------------------------- | ----------------------------------------------------------------------------- |
+| A reader signs, or a removed writer signs later | Terminal reject: the write signature fails                                    |
+| A fabricated future epoch                       | Terminal reject: above the ceiling                                            |
+| An old version served as new                    | Terminal reject: not the chain head                                           |
+| A derivative of another asset                   | Terminal reject: `source_asset_id` is another                                 |
+| The AMK is late                                 | Pending                                                                       |
+| The album was recovered with no authority       | A typed refusal: its assets are readable and cannot be verified as authorized |
 
 ## Validation
 

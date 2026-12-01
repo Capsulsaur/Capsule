@@ -122,18 +122,18 @@ Q3. Any other failure, such as the network, an outage, quota, a rate limit or th
 
 ## Threat Analysis
 
-| Threat | What stops it | What remains |
-| --- | --- | --- |
-| Courier withholds or loses the bundle | The origin's deadline today; the server's with registration; no release without custody it fetched | Delay |
-| Courier alters a member or the container | Member hashes, the manifest signature, the origin's own hashes | Nothing |
-| Courier reads the assets | Nothing in delegation | The account's keys; remedy is revocation |
-| Bundle delivered to another device | It names its courier, and others refuse it | A stranger holds ciphertext |
-| Bundle delivered again | Held under its address, once | Nothing |
-| Uploaded after the origin uploaded it | Deduplication by address, no second charge | Nothing |
-| Uploaded after the asset was deleted | The origin holds the delete until the create is indexed; a create behind a later head is refused | Nothing |
-| Started after it was forfeited | Registration, not built | Wasted upload |
-| Courier revoked | Refused at its next request on the channel, and the origin takes the upload back | Members already finalized are the origin's signed bytes and stand |
-| Origin revoked | The server refuses a revoked signer | The courier quarantines what may be the last copy |
+| Threat                                   | What stops it                                                                                      | What remains                                                      |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Courier withholds or loses the bundle    | The origin's deadline today; the server's with registration; no release without custody it fetched | Delay                                                             |
+| Courier alters a member or the container | Member hashes, the manifest signature, the origin's own hashes                                     | Nothing                                                           |
+| Courier reads the assets                 | Nothing in delegation                                                                              | The account's keys; remedy is revocation                          |
+| Bundle delivered to another device       | It names its courier, and others refuse it                                                         | A stranger holds ciphertext                                       |
+| Bundle delivered again                   | Held under its address, once                                                                       | Nothing                                                           |
+| Uploaded after the origin uploaded it    | Deduplication by address, no second charge                                                         | Nothing                                                           |
+| Uploaded after the asset was deleted     | The origin holds the delete until the create is indexed; a create behind a later head is refused   | Nothing                                                           |
+| Started after it was forfeited           | Registration, not built                                                                            | Wasted upload                                                     |
+| Courier revoked                          | Refused at its next request on the channel, and the origin takes the upload back                   | Members already finalized are the origin's signed bytes and stand |
+| Origin revoked                           | The server refuses a revoked signer                                                                | The courier quarantines what may be the last copy                 |
 
 An edit the origin makes after the hand-off is a new manifest it uploads itself, and the delegated create stays valid.
 

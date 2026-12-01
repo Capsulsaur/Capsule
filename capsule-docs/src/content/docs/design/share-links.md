@@ -158,13 +158,13 @@ Q2. Charge and store run to completion even if the request is cancelled, and a f
 
 ## Failure handling
 
-| Failure | Answer |
-| --- | --- |
-| Enumeration | 128-bit ids, budgets, one `404` |
-| Passphrase guessing | Argon2id at the viewer, budgets on the wrapped scope |
-| Store cannot answer | An error, never live and never `404` |
-| Limiter partition full | `429` with a retry time |
-| Viewer keeps keys after revocation | Bounded to what the scope holds ([](#k3)) |
+| Failure                            | Answer                                               |
+| ---------------------------------- | ---------------------------------------------------- |
+| Enumeration                        | 128-bit ids, budgets, one `404`                      |
+| Passphrase guessing                | Argon2id at the viewer, budgets on the wrapped scope |
+| Store cannot answer                | An error, never live and never `404`                 |
+| Limiter partition full             | `429` with a retry time                              |
+| Viewer keeps keys after revocation | Bounded to what the scope holds ([](#k3))            |
 
 ## Validation
 

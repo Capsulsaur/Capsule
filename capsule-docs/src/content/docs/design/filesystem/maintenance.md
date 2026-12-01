@@ -3,12 +3,12 @@ title: Library Maintenance and Atomic Writes
 description: How a client's library survives a crash, what it checks about itself, and what it may and may not repair
 audit: none
 governs:
-    - capsule-library/src/library/scrub.rs
-    - capsule-library/src/library/rebuild.rs
-    - capsule-library/src/lifecycle/import.rs
-    - capsule-library/src/lifecycle/unanchored.rs
-    - capsule-library/src/sidecar_io.rs
-    - capsule-library/src/utils
+  - capsule-library/src/library/scrub.rs
+  - capsule-library/src/library/rebuild.rs
+  - capsule-library/src/lifecycle/import.rs
+  - capsule-library/src/lifecycle/unanchored.rs
+  - capsule-library/src/sidecar_io.rs
+  - capsule-library/src/utils
 ---
 
 A photo library lives for decades on disks that fail, under apps that are killed mid-write. A client must never leave a half-written photo behind, must find damage it did not cause, and must not "repair" its way into deleting the last good copy. One rule governs all of it: **ephemeral data is rebuilt silently; irreplaceable data is never destroyed to resolve an inconsistency.**

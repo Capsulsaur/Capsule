@@ -34,30 +34,30 @@ Nothing is released. Until [](#the-freeze), no scheme has a first-available vers
 The classes are closed. Whatever the class, an object a reader does not understand is never modified
 ([](/design/versioning/#system-invariants), invariant 3).
 
-| Class | A reader that meets a newer value                                     |
-| ----- | --------------------------------------------------------------------- |
-| R     | Refuses to apply the whole object and leaves its bytes untouched      |
-| Q     | Quarantines the object verbatim and continues                         |
-| F     | Falls back: the object is derived or advisory                         |
-| W     | Negotiates a window; refuses writes outside it, keeps reads           |
-| G     | Refuses to generate or build; affects only the repository             |
-| —     | Nothing compares it                                                   |
+| Class | A reader that meets a newer value                                |
+| ----- | ---------------------------------------------------------------- |
+| R     | Refuses to apply the whole object and leaves its bytes untouched |
+| Q     | Quarantines the object verbatim and continues                    |
+| F     | Falls back: the object is derived or advisory                    |
+| W     | Negotiates a window; refuses writes outside it, keeps reads      |
+| G     | Refuses to generate or build; affects only the repository        |
+| —     | Nothing compares it                                              |
 
 ## Wire and Protocol
 
-| Scheme                 | Declared as                                | Bump rule                                       | Class |
-| ---------------------- | ------------------------------------------ | ----------------------------------------------- | ----- |
-| API path               | `/v1` in the route attributes              | A change the protocol window cannot span        | R     |
-| OpenAPI dialect        | `SPEC_VERSION`                             | Toolchain decision                              | G     |
-| OpenAPI `info.version` | the framework's default                    | [](#v1)                                         | —     |
-| Protocol date          | `PROTOCOL_VERSION`                         | Any semantic change, or a new closed-enum value | W     |
-| Server window          | `DEFAULT_PROTOCOL_MIN` and `_MAX`          | Deprecation policy                              | W     |
-| Minimum client build   | `DEFAULT_MIN_CLIENT_BUILD`                 | Deprecation policy                              | W     |
-| Sync cursor            | `CURSOR_VERSION`, `EPOCH_CURSOR_VERSION`   | Layout change; old cursors answer as malformed  | R     |
-| Peering protocol       | `PEERING_PROTOCOL` and `_MIN`              | Frame or order change                           | W     |
-| Hand-off container     | `HAND_OFF_FORMAT`                          | Layout change                                   | R     |
-| Enrollment payload     | `ENROLLMENT_PAYLOAD_VERSION`               | Payload change                                  | R     |
-| Federation contexts    | `REQUEST_CONTEXT`, `HINT_CONTEXT`          | Signed bytes change                             | R     |
+| Scheme                 | Declared as                              | Bump rule                                       | Class |
+| ---------------------- | ---------------------------------------- | ----------------------------------------------- | ----- |
+| API path               | `/v1` in the route attributes            | A change the protocol window cannot span        | R     |
+| OpenAPI dialect        | `SPEC_VERSION`                           | Toolchain decision                              | G     |
+| OpenAPI `info.version` | the framework's default                  | [](#v1)                                         | —     |
+| Protocol date          | `PROTOCOL_VERSION`                       | Any semantic change, or a new closed-enum value | W     |
+| Server window          | `DEFAULT_PROTOCOL_MIN` and `_MAX`        | Deprecation policy                              | W     |
+| Minimum client build   | `DEFAULT_MIN_CLIENT_BUILD`               | Deprecation policy                              | W     |
+| Sync cursor            | `CURSOR_VERSION`, `EPOCH_CURSOR_VERSION` | Layout change; old cursors answer as malformed  | R     |
+| Peering protocol       | `PEERING_PROTOCOL` and `_MIN`            | Frame or order change                           | W     |
+| Hand-off container     | `HAND_OFF_FORMAT`                        | Layout change                                   | R     |
+| Enrollment payload     | `ENROLLMENT_PAYLOAD_VERSION`             | Payload change                                  | R     |
+| Federation contexts    | `REQUEST_CONTEXT`, `HINT_CONTEXT`        | Signed bytes change                             | R     |
 
 ::source{file="capsule-server/src/upload/policy.rs" symbol="DEFAULT_PROTOCOL_MIN"}
 
@@ -77,26 +77,26 @@ The classes are closed. Whatever the class, an object a reader does not understa
 
 ## Signed and Sealed Formats
 
-| Scheme              | Declared as                                          | Bump rule                       | Class |
-| ------------------- | ---------------------------------------------------- | ------------------------------- | ----- |
-| Crypto suite        | `CRYPTO_SUITE_ID`                                    | Any primitive changes           | R     |
-| MLS ciphersuite     | `PINNED_CIPHERSUITE_ID`                              | New suite id                    | R     |
-| HKDF labels         | `info`, one per derivation                           | Salt, input or output change    | R     |
-| Blob header         | planned ([#1357](https://github.com/Capsulsaurus/Capsule/issues/1357)) | Layout, geometry or AAD change | R |
-| Provenance record   | `PROVENANCE_RECORD_VERSION`                          | Field meaning change            | Q     |
-| Asset manifest      | `ASSET_MANIFEST_VERSION`                             | Non-additive change             | Q     |
-| Derivative manifest | `DERIVATIVE_MANIFEST_VERSION`                        | Non-additive change             | R     |
-| Sidecar             | `SIDECAR_SCHEMA_V1`                                  | Non-additive change             | Q     |
-| Album and stack documents | a leading schema field, as in the sidecar      | Non-additive change             | Q     |
-| LQIP                | `LQIP_FORMAT_V1`                                     | Any encoding change             | F     |
-| Share metadata      | `SHARE_METADATA_VERSION`                             | Non-additive change             | R     |
-| Custody receipt     | `RECEIPT_VERSION`                                    | Non-additive change             | —     |
-| Storage attestation | `STORAGE_ATTESTATION_VERSION`                        | Non-additive change             | R     |
-| Owner ledger        | `LEDGER_VERSION`                                     | New kind or field               | R     |
-| Directory copy      | `DIRECTORY_COPY_VERSION`                             | Encoding change                 | R     |
-| Backup artifact     | `ARTIFACT_FORMAT_VERSION`                            | Required entry or crypto change | R     |
-| Device cohort       | `DEVICE_COHORT_V1`                                   | Input change                    | —     |
-| Import scope        | `IMPORT_SCOPE_V1`                                    | Input change                    | —     |
+| Scheme                    | Declared as                                                            | Bump rule                       | Class |
+| ------------------------- | ---------------------------------------------------------------------- | ------------------------------- | ----- |
+| Crypto suite              | `CRYPTO_SUITE_ID`                                                      | Any primitive changes           | R     |
+| MLS ciphersuite           | `PINNED_CIPHERSUITE_ID`                                                | New suite id                    | R     |
+| HKDF labels               | `info`, one per derivation                                             | Salt, input or output change    | R     |
+| Blob header               | planned ([#1357](https://github.com/Capsulsaurus/Capsule/issues/1357)) | Layout, geometry or AAD change  | R     |
+| Provenance record         | `PROVENANCE_RECORD_VERSION`                                            | Field meaning change            | Q     |
+| Asset manifest            | `ASSET_MANIFEST_VERSION`                                               | Non-additive change             | Q     |
+| Derivative manifest       | `DERIVATIVE_MANIFEST_VERSION`                                          | Non-additive change             | R     |
+| Sidecar                   | `SIDECAR_SCHEMA_V1`                                                    | Non-additive change             | Q     |
+| Album and stack documents | a leading schema field, as in the sidecar                              | Non-additive change             | Q     |
+| LQIP                      | `LQIP_FORMAT_V1`                                                       | Any encoding change             | F     |
+| Share metadata            | `SHARE_METADATA_VERSION`                                               | Non-additive change             | R     |
+| Custody receipt           | `RECEIPT_VERSION`                                                      | Non-additive change             | —     |
+| Storage attestation       | `STORAGE_ATTESTATION_VERSION`                                          | Non-additive change             | R     |
+| Owner ledger              | `LEDGER_VERSION`                                                       | New kind or field               | R     |
+| Directory copy            | `DIRECTORY_COPY_VERSION`                                               | Encoding change                 | R     |
+| Backup artifact           | `ARTIFACT_FORMAT_VERSION`                                              | Required entry or crypto change | R     |
+| Device cohort             | `DEVICE_COHORT_V1`                                                     | Input change                    | —     |
+| Import scope              | `IMPORT_SCOPE_V1`                                                      | Input change                    | —     |
 
 ::source{file="capsule-core/src/crypto/primitives.rs" symbol="CRYPTO_SUITE_ID"}
 
@@ -136,17 +136,17 @@ today: each refuses a blob of another kind.
 
 ## Local Storage
 
-| Scheme               | Declared as               | Bump rule                | Class                              |
-| -------------------- | ------------------------- | ------------------------ | ---------------------------------- |
-| Library layout       | `CURRENT_LIBRARY_VERSION` | Incompatible layout      | R, for an older value too          |
-| Library config       | none                      | None stated              | —                                  |
-| Catalog              | `SCHEMA_VERSION` (library) | One appended step       | R                                  |
-| CLI database         | `SCHEMA_VERSION` (CLI)    | One appended step        | R                                  |
-| Album store          | `ALBUM_STORE_VERSION`     | Encoding change          | R                                  |
-| Device signer record | `DEVICE_SIGNER_VERSION`   | Encoding change          | R                                  |
-| Attestation key pins | `PIN_FILE_VERSION`        | Encoding change          | R                                  |
-| MLS group state      | none                      | None stated              | —                                  |
-| Server migrations    | the migrations themselves | Append only, checksummed | R                                  |
+| Scheme               | Declared as                | Bump rule                | Class                     |
+| -------------------- | -------------------------- | ------------------------ | ------------------------- |
+| Library layout       | `CURRENT_LIBRARY_VERSION`  | Incompatible layout      | R, for an older value too |
+| Library config       | none                       | None stated              | —                         |
+| Catalog              | `SCHEMA_VERSION` (library) | One appended step        | R                         |
+| CLI database         | `SCHEMA_VERSION` (CLI)     | One appended step        | R                         |
+| Album store          | `ALBUM_STORE_VERSION`      | Encoding change          | R                         |
+| Device signer record | `DEVICE_SIGNER_VERSION`    | Encoding change          | R                         |
+| Attestation key pins | `PIN_FILE_VERSION`         | Encoding change          | R                         |
+| MLS group state      | none                       | None stated              | —                         |
+| Server migrations    | the migrations themselves  | Append only, checksummed | R                         |
 
 ::source{file="capsule-core/src/sidecar/library_version.rs" symbol="CURRENT_LIBRARY_VERSION"}
 
@@ -162,20 +162,20 @@ today: each refuses a blob of another kind.
 
 ## Product and Tooling Surfaces
 
-| Scheme                | Declared in                                 | Bump rule                                | Class |
-| --------------------- | ------------------------------------------- | ---------------------------------------- | ----- |
-| Workspace             | `Cargo.toml`                                | Semver at release                        | —     |
-| Web and docs packages | their `package.json`                        | With the workspace                       | —     |
-| CLI tree              | `capsule-cli/cli-surface.json`              | Rename or removal in the document format | G     |
-| CLI `--json`          | unversioned ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385)) | Undefined | — |
-| FFI surface           | `capsule-sdk/bindings-surface.json`         | Reader would misread                     | G     |
-| wasm surface          | `capsule-wasm/wasm-surface.d.ts`            | None stated                              | —     |
-| Model version         | the ML registry, per task                   | New weights or pipeline                  | F     |
-| Weight registry       | planned ([#1276](https://github.com/Capsulsaurus/Capsule/issues/1276)) | Record format change | R |
-| Derivative generator  | planned ([#1362](https://github.com/Capsulsaurus/Capsule/issues/1362)) | Output change | F |
-| Android `versionCode` | `gradle.properties`                         | Every upload, strictly up                | —     |
-| Apple build number    | `capsule-swift/Project.swift`               | Every upload, strictly up                | —     |
-| Docs versions         | `capsule-docs/public/versions.json`         | One per minor release                    | F     |
+| Scheme                | Declared in                                                                | Bump rule                                | Class |
+| --------------------- | -------------------------------------------------------------------------- | ---------------------------------------- | ----- |
+| Workspace             | `Cargo.toml`                                                               | Semver at release                        | —     |
+| Web and docs packages | their `package.json`                                                       | With the workspace                       | —     |
+| CLI tree              | `capsule-cli/cli-surface.json`                                             | Rename or removal in the document format | G     |
+| CLI `--json`          | unversioned ([#1385](https://github.com/Capsulsaurus/Capsule/issues/1385)) | Undefined                                | —     |
+| FFI surface           | `capsule-sdk/bindings-surface.json`                                        | Reader would misread                     | G     |
+| wasm surface          | `capsule-wasm/wasm-surface.d.ts`                                           | None stated                              | —     |
+| Model version         | the ML registry, per task                                                  | New weights or pipeline                  | F     |
+| Weight registry       | planned ([#1276](https://github.com/Capsulsaurus/Capsule/issues/1276))     | Record format change                     | R     |
+| Derivative generator  | planned ([#1362](https://github.com/Capsulsaurus/Capsule/issues/1362))     | Output change                            | F     |
+| Android `versionCode` | `gradle.properties`                                                        | Every upload, strictly up                | —     |
+| Apple build number    | `capsule-swift/Project.swift`                                              | Every upload, strictly up                | —     |
+| Docs versions         | `capsule-docs/public/versions.json`                                        | One per minor release                    | F     |
 
 ## What Forces What
 

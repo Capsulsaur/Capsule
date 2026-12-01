@@ -4,10 +4,10 @@ description: Every UI element a complete Capsule client has, what backs it, whic
 maturity: tentative
 audit: none
 governs:
-    - capsule-docs/src/lib/ui-inventory.mjs
-    - capsule-docs/src/lib/ui-inventory-table.mjs
-    - capsule-cli/cli-surface.json
-    - capsule-sdk/bindings-surface.json
+  - capsule-docs/src/lib/ui-inventory.mjs
+  - capsule-docs/src/lib/ui-inventory-table.mjs
+  - capsule-cli/cli-surface.json
+  - capsule-sdk/bindings-surface.json
 ---
 
 A client that silently lacks a function looks complete. One that draws it over mock data looks finished. This inventory is the list of functions a complete client offers, so that parity is counted and not felt. It fixes what exists, not how it looks, and the apps it describes wait for the core.
@@ -20,12 +20,12 @@ A key ceremony, a custody receipt or a quarantine that exists in the core and on
 
 The data is `capsule-docs/src/lib/ui-inventory.mjs`, and the tables below are generated from it.
 
-| Field       | Meaning                                                                                                                                             |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `backedBy`  | The Rust path that owns the logic, or `planned`. A path shows that the module exists, not that the row is complete                                   |
-| `platforms` | The target per platform: full, subset or none. Never a claim that it ships                                                                          |
+| Field       | Meaning                                                                                                                                                    |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `backedBy`  | The Rust path that owns the logic, or `planned`. A path shows that the module exists, not that the row is complete                                         |
+| `platforms` | The target per platform: full, subset or none. Never a claim that it ships                                                                                 |
 | `milestone` | The first release that must carry it: `mvp` (CLI and core), `macos`, `v1` (iOS, then Android) or `later`. The order is [](/design/clients/#platform-tiers) |
-| `status`    | `built`: a client performs it end to end with no mock behind it. `partial`: some of it runs. `planned`: no more than supporting code                |
+| `status`    | `built`: a client performs it end to end with no mock behind it. `partial`: some of it runs. `planned`: no more than supporting code                       |
 
 :::rules[Rows]{complete}
 

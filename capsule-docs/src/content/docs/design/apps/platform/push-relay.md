@@ -10,15 +10,15 @@ A sleeping phone learns nothing until it polls. Apple and Google accept a push o
 
 ## Threats
 
-| Adversary              | Learns or does                                                   | Bound                                                                         |
-| ---------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Curious relay          | Token, server address, wake times. Can link one device's servers | No account and no content. **Not hidden:** that a device uses a given server  |
-| Relay plus server      | Links an account to a device token                               | **Not defended.** The opt-in text says so                                     |
-| Hostile server         | Spends wakes                                                     | A cap per token, shared between servers; a user can turn one server off       |
-| Holder of a raw token  | Seals a handle of its own for that device                        | Contentless and capped. Not prevented                                         |
-| Leaked server database | Handles                                                          | Useless without the wake key, which is not in the database                    |
-| APNs or FCM            | Token, app, timing                                               | No content. Inherent                                                          |
-| Publisher              | Pushes any instance of its app, relay or not                     | Inherent. The app renders nothing from a push                                 |
+| Adversary              | Learns or does                                                   | Bound                                                                        |
+| ---------------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| Curious relay          | Token, server address, wake times. Can link one device's servers | No account and no content. **Not hidden:** that a device uses a given server |
+| Relay plus server      | Links an account to a device token                               | **Not defended.** The opt-in text says so                                    |
+| Hostile server         | Spends wakes                                                     | A cap per token, shared between servers; a user can turn one server off      |
+| Holder of a raw token  | Seals a handle of its own for that device                        | Contentless and capped. Not prevented                                        |
+| Leaked server database | Handles                                                          | Useless without the wake key, which is not in the database                   |
+| APNs or FCM            | Token, app, timing                                               | No content. Inherent                                                         |
+| Publisher              | Pushes any instance of its app, relay or not                     | Inherent. The app renders nothing from a push                                |
 
 ## Design
 
@@ -81,13 +81,13 @@ W4. The server coalesces wakes per device behind a floor, with jitter. The relay
 
 ### Transports
 
-| Transport               | Needs the publisher | Platforms      | Decision                                                                  |
-| ----------------------- | ------------------- | -------------- | ------------------------------------------------------------------------- |
-| None                    | —                   | All            | **Default**                                                               |
-| UnifiedPush, Web Push   | No                  | Android, Linux | No relay needed                                                           |
-| APNs through the relay  | Yes                 | macOS, iOS     | Opt-in                                                                    |
-| FCM through the relay   | Yes                 | Android        | Opt-in, where the user chose no distributor                               |
-| Web client              | —                   | Web            | Never: it needs a service worker ([](/design/clients/#web-client))        |
+| Transport              | Needs the publisher | Platforms      | Decision                                                           |
+| ---------------------- | ------------------- | -------------- | ------------------------------------------------------------------ |
+| None                   | —                   | All            | **Default**                                                        |
+| UnifiedPush, Web Push  | No                  | Android, Linux | No relay needed                                                    |
+| APNs through the relay | Yes                 | macOS, iOS     | Opt-in                                                             |
+| FCM through the relay  | Yes                 | Android        | Opt-in, where the user chose no distributor                        |
+| Web client             | —                   | Web            | Never: it needs a service worker ([](/design/clients/#web-client)) |
 
 ### Platform Payload and Limits
 

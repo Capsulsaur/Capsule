@@ -107,12 +107,12 @@ A8. Cancellation is per request. When the reason for a request goes, its body st
 
 :::
 
-| Class | Metered | Data saver |
-| --- | --- | --- |
-| Interactive, and index-tier records | allow | allow |
-| Visible and near-view thumbnails and previews | allow | allow, thumbnail only |
-| Original the user asked for | ask | ask |
-| Prefetch, bulk reconciliation, backup | deny | deny |
+| Class                                         | Metered | Data saver            |
+| --------------------------------------------- | ------- | --------------------- |
+| Interactive, and index-tier records           | allow   | allow                 |
+| Visible and near-view thumbnails and previews | allow   | allow, thumbnail only |
+| Original the user asked for                   | ask     | ask                   |
+| Prefetch, bulk reconciliation, backup         | deny    | deny                  |
 
 ## Validation
 

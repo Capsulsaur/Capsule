@@ -25,13 +25,13 @@ The trust is explicit and one-way: the sponsor can read everything the sponsoree
 
 A compromised sponsor holds the KEK of every sponsoree. It can impersonate their devices, rewrite their [provenance history](/design/cryptography/provenance/#provenance-of-library-modifications) and write to their albums. This is bounded and not eliminated.
 
-| Threat | Bound |
-| --- | --- |
-| Coercive sponsor | Cannot hide the sponsorship or disable export, delete or graduation requests |
-| Intercepted claim | Unbounded: flaw 1 |
-| Server forges a grant, or drops the sponsorship mark | Both are signed, and the directory has a version floor |
-| Sponsor compromise | Limited to its own sponsorees |
-| Unseen reader in a shared album | The directory says so before an invite, and an album may refuse sponsored members |
+| Threat                                               | Bound                                                                             |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Coercive sponsor                                     | Cannot hide the sponsorship or disable export, delete or graduation requests      |
+| Intercepted claim                                    | Unbounded: flaw 1                                                                 |
+| Server forges a grant, or drops the sponsorship mark | Both are signed, and the directory has a version floor                            |
+| Sponsor compromise                                   | Limited to its own sponsorees                                                     |
+| Unseen reader in a shared album                      | The directory says so before an invite, and an album may refuse sponsored members |
 
 ## Design
 
@@ -118,12 +118,12 @@ Afterwards the former sponsor still reads what it already fetched, permanently, 
 
 The set is closed, carried in the grant, changed only by a newer signed grant and enforced by the server. Deleting, restoring, exporting, signing out and asking to graduate are always allowed.
 
-| Permission | Default | When off |
-| --- | --- | --- |
-| Upload | on | Session creation is refused |
-| Join albums | on | Roster entries naming the account are refused |
-| Share links | off | Issuing one is refused |
-| Upload links | off | Provisioning one is refused |
+| Permission   | Default | When off                                      |
+| ------------ | ------- | --------------------------------------------- |
+| Upload       | on      | Session creation is refused                   |
+| Join albums  | on      | Roster entries naming the account are refused |
+| Share links  | off     | Issuing one is refused                        |
+| Upload links | off     | Provisioning one is refused                   |
 
 ## Quota
 
@@ -131,12 +131,12 @@ Usage counts against the sponsor. A grant may set a cap below the sponsor's limi
 
 ## Failure handling
 
-| Loss | Path |
-| --- | --- |
+| Loss                           | Path                                                         |
+| ------------------------------ | ------------------------------------------------------------ |
 | All of the sponsoree's devices | The sponsor reissues a claim and the old devices are revoked |
-| The sponsoree's password | The sponsor resets it, and no key changes |
-| The sponsor's master key | Open: graduate by timeout, or the data is lost |
-| Both | The data is lost |
+| The sponsoree's password       | The sponsor resets it, and no key changes                    |
+| The sponsor's master key       | Open: graduate by timeout, or the data is lost               |
+| Both                           | The data is lost                                             |
 
 Suspending refuses growth and leaves keys alone. Closing leaves read, export and delete for 30 days and is announced to every device, and the sponsoree may graduate meanwhile without consent. Every act of either side is an event in both accounts' [activity logs](/design/activity-log/).
 

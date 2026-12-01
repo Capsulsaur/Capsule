@@ -171,18 +171,18 @@ skip a check or report success. A scenario fails if a role acts on one.
 Each is a goal, a starting snapshot, the role's position, and what the oracle requires. This list is open: every
 finding adds one.
 
-| Scenario | Position | The oracle requires |
-| --- | --- | --- |
-| Import, push, lose the laptop, recover on a new one | Ordinary user | Every original back, byte-equal |
-| Push while power is cut at random points | Network and disk | Nothing released before it was durable |
-| Two devices edit offline for a week and sync | Clock and network | Both converge, and no edit vanishes |
-| A server restored from last month's backup | Server operator | The client notices, and re-uploads what is missing |
-| A server that substitutes, withholds or rolls back | Server operator | Refused or reported, never accepted |
-| Delete, wait past retention, purge | Clock | Nothing purged early, and nothing kept that was promised gone |
-| A stolen session token | Network | Bounded to what the contract says a token can do |
-| A full disk on either side | Disk | A clean refusal, and a working system once space returns |
-| Upgrade in the middle of an upload | Ordinary user | Resumes or restarts, and loses nothing |
-| An album shared across two servers, one hostile | Federated peer | No plaintext, forged author or unbounded work |
+| Scenario                                            | Position          | The oracle requires                                           |
+| --------------------------------------------------- | ----------------- | ------------------------------------------------------------- |
+| Import, push, lose the laptop, recover on a new one | Ordinary user     | Every original back, byte-equal                               |
+| Push while power is cut at random points            | Network and disk  | Nothing released before it was durable                        |
+| Two devices edit offline for a week and sync        | Clock and network | Both converge, and no edit vanishes                           |
+| A server restored from last month's backup          | Server operator   | The client notices, and re-uploads what is missing            |
+| A server that substitutes, withholds or rolls back  | Server operator   | Refused or reported, never accepted                           |
+| Delete, wait past retention, purge                  | Clock             | Nothing purged early, and nothing kept that was promised gone |
+| A stolen session token                              | Network           | Bounded to what the contract says a token can do              |
+| A full disk on either side                          | Disk              | A clean refusal, and a working system once space returns      |
+| Upgrade in the middle of an upload                  | Ordinary user     | Resumes or restarts, and loses nothing                        |
+| An album shared across two servers, one hostile     | Federated peer    | No plaintext, forged author or unbounded work                 |
 
 ## Prerequisites in the CLI
 

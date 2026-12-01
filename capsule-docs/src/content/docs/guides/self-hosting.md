@@ -17,14 +17,14 @@ You build the server from source. It stores only ciphertext and never decodes me
 
 Read this before the rest. Each of these is designed and **not built**, and the sections below do not rely on it.
 
-| Not built | What that means for you | Issue |
-| --- | --- | --- |
-| A quota on new accounts | Anyone who can register can fill your disk | [#1466](https://github.com/Capsulsaurus/Capsule/issues/1466) |
-| A free-space reserve | A full disk refuses every write, finishing an upload included | [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467) |
-| Sealing of second-factor secrets | A leaked database or backup discloses them | [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373) |
-| A clock check | The server neither detects nor reports a wrong clock | [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480) |
-| A lock on the blob directory | Nothing stops two servers from sharing one | [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243) |
-| Quarantine and repair of lost blobs | `scrub` reports damage, and you act on it | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
+| Not built                           | What that means for you                                       | Issue                                                        |
+| ----------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
+| A quota on new accounts             | Anyone who can register can fill your disk                    | [#1466](https://github.com/Capsulsaurus/Capsule/issues/1466) |
+| A free-space reserve                | A full disk refuses every write, finishing an upload included | [#1467](https://github.com/Capsulsaurus/Capsule/issues/1467) |
+| Sealing of second-factor secrets    | A leaked database or backup discloses them                    | [#1373](https://github.com/Capsulsaurus/Capsule/issues/1373) |
+| A clock check                       | The server neither detects nor reports a wrong clock          | [#1480](https://github.com/Capsulsaurus/Capsule/issues/1480) |
+| A lock on the blob directory        | Nothing stops two servers from sharing one                    | [#1243](https://github.com/Capsulsaurus/Capsule/issues/1243) |
+| Quarantine and repair of lost blobs | `scrub` reports damage, and you act on it                     | [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370) |
 
 ## What you need
 

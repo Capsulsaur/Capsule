@@ -182,13 +182,13 @@ The schema and its signature are on [](/design/federation-albums/#a1).
 
 ## Failure handling
 
-| Failure | Answer |
-| --- | --- |
-| Federation not enabled | Not configured, before any work |
-| Peer without a pinned key | `401` on a read, refused on a report or hint |
-| Revocation list too old | Refused at the holder |
-| Store cannot answer | Refused as an outage and never admitted; `500` today, `503` with [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439) |
-| Replay memory full | Refused |
+| Failure                   | Answer                                                                                                                        |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Federation not enabled    | Not configured, before any work                                                                                               |
+| Peer without a pinned key | `401` on a read, refused on a report or hint                                                                                  |
+| Revocation list too old   | Refused at the holder                                                                                                         |
+| Store cannot answer       | Refused as an outage and never admitted; `500` today, `503` with [#1439](https://github.com/Capsulsaurus/Capsule/issues/1439) |
+| Replay memory full        | Refused                                                                                                                       |
 
 ## Validation
 

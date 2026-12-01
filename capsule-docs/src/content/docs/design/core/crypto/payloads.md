@@ -25,18 +25,18 @@ The server serves a truncated, swapped or old blob. A member seals a hostile fil
 
 The list is closed. Formulas and labels are [](/design/cryptography/encryption/#asset-key-derivation) and [](/design/cryptography/encryption/#metadata-blob-wire-format).
 
-| Payload                     | Construction | Input key                                                     | Scope id          | Signed by                                    |
-| --------------------------- | ------------ | ------------------------------------------------------------- | ----------------- | -------------------------------------------- |
-| Original                    | STREAM       | AMK                                                           | Asset id          | Its manifest, through the address            |
-| Derivative                  | STREAM       | AMK, under the original's label                               | Source asset id   | Its manifest, through the address            |
-| Guest drop                  | STREAM       | The guest's random key                                        | None              | Nothing, until adopted                       |
-| Adopted drop                | STREAM       | The same key, wrapped ([](/design/core/crypto/envelopes/#inventory), row 1) | None | The adopter's manifest                     |
-| Sidecar                     | Single-shot  | AMK                                                           | Asset id          | User IK inside, manifest outside             |
-| Album document              | Single-shot  | AMK                                                           | Album id          | User IK                                      |
-| Stack document              | Single-shot  | AMK                                                           | Stack id          | User IK                                      |
-| Group assertion             | Single-shot  | AMK                                                           | Album id          | User IK, for that album                      |
-| Share record                | Single-shot  | Link secret, `share-metadata/v1`                              | Opaque id         | Nothing ([#1364](https://github.com/Capsulsaurus/Capsule/issues/1364)) |
-| Library-settings operation (planned) | Single-shot | A master-key subkey ([](/design/metadata/#the-library-settings-document)) | Document id | Device                          |
+| Payload                              | Construction | Input key                                                                   | Scope id        | Signed by                                                              |
+| ------------------------------------ | ------------ | --------------------------------------------------------------------------- | --------------- | ---------------------------------------------------------------------- |
+| Original                             | STREAM       | AMK                                                                         | Asset id        | Its manifest, through the address                                      |
+| Derivative                           | STREAM       | AMK, under the original's label                                             | Source asset id | Its manifest, through the address                                      |
+| Guest drop                           | STREAM       | The guest's random key                                                      | None            | Nothing, until adopted                                                 |
+| Adopted drop                         | STREAM       | The same key, wrapped ([](/design/core/crypto/envelopes/#inventory), row 1) | None            | The adopter's manifest                                                 |
+| Sidecar                              | Single-shot  | AMK                                                                         | Asset id        | User IK inside, manifest outside                                       |
+| Album document                       | Single-shot  | AMK                                                                         | Album id        | User IK                                                                |
+| Stack document                       | Single-shot  | AMK                                                                         | Stack id        | User IK                                                                |
+| Group assertion                      | Single-shot  | AMK                                                                         | Album id        | User IK, for that album                                                |
+| Share record                         | Single-shot  | Link secret, `share-metadata/v1`                                            | Opaque id       | Nothing ([#1364](https://github.com/Capsulsaurus/Capsule/issues/1364)) |
+| Library-settings operation (planned) | Single-shot  | A master-key subkey ([](/design/metadata/#the-library-settings-document))   | Document id     | Device                                                                 |
 
 :::rules[Keys and draws]{complete}
 
@@ -97,15 +97,15 @@ L5. The code that gives the decryptor a writer keeps L2 and L3 for it, because t
 
 Every place a plaintext can go, and the earliest point at which it may:
 
-| Sink                                          | Earliest                                                                                                        |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| The decryptor's own spool                     | A chunk's tag                                                                                                   |
-| The screen, in the sandboxed decoder          | L1                                                                                                              |
-| A final file name, catalog row or media store | L1                                                                                                              |
-| Export, share, edit, another app, clipboard   | L1                                                                                                              |
-| Derivative, LQIP or embedding generation      | L1                                                                                                              |
-| Preview or adoption of a drop                 | L1, then [](/design/web-upload/#4-review-and-adopt-in-place-native-client-provisioning-user)                    |
-| Release of a local original                   | Only [](/design/transfer/durability/#verify-before-destroy)                                                     |
+| Sink                                          | Earliest                                                                                     |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| The decryptor's own spool                     | A chunk's tag                                                                                |
+| The screen, in the sandboxed decoder          | L1                                                                                           |
+| A final file name, catalog row or media store | L1                                                                                           |
+| Export, share, edit, another app, clipboard   | L1                                                                                           |
+| Derivative, LQIP or embedding generation      | L1                                                                                           |
+| Preview or adoption of a drop                 | L1, then [](/design/web-upload/#4-review-and-adopt-in-place-native-client-provisioning-user) |
+| Release of a local original                   | Only [](/design/transfer/durability/#verify-before-destroy)                                  |
 
 If a signed cut is ever adopted, it would move the second row only, and what is shown would be marked provisional.
 
@@ -113,13 +113,13 @@ If a signed cut is ever adopted, it would move the second row only, and what is 
 
 A single-shot AEAD yields all of the plaintext or none. Opening is still only the first of several checks.
 
-| Step | Check                                                                          | Sidecar                                                     | Documents and assertions            | Share record                       |
-| ---- | ------------------------------------------------------------------------------ | ----------------------------------------------------------- | ----------------------------------- | ---------------------------------- |
-| 1    | The blob is in no failing state ([](/design/cryptography/encryption/#reading-a-blob)) | Against the signed hash                              | Against the address it was fetched by | Against the address the link names |
-| 2    | Header and manifest agree (planned)                                            | Yes                                                         | No manifest                         | No manifest                        |
-| 3    | Canonical CBOR, known schema, the id it declares is the one asked for          | Yes                                                         | Yes                                 | Version and per-asset rules        |
-| 4    | The inner signature verifies                                                   | Yes                                                         | Yes                                 | Planned                            |
-| 5    | It agrees with the local copy                                                  | [](/design/metadata/#local-and-server-metadata-equivalence) | Merge                               | Not applicable                     |
+| Step | Check                                                                                 | Sidecar                                                     | Documents and assertions              | Share record                       |
+| ---- | ------------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------- | ---------------------------------- |
+| 1    | The blob is in no failing state ([](/design/cryptography/encryption/#reading-a-blob)) | Against the signed hash                                     | Against the address it was fetched by | Against the address the link names |
+| 2    | Header and manifest agree (planned)                                                   | Yes                                                         | No manifest                           | No manifest                        |
+| 3    | Canonical CBOR, known schema, the id it declares is the one asked for                 | Yes                                                         | Yes                                   | Version and per-asset rules        |
+| 4    | The inner signature verifies                                                          | Yes                                                         | Yes                                   | Planned                            |
+| 5    | It agrees with the local copy                                                         | [](/design/metadata/#local-and-server-metadata-equivalence) | Merge                                 | Not applicable                     |
 
 :::rules[Small records]{complete}
 

@@ -4,7 +4,7 @@ description: How every client measures the same pixels, what a measurement may c
 maturity: tentative
 audit: none
 governs:
-    - capsule-core/src/media
+  - capsule-core/src/media
 ---
 
 A photographer deletes a frame because the histogram says it is blown or the loupe says it is soft. If two clients measure differently, or one measures a preview and does not say so, a photo is lost to a rendering detail. So every tool measures the same pixels with the same Rust code, and says what it measured. **None of it is built**, and the tools wait for the core.

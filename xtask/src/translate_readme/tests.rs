@@ -226,7 +226,14 @@ fn committed_translation_data_matches_source() {
     let segments = segment(&source);
     let blocks = translatable_blocks(&segments);
     let backend = FileBackend::new(&root);
+    // ADR-0040: no translation is committed until v1. This holds whatever comes back.
     for locale in non_source_locales(&root).unwrap() {
+        if !root
+            .join(format!("{TRANSLATIONS_DIR}/{locale}.json"))
+            .exists()
+        {
+            continue;
+        }
         // `translate` re-checks per-entry source alignment, count, and glossary.
         backend
             .translate(&locale, &blocks)

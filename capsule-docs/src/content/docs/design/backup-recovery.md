@@ -3,14 +3,14 @@ title: Backup and Recovery
 description: The single root of recovery, the escrows that hang from it, the portable backup artifact, and the paths back from each loss
 audit: none
 governs:
-    - capsule-core/src/backup
-    - capsule-core/src/crypto/pwkdf.rs
-    - capsule-core/src/crypto/keys/albumstore.rs
-    - capsule-server/src/escrow
-    - capsule-server/src/routes/escrow.rs
-    - capsule-sdk/src/recovery
-    - capsule-library/src/lifecycle/backup.rs
-    - capsule-library/src/album_store.rs
+  - capsule-core/src/backup
+  - capsule-core/src/crypto/pwkdf.rs
+  - capsule-core/src/crypto/keys/albumstore.rs
+  - capsule-server/src/escrow
+  - capsule-server/src/routes/escrow.rs
+  - capsule-sdk/src/recovery
+  - capsule-library/src/lifecycle/backup.rs
+  - capsule-library/src/album_store.rs
 ---
 
 End-to-end encryption moves the risk of loss onto the user: no one can reset a key nobody else holds. Recovery therefore has one shape. **A single secret, held by the user, opens everything, and nothing else does.** Holding it restores every asset the server holds and every asset in a backup artifact, even after every device is lost.
@@ -108,16 +108,16 @@ Two devices that rotate the same album independently each hold an epoch the othe
 
 ## Recovery Paths
 
-| # | Path                                                                                          | Survives                                | Status                                                                                           |
-| - | --------------------------------------------------------------------------------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| 1 | Recovery secret → master key → album escrows ([](#master-key-escrow))                         | Loss of every device                    | Built                                                                                            |
-| 2 | Another device ([](/design/device-enrollment/))                                               | Loss of some devices                    | Partly built                                                                                     |
-| 3 | Another owner of the album                                                                    | Lost membership                         | Not in v1                                                                                        |
-| 4 | Backup artifact ([](#backup-artifact))                                                        | Loss of the server or the account       | Format built; no command ([#1445](https://github.com/Capsulsaurus/Capsule/issues/1445))          |
-| 5 | Rebuild from sidecars ([](/design/filesystem/maintenance/#repair))                            | A lost or damaged index                 | Built                                                                                            |
-| 6 | Copies on other devices or peers (ciphertext, not keys)                                       | Loss at one server                      | Manual; repair is [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370)                   |
-| 7 | Trash ([](/design/organization/#recycling))                                                   | A mistaken delete                       | Built                                                                                            |
-| 8 | Trusted contacts ([](#opt-in-trusted-contact-recovery))                                       | The owner can no longer act             | Not built ([#1296](https://github.com/Capsulsaurus/Capsule/issues/1296))                         |
+| #   | Path                                                                  | Survives                          | Status                                                                                  |
+| --- | --------------------------------------------------------------------- | --------------------------------- | --------------------------------------------------------------------------------------- |
+| 1   | Recovery secret → master key → album escrows ([](#master-key-escrow)) | Loss of every device              | Built                                                                                   |
+| 2   | Another device ([](/design/device-enrollment/))                       | Loss of some devices              | Partly built                                                                            |
+| 3   | Another owner of the album                                            | Lost membership                   | Not in v1                                                                               |
+| 4   | Backup artifact ([](#backup-artifact))                                | Loss of the server or the account | Format built; no command ([#1445](https://github.com/Capsulsaurus/Capsule/issues/1445)) |
+| 5   | Rebuild from sidecars ([](/design/filesystem/maintenance/#repair))    | A lost or damaged index           | Built                                                                                   |
+| 6   | Copies on other devices or peers (ciphertext, not keys)               | Loss at one server                | Manual; repair is [#1370](https://github.com/Capsulsaurus/Capsule/issues/1370)          |
+| 7   | Trash ([](/design/organization/#recycling))                           | A mistaken delete                 | Built                                                                                   |
+| 8   | Trusted contacts ([](#opt-in-trusted-contact-recovery))               | The owner can no longer act       | Not built ([#1296](https://github.com/Capsulsaurus/Capsule/issues/1296))                |
 
 Every failure must recover through at least one. A share-link guest has no library to recover.
 
@@ -295,16 +295,16 @@ R3. The user types the new secret back, shares are re-issued if enrolled, and th
 
 ## Failure Modes
 
-| Failure                                             | Detected or contained by                        | Recovery                                                   |
-| --------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------- |
-| Every device lost                                   | The user                                        | Path 1                                                     |
-| Recovery secret lost                                | The verification check                          | [](#on-repeated-failure-guided-re-wrap), while a device remains |
-| Artifact missing an album key                       | [](#b2), and refused at export                  | Export again                                               |
-| Escrow overwritten through a stolen session         | Nothing today; [](#e4) refuses it               | Set up again from a device that holds the keys             |
-| Escrow replaced by a compromised device             | Nothing today; [](#e5) delays and announces it  | Cancel with the recovery key                               |
-| Album slot replaced by a compromised device         | Nothing today; [](#e7) raises the alert         | Escrow again from a device holding the album               |
-| Only backup made by a since-revoked device          | [](#b5), per asset                              | Restores                                                   |
-| A contact claims while the owner is fine            | Unbuilt; [](#t2)                                | Block the claim                                            |
+| Failure                                     | Detected or contained by                       | Recovery                                                        |
+| ------------------------------------------- | ---------------------------------------------- | --------------------------------------------------------------- |
+| Every device lost                           | The user                                       | Path 1                                                          |
+| Recovery secret lost                        | The verification check                         | [](#on-repeated-failure-guided-re-wrap), while a device remains |
+| Artifact missing an album key               | [](#b2), and refused at export                 | Export again                                                    |
+| Escrow overwritten through a stolen session | Nothing today; [](#e4) refuses it              | Set up again from a device that holds the keys                  |
+| Escrow replaced by a compromised device     | Nothing today; [](#e5) delays and announces it | Cancel with the recovery key                                    |
+| Album slot replaced by a compromised device | Nothing today; [](#e7) raises the alert        | Escrow again from a device holding the album                    |
+| Only backup made by a since-revoked device  | [](#b5), per asset                             | Restores                                                        |
+| A contact claims while the owner is fine    | Unbuilt; [](#t2)                               | Block the claim                                                 |
 
 ## Validation
 

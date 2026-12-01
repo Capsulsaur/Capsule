@@ -303,18 +303,19 @@ export const PAGES = [
     page(
         D('ai'),
         'core/intelligence',
-        [
-            'ML pipelines',
-            'Model identities',
-            'Embedding provenance',
-        ],
+        ['ML pipelines', 'Model identities', 'Embedding provenance'],
         [
             'design/metadata',
             'design/cryptography/provenance',
             'design/licensing',
         ],
     ),
-    page(D('ai-weight-registry'), 'core/intelligence', ['Weight registry', 'Project release keys'], null),
+    page(
+        D('ai-weight-registry'),
+        'core/intelligence',
+        ['Weight registry', 'Project release keys'],
+        null,
+    ),
     page(
         D('notifications'),
         'core/intelligence',

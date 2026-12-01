@@ -135,7 +135,6 @@ stateDiagram-v2
 6. **Replay.** Each member re-encodes its queued writes for `to_version` and replays them.
 7. **Resume.** A client that crashed mid-ceremony reads its local pending state and the album's phase from the server and continues from there.
 
-
 :::rules[Upgrade ceremony]{complete}
 
 E1. Every step is keyed by an `intent_id` (UUIDv7), so a retried or contradictory proposal never produces two forks. One intent is live per album.
@@ -152,15 +151,15 @@ The routes are in [](/reference/api/albums/). Production albums do not run on ML
 
 ## Failure handling
 
-| Failure                                   | What happens                                                          |
-| ----------------------------------------- | --------------------------------------------------------------------- |
-| Request outside the window                | `426` on a write, served on a read                                    |
-| Record newer than the reader              | Kept verbatim, not applied; resumes after an update                   |
-| Catalog newer than the binary             | Refused untouched, both versions named                                |
-| Server migration fails                    | The operator restores the backup                                      |
-| Ceremony expires or is abandoned          | Aborts by absence of state; queued writes return to the old album     |
-| Client crashes after the tombstone        | Reads the phase from the server and continues; no second fork         |
-| A member computes another frozen state    | The upgrade aborts for that member, with no queued write lost         |
+| Failure                                | What happens                                                      |
+| -------------------------------------- | ----------------------------------------------------------------- |
+| Request outside the window             | `426` on a write, served on a read                                |
+| Record newer than the reader           | Kept verbatim, not applied; resumes after an update               |
+| Catalog newer than the binary          | Refused untouched, both versions named                            |
+| Server migration fails                 | The operator restores the backup                                  |
+| Ceremony expires or is abandoned       | Aborts by absence of state; queued writes return to the old album |
+| Client crashes after the tombstone     | Reads the phase from the server and continues; no second fork     |
+| A member computes another frozen state | The upgrade aborts for that member, with no queued write lost     |
 
 ## Validation
 

@@ -4,9 +4,9 @@ description: The time budget from a visible cell to drawn pixels, the rungs that
 maturity: tentative
 audit: none
 governs:
-    - capsule-sdk/src/fetch/ladder.rs
-    - capsule-sdk/src/ffi/ladder.rs
-    - capsule-core/src/media
+  - capsule-sdk/src/fetch/ladder.rs
+  - capsule-sdk/src/ffi/ladder.rs
+  - capsule-core/src/media
 ---
 
 A photo app is judged by how quickly a photo appears. End-to-end encryption makes that harder: the server cannot resize, nothing can be drawn before it is verified, and verifying a whole file means having the whole file. This page is a proposal for spending the time well. Nothing here is built except the decision of which rung to show ([](/design/transfer/download/#render-ladder)), whole-blob fetch, and a per-chunk decrypt that no production path calls.
@@ -17,11 +17,11 @@ Drawing early means handing bytes to an image decoder, the most attacked code in
 
 ### May a Prefix Be Rendered?
 
-| Check passed                       | Proves                                                          | Does not prove                                                                                                  |
-| ---------------------------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| The STREAM tag of a chunk          | Someone holding the file key sealed this chunk, at this index   | That the signer did: a read-only member colluding with the server can seal other bytes under the same key       |
-| The content address                | These are the signed bytes                                      | Nothing more, but it is known only at the end                                                                   |
-| A signed cut digest (proposed)     | The prefix is the signed bytes                                  | Anything past the cut                                                                                           |
+| Check passed                   | Proves                                                        | Does not prove                                                                                            |
+| ------------------------------ | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| The STREAM tag of a chunk      | Someone holding the file key sealed this chunk, at this index | That the signer did: a read-only member colluding with the server can seal other bytes under the same key |
+| The content address            | These are the signed bytes                                    | Nothing more, but it is known only at the end                                                             |
+| A signed cut digest (proposed) | The prefix is the signed bytes                                | Anything past the cut                                                                                     |
 
 The current contract is [](/design/transfer/download/#v13), and it stands. The proposal below would tighten it: no prefix reaches a decoder on STREAM tags alone.
 
@@ -29,24 +29,24 @@ The current contract is [](/design/transfer/download/#v13), and it stands. The p
 
 Goals, all **to measure**: p95, on the device a run names, with the rung held by the server.
 
-| Stage                                | Grid thumbnail | Viewer preview, first cut | Viewer preview, full | Zoom                |
-| ------------------------------------ | -------------- | ------------------------- | -------------------- | ------------------- |
-| LQIP or held rung drawn              | 1 frame        | 1 frame                   | —                    | 1 frame             |
-| First byte, if fetched               | RTT + 30 ms    | RTT + 30 ms               | —                    | RTT + 30 ms         |
-| Check and decrypt                    | 1 ms           | 2 ms                      | 5 ms                 | 10 ms               |
-| Decode                               | 8 ms           | 30 ms                     | 80 ms                | 150 ms              |
-| **Held: total**                      | **30 ms**      | **60 ms**                 | **120 ms**           | **200 ms**          |
-| **Fetched, 50 ms RTT: total**        | **120 ms**     | **180 ms**                | **600 ms**           | to measure          |
+| Stage                         | Grid thumbnail | Viewer preview, first cut | Viewer preview, full | Zoom        |
+| ----------------------------- | -------------- | ------------------------- | -------------------- | ----------- |
+| LQIP or held rung drawn       | 1 frame        | 1 frame                   | —                    | 1 frame     |
+| First byte, if fetched        | RTT + 30 ms    | RTT + 30 ms               | —                    | RTT + 30 ms |
+| Check and decrypt             | 1 ms           | 2 ms                      | 5 ms                 | 10 ms       |
+| Decode                        | 8 ms           | 30 ms                     | 80 ms                | 150 ms      |
+| **Held: total**               | **30 ms**      | **60 ms**                 | **120 ms**           | **200 ms**  |
+| **Fetched, 50 ms RTT: total** | **120 ms**     | **180 ms**                | **600 ms**           | to measure  |
 
 ## Ladder
 
-| Rung            | Long edge (proposed) | Serves                                 | Today             |
-| --------------- | -------------------- | -------------------------------------- | ----------------- |
-| LQIP            | —                    | First frame, anything under 200 px     | Built             |
-| Thumbnail 320   | 320                  | Dense grids                            | 256 px            |
-| Thumbnail 640   | 640                  | Large tiles                            | Absent            |
-| Preview         | 3072                 | The open photo, the first zoom step    | Source resolution |
-| Original        | Source               | Zoom past the preview, export          | Built             |
+| Rung          | Long edge (proposed) | Serves                              | Today             |
+| ------------- | -------------------- | ----------------------------------- | ----------------- |
+| LQIP          | —                    | First frame, anything under 200 px  | Built             |
+| Thumbnail 320 | 320                  | Dense grids                         | 256 px            |
+| Thumbnail 640 | 640                  | Large tiles                         | Absent            |
+| Preview       | 3072                 | The open photo, the first zoom step | Source resolution |
+| Original      | Source               | Zoom past the preview, export       | Built             |
 
 Rungs follow from what is drawn: a phone's three-column grid at 3x needs about 532 px, a five-column one 316, a phone viewer 2622. Today's 256 px is below every grid assumed here. A rung that measurement does not show winning is dropped.
 
