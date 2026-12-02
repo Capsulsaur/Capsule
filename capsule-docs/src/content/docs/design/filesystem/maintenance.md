@@ -38,7 +38,7 @@ The chain anchors an asset, so it lands last. A crash before it leaves a sidecar
 
 A1. A signed artifact is staged beside its target, flushed and renamed. All of an asset's artifacts are staged before any is renamed, in the order sidecar, metadata blob, chain.
 
-A2. An imported original is copied, hashed in its staged copy and renamed only if it matches the signed digest. It is never a hard link to its source.
+A2. An imported original is copied and hashed as it is copied, and renamed only if it matches the signed digest. The copy on disk is re-read before a Move-mode source is deleted ([](/design/transfer/durability/#w1)). It is never a hard link to its source.
 
 A3 (planned #1596). An asset's files commit as one bundle: a rewrite stages the version it displaces, and any failure rolls the completed renames back. Today an edit interrupted between renames leaves a new sidecar beside an old chain.
 

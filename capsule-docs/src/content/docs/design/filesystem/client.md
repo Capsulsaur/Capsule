@@ -47,7 +47,7 @@ L5. `cache/` is derived and never a source of truth.
 
 L6. The index is migrated forward in place, never dropped, because a rebuild cannot recover what was never written to a sidecar ([](/design/versioning/#client-catalog-migration)).
 
-L7. One process at a time opens a library, held by its lock file.
+L7 (planned #1638). One process at a time opens a library, held by its lock file. Today two openers can race on an empty lock file.
 
 L8. A label record is plaintext on disk like a sidecar and sealed under the album's key whenever it leaves the device.
 

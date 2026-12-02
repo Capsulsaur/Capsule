@@ -49,14 +49,14 @@ built by whoever wrote its page, and no check proves it: attacking those marks i
 | Media | 20 | 40 |
 | Intelligence & Alerts | 27 | 65 |
 | API & Networking | 57 | 23 |
-| Identity | 86 | 65 |
-| Transfer & Sync | 176 | 114 |
-| Sharing | 48 | 14 |
+| Identity | 81 | 70 |
+| Transfer & Sync | 174 | 116 |
+| Sharing | 42 | 20 |
 | Federation | 60 | 7 |
-| Local Storage | 34 | 27 |
+| Local Storage | 33 | 28 |
 | Import & Export | 40 | 58 |
-| Organization & Recovery | 95 | 176 |
-| Server Storage | 90 | 36 |
+| Organization & Recovery | 91 | 180 |
+| Server Storage | 85 | 41 |
 | Server Access | 48 | 26 |
 | Moderation | 18 | 9 |
 | Server Runtime | 0 | 7 |
