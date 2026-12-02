@@ -259,7 +259,7 @@ R11 (planned #1366, #1367). A lock per address orders the sweep and the commit, 
 
 :::rules[Mitigation]{complete}
 
-R12 (planned #1534). A far-future `ts` wins nothing (T4). How writes are then ordered is not decided: chain position needs a convergence argument first ([](/design/metadata/merge/#register-order)).
+R12 (planned #1534). A far-future `ts` wins nothing (T4). Writes are ordered by their position in signed history instead ([](/design/metadata/merge/#register-order)).
 
 :::
 

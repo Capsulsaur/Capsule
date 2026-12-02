@@ -813,12 +813,12 @@ makes the argument and says where it does not hold yet.
 
 L1. Tags are OR-sets, and each add has an id of its own ([](/design/metadata/merge/#add-ids)).
 
-L2 (planned #1534). Every field typed `Lww` ([](#lww)) is a last-writer-wins register. Which of two writes is the last is
-not decided ([](/design/metadata/merge/#register-order)). Today it is the one with the later `ts`, and the larger device
-id on a tie.
+L2 (planned #1534). Every field typed `Lww` ([](#lww)) is a last-writer-wins register, and the last write is the one
+furthest along the asset's signed history ([](/design/metadata/merge/#register-order)). Today it is the one with the
+later `ts`, and the larger device id on a tie.
 
-L3 (planned #1534). A writer extends an asset's chain only at its head, and a write made against an old head is re-signed on
-the new one before it is accepted. The server refuses the stale write; no client re-signs it yet.
+L3 (planned #1534). A writer extends an asset's chain only at its head, and a write made against an old head is merged and
+re-signed on the new one before it is accepted. The server refuses the stale write; no client re-signs it yet.
 
 L4 (planned #1534). A register's `ts` and `by` record who wrote it and when they said they did, and are audit-only: no merge
 compares them. Today the merge does.

@@ -165,11 +165,13 @@ G3. A key accepts only a signature whose classical half is the algorithm the key
 
 G4. A hybrid public key is `classical || ml_dsa_65`. The last 1,952 bytes are ML-DSA-65, and the rest is Ed25519 if it has 32 bytes and P-256 in compressed SEC1 form if it has 33. No other length decodes. A third classical algorithm needs a new `crypto_suite_id` with an explicit tag, never a third length.
 
-G5 (planned #1507). Every signed object states its kind and version in what is signed, so no signature can be read as another object's. Today a few objects carry a context prefix, and most are distinguished only by their fields.
+G5 (planned #1589). A P-256 half verifies only in its low-S form, and every signer converts the element's output to it before it leaves Capsule's code. Without this rule anyone could turn one valid signature into a second, and a record whose hash covers its signatures would get two identities.
+
+G6 (planned #1507). Every signed object states its kind and version in what is signed, so no signature can be read as another object's. Today a few objects carry a context prefix, and most are distinguished only by their fields.
 
 :::
 
-Details a reviewer will ask for. ML-DSA-65 is the deterministic variant with an empty context. Ed25519 verification is the standard one, not the strict one that also refuses small-order keys. A P-256 half is DER-encoded ECDSA over SHA-256, and both low-S and high-S forms are accepted. **A hybrid signature is therefore not unique**: anyone can turn a P-256 half into a second one that also verifies. Nothing may use signature bytes as an identity, and the one place that hashes them is discussed in [](/design/cryptography/provenance/#what-an-attacker-with-all-current-keys-still-cannot-do).
+Details a reviewer will ask for. ML-DSA-65 is the deterministic variant with an empty context. Ed25519 verification is the standard one, not the strict one that also refuses small-order keys. A P-256 half is DER-encoded ECDSA over SHA-256. **Today both low-S and high-S forms are accepted**, so a P-256 signature is not unique until G5 is built: anyone can turn one into a second that also verifies. The one place that hashes signature bytes is discussed in [](/design/cryptography/provenance/#what-an-attacker-with-all-current-keys-still-cannot-do).
 
 The MLS leaf key is Ed25519 because the ciphersuite fixes it ([](/design/cryptography/mls/#identity-binding)).
 

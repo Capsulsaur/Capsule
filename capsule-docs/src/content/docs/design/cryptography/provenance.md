@@ -122,7 +122,7 @@ A3. It cannot remove a record, because the successors carry its hash.
 
 Against a first-time reader only the first half of A2 stands ([](#threat)).
 
-One weakness is not closed. A record's hash covers its signatures, and a signature by a P-256 device is not unique: whoever relays it can produce a second one that also verifies ([](/design/cryptography/primitives/#signature-scheme)). The result is the same statement with another hash. A server could give different devices different heads this way and make their next records conflict. It cannot change what any record says.
+One weakness is not closed until [](/design/cryptography/primitives/#g5) is built. A record's hash covers its signatures, and a signature by a P-256 device is not unique today: whoever relays it can produce a second one that also verifies ([](/design/cryptography/primitives/#signature-scheme)). The result is the same statement with another hash. A server could give different devices different heads this way and make their next records conflict. It cannot change what any record says.
 
 ### Legacy Inherited-Device Records
 

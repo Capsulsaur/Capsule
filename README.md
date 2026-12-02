@@ -44,12 +44,12 @@ built by whoever wrote its page, and no check proves it: attacking those marks i
 
 | Part | Rules built | Rules planned |
 | --- | ---: | ---: |
-| Cryptography | 160 | 135 |
-| Metadata | 51 | 57 |
+| Cryptography | 160 | 137 |
+| Metadata | 50 | 63 |
 | Media | 20 | 40 |
 | Intelligence & Alerts | 27 | 65 |
 | API & Networking | 56 | 24 |
-| Identity | 86 | 52 |
+| Identity | 86 | 65 |
 | Transfer & Sync | 201 | 89 |
 | Sharing | 49 | 13 |
 | Federation | 60 | 7 |
