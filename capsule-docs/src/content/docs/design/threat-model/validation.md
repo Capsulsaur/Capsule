@@ -177,9 +177,9 @@ C2 (planned #1533). No client check compares a self-asserted time with a device'
 `verify_asset` and `verify_derivative` both compare one with `added_at`. That proves nothing, since the signer picks the
 time, and it refuses an honest record from a device whose clock runs behind.
 
-C3. A structure whose `sidecar_schema` is above the client's maximum, or whose `protocol_version` is above the one it
+C3 (planned #1634). A structure whose `sidecar_schema` is above the client's maximum, or whose `protocol_version` is above the one it
 implements, is kept verbatim and never applied or written. The same holds for a newer asset-manifest schema, which is
-shown as needing an update. An older or malformed one is refused.
+shown as needing an update. An older or malformed one is refused. Today the schema halves hold, and the protocol date is read only from the unsigned feed entry, which refuses the whole page.
 
 C4. An unknown closed-enum value is refused, and the bytes are kept without the value being applied.
 
@@ -265,7 +265,7 @@ H1. The accepted window is on every response, refusals included, and is compared
 H2. A new `X-Capsule-*` header is declared on the operations that read or send it, so the OpenAPI document is the
 census. Besides the six above it declares `Offset`, `Committed`, `Content-Length`, `Upload-Status`, `Upload-Error`,
 `Checksum` (required on a chunk), `Session-Expires-In`, `Session-Idle-Expires-In`, `Advice`, `Identity-Key` (required
-on a directory publish) and `Request-Signature` (federation).
+on a directory publish) and `Request-Signature` (federation). The SDK also reads `X-Capsule-Error-Code`, which no server sends; it should go.
 
 :::
 

@@ -54,11 +54,11 @@ remove of the first removes the second.
 
 :::rules[Add ids]{complete}
 
-O1. A device's counter rises by one per add, per asset and per set, and never repeats once it has reached a written
+O1 (planned #1595). A device's counter rises by one per add, per asset and per set, and never repeats once it has reached a written
 sidecar.
 
-O2. After a restart the counter starts one past the highest the device's own signed sidecars show, removed adds
-included. It starts at zero only when none bears the device id, which in practice means a new device id.
+O2 (planned #1595). After a restart the counter starts one past the highest the device's own signed sidecars show, removed adds
+included. It starts at zero only when none bears the device id, which in practice means a new device id. Today a sidecar that does not read is skipped, which can lower the start and repeat a counter.
 
 O3 (planned #1606). A remove names an add id the receiver has observed. One that does not is refused, and is not a no-op.
 The operation refuses it; merging another replica's set takes the union of its removes without that check.

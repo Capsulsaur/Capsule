@@ -75,7 +75,7 @@ HKDF-SHA512 keeps a 256-bit margin against Grover's search. The danger in a key 
 
 D1. Every derivation names its purpose in an `info` label that ends in a version. A label is used for one purpose.
 
-D2. A derivation that keys an AEAD has a salt unique to what it seals: the object's id, and the fresh nonce of that seal where there is one.
+D2. A derivation that keys an AEAD has a salt unique to what it seals: the object's id, and for a key derived from an AMK also the fresh nonce of that seal. Master-key and share-record keys salt only the id and seal under a random nonce ([](/design/core/crypto/envelopes/#r2)).
 
 D3. The master key never keys an AEAD directly. Each kind of secret it seals has its own subkey. The kind and the id of the owner, device, album or link are also the associated data, so a seal opens only as its own kind and for its own id.
 

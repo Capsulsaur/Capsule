@@ -63,7 +63,7 @@ W5. A create is refused if the asset is already known, and any other action must
 
 W6. Both signatures cover the suite, the protocol version and the previous record's hash, so none can be changed or downgraded afterwards.
 
-W7. A manifest's `timestamp` never orders and never authorizes. Time-based policy uses the server's time of receipt. The server's drift bound on it is a sanity check ([](/design/threat-model/schema-rules/#timestamp-grammar)).
+W7. A manifest's `timestamp` never orders and never authorizes. Time-based policy uses the server's time of receipt, except a retention deadline, which the deleting device signs and [](/design/authorization/#d4) bounds. The server's drift bound on it is a sanity check ([](/design/threat-model/schema-rules/#timestamp-grammar)).
 
 W8. How a key is delivered has no effect on authorization. A wrapped asset is authorized by its adopter's signatures, and `key_mode` and `wrapped_file_key` are signed.
 
@@ -105,7 +105,9 @@ They do not offer the same thing. The ledger's "chain verifies" checks the admin
 
 :::rules[Authority]{complete}
 
-A1. An authority that cannot verify its own attestations makes every manifest a terminal reject. A ledger that was altered, forged or rewound is not loaded.
+A1. An authority that cannot verify its own attestations makes every manifest a terminal reject. A ledger whose entries were altered is not loaded.
+
+A4 (planned #1444). A ledger that was rewound to an earlier valid state, or signed again under another admin key, is not loaded either. Today both load, because the admin key travels inside the ledger.
 
 A2. The ceiling never falls.
 

@@ -56,7 +56,7 @@ The server's order is [](/design/transfer/upload/#finalization-and-integrity): n
 
 :::rules[Debris]{complete}
 
-S1. On opening, at most once per interval, a client removes `.tmp` files under `media/` older than an age floor, so it never races a write in flight, and logs each removal.
+S1. On opening, at most once per interval, a client removes `.tmp` files under `media/` older than an age floor, so it never races a write in flight. It does not log each removal yet.
 
 :::
 
