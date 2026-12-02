@@ -1,9 +1,10 @@
 # ADR-0045 — Sponsored accounts hand over keys only over an authenticated channel
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-01
 - **Supersedes:** —
 - **Superseded by:** —
+- **Contract:** [Sponsored accounts](../capsule-docs/src/content/docs/design/protocol/identity/sponsored-accounts.md)
 - **Issues:** #1538, #1386
 
 ## Context
