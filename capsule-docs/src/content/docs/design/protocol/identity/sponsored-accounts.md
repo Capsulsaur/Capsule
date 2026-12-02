@@ -10,9 +10,10 @@ A **sponsor**, a registered account, would provision an account for a **sponsore
 
 ## Four Flaws and Their Design
 
-An earlier design had four flaws, each needing cryptography rather than wording. The answers below are proposed in
-[ADR-0045](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0045-sponsored-accounts-hand-over-keys-only-over-an-authenticated-channel.md)
-and wait for the owner's acceptance. Nothing here may be built before that, and the page stays a draft until then.
+An earlier design had four flaws, each needing cryptography rather than wording. The answers below were accepted in
+[ADR-0045](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0045-sponsored-accounts-hand-over-keys-only-over-an-authenticated-channel.md).
+The page stays a draft while the default limits and the loss of a sponsor's master key are open, and nothing is built
+before the enrollment channel's key agreement and device revocation exist.
 
 **1. The claim carried the key.** A claim was a code plus the account's key encryption key (KEK) sealed under a second
 secret in the same claim, so whoever copied it held the account forever. Now a claim carries no key at all. It is an
@@ -218,4 +219,4 @@ Nothing is tested, because nothing is built.
 
 ## Gaps
 
-[#1386](https://github.com/Capsulsaurus/Capsule/issues/1386) covers the whole page. The default sponsoree limit and quota cap are open, and so is K5's question. The design for the four flaws waits for acceptance ([#1538](https://github.com/Capsulsaurus/Capsule/issues/1538)).
+[#1386](https://github.com/Capsulsaurus/Capsule/issues/1386) covers the whole page. The default sponsoree limit and quota cap are open, and so is K5's question. The design for the four flaws is accepted; its rules are planned under [#1538](https://github.com/Capsulsaurus/Capsule/issues/1538).
