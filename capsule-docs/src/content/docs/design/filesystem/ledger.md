@@ -133,9 +133,9 @@ Rebuilt rows keep the numbers their entries carry, so clients' cursors stay vali
 
 E1. A rebuild that cannot prove the sequence numbers the unplaced rows above every number in use and increments the owner's epoch.
 
-E2. A cursor from an older epoch is refused `error.sync.cursor_stale`. The client drops its cursors, resyncs from zero, discards nothing, and follows only to an epoch above the one it persisted ([](/design/sync/#cursor-authenticity-and-anti-rewind)).
+E2 (planned #1604). A cursor from an older epoch is refused `error.sync.cursor_stale`. The client drops its cursors, resyncs from zero, discards nothing, and follows only to an epoch above the one it persisted ([](/design/sync/#cursor-authenticity-and-anti-rewind)). The FFI path keeps no epoch.
 
-E3. After an epoch change a client re-announces the signed manifests it holds whose assets the feed omits or lists behind its own head. Manifests only, no bytes.
+E3 (planned #1604). After an epoch change a client re-announces the signed manifests it holds whose assets the feed omits or lists behind its own head. Manifests only, no bytes. Only the CLI re-announces.
 
 E4. The server verifies a re-announced manifest with the write authority an upload's envelope passes, except the clock-drift check: the caller signed it, may write to its album, and its device is listed and unrevoked in the directory version in force now. It can restore only what its owner's devices signed.
 

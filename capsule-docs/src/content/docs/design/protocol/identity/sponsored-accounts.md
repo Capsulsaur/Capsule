@@ -8,16 +8,88 @@ governs: none # nothing is built
 
 A **sponsor**, a registered account, would provision an account for a **sponsoree**, such as a child, and be able to open its keys. Nothing here is built ([#1386](https://github.com/Capsulsaurus/Capsule/issues/1386)). It does not depend on any other deferred feature.
 
-## Blocking Flaws
+## Four Flaws and Their Design
 
-Nothing on this page may be built until these four are resolved. Each needs a cryptographic design and not a change of wording.
+An earlier design had four flaws, each needing cryptography rather than wording. The answers below are proposed in
+[ADR-0045](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0045-sponsored-accounts-hand-over-keys-only-over-an-authenticated-channel.md)
+and wait for the owner's acceptance. Nothing here may be built before that, and the page stays a draft until then.
 
-1. **The claim carries the key.** Whoever copies a claim holds the account's key encryption key (KEK) even after the claim is redeemed, expired or revoked. The KEK must travel over an authenticated key agreement between devices. A suspected exposure or a reissue must rotate the KEK, the identity key and every album epoch.
-2. **Graduation does not bind the new identity.** Neither the release nor its timeout names the new identity key, so whoever holds the old one can complete it. The start must commit to the new identity key, recovery key and device under a key the sponsor never held, and the release must sign that commitment. An account with only software keys has no such key and needs an answer.
-3. **Suspend, resume and close have no signed form.** A server could forge a close and purge. Purging must rest on a signed object that cannot be replayed.
-4. **Joined albums.** The sponsor also holds their keys. Graduation must remove the old leaves and rotate every joined album, or promise less.
+**1. The claim carried the key.** A claim was a code plus the account's key encryption key (KEK) sealed under a second
+secret in the same claim, so whoever copied it held the account forever. Now a claim carries no key at all. It is an
+introduction: the server's origin, the account id, a single-use code and a fingerprint of the sponsor's identity key. The
+KEK crosses only the device enrollment channel between one of the sponsor's devices and the new device, after both
+people have compared the safety code ([](/design/cryptography/devices/#enrollment-and-safety-codes)). A copied claim
+yields an enrollment attempt that the sponsor's device sees and refuses.
 
-The KEK also seals several secrets directly. Each needs a key of its own purpose, as for the master key.
+**2. Graduation did not bind the new identity.** Anyone holding the old identity key could complete a takeover, and an
+account with only software keys had no key the sponsor never held. Now the request names the new identity, the new
+recovery key and the requesting device, and is signed by the new identity key and by a device key that hardware holds,
+which the KEK never wrapped. The sponsor's release signs the hash of that request. Without hardware, graduation needs the
+release, because no key would prove the request came from the sponsoree.
+
+**3. Lifecycle changes were not signed.** A server could forge a close and purge. Now every grant, change, suspend,
+resume, close and revocation is a numbered record signed by the sponsor's identity key and chained to the previous one,
+and the server purges only on a signed close whose window has passed.
+
+**4. Joined albums.** The sponsor holds the keys of albums that other people shared with the sponsoree. Graduation cannot
+take back what the sponsor could already read, so the design promises less: it replaces the sponsoree's devices in each
+of those albums, which opens a new epoch the sponsor cannot read, and says plainly that earlier epochs stay readable.
+
+:::rules[Hand-over]{complete planned="#1538"}
+
+F1. A claim holds no key material. Its code is single-use, expires after 7 days, and is stored on the server only as a
+hash.
+
+F2. The KEK reaches the sponsoree's first device only over the enrollment channel ([](/design/cryptography/devices/#e4)),
+after the safety code matches on both devices, and only from a device of the sponsor.
+
+F3. Reissuing a claim revokes the old code. Because no claim carried the KEK, it does not rotate the KEK, unless the
+sponsor reports that an enrollment channel was compromised, in which case the KEK, the identity key and every album epoch
+rotate.
+
+:::
+
+:::rules[Graduation]{complete planned="#1538"}
+
+F4. A graduation request names the account, the sponsorship, the new identity key, the new recovery key, the requesting
+device and a fresh nonce. It is signed by the new identity key and by that device's key.
+
+F5. A request is valid without the sponsor's release only if the requesting device's signing key is held by hardware
+and was never wrapped under the KEK, and the directory says so.
+
+F6. The release signs the hash of one request. The server swaps the account's anchor only for a request together with its
+release, or for a request whose 30-day notice has passed without a signed refusal.
+
+F7. One request is pending at a time. A new request cancels the pending one and restarts the notice, and every device of
+both accounts is told.
+
+:::
+
+:::rules[Signed lifecycle]{complete planned="#1538"}
+
+F8. The grant, every permission change, suspend, resume, close and revocation is a sponsorship record: its kind, the
+sponsorship id, a number one above the previous record's, that record's hash and its content, signed by the sponsor's
+identity key.
+
+F9. The server applies a record only if it follows the current one, so none can be replayed, reordered or dropped
+without the break showing.
+
+F10. Data is purged only after a signed close, and only once its 30-day window has passed, measured from the server's
+receipt and announced to every device of both accounts.
+
+:::
+
+:::rules[Albums at graduation]{complete planned="#1538"}
+
+F11. Graduation replaces the sponsoree's devices in every album it has joined, which opens a new epoch there, and shows
+which albums have not yet committed the change.
+
+F12. What the sponsor could read before graduation stays readable to it, and the sponsoree is told so before
+graduating.
+
+F13. The KEK never seals a secret directly. Each secret it protects is sealed under a subkey derived for that purpose.
+
+:::
 
 ## Threat
 
@@ -28,7 +100,7 @@ A compromised sponsor holds the KEK of every sponsoree. It can impersonate their
 | Threat                                               | Bound                                                                             |
 | ---------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Coercive sponsor                                     | Cannot hide the sponsorship or disable export, delete or graduation requests      |
-| Intercepted claim                                    | Unbounded: flaw 1                                                                 |
+| Intercepted claim                                    | Yields no key; the enrollment it starts is refused on the sponsor's device        |
 | Server forges a grant, or drops the sponsorship mark | Both are signed, and the directory has a version floor                            |
 | Sponsor compromise                                   | Limited to its own sponsorees                                                     |
 | Unseen reader in a shared album                      | The directory says so before an invite, and an album may refuse sponsored members |
@@ -56,7 +128,7 @@ stateDiagram-v2
 
 I1. A sponsor is a registered account with a confirmed recovery secret. A sponsoree cannot sponsor. A registered account never becomes sponsored. An account has at most one sponsor, with no transfer.
 
-I2. The server never holds the sponsoree's keys in the clear and cannot create a sponsorship. A grant and a release are signed by the sponsor's identity key. What else must be signed is flaw 3.
+I2. The server never holds the sponsoree's keys in the clear and cannot create a sponsorship. A grant and a release are signed by the sponsor's identity key. Every other change to the sponsorship is a signed record too (F8).
 
 I3. Sponsorship is never hidden. The sponsoree always sees the sponsor and the permissions, and the directory carries the sponsorship under its signature, so an album owner sees it before inviting.
 
@@ -92,11 +164,11 @@ The sponsor proves a fresh credential ([](/design/authorization/#freshness-gated
 
 ### Hand Over
 
-A claim is a QR code or file with the server's origin, the sponsoree's id, a single-use 128-bit code and the KEK sealed under a second 128-bit secret in the same claim. The server holds only a hash of the code. A claim expires after 7 days and can be reissued. Whoever redeems it first holds the account, which is flaw 1.
+A claim is a QR code or file with the server's origin, the sponsoree's id, a single-use 128-bit code and a fingerprint of the sponsor's identity key, and nothing else (F1). The KEK follows over the enrollment channel (F2).
 
 ### First Device
 
-1. The device redeems the code, opens the KEK, and sets a password or links an identity provider.
+1. The device redeems the code, receives the KEK from a sponsor device over the enrollment channel once both have confirmed the safety code, and sets a password or links an identity provider.
 2. It shows the sponsor's safety number and what the sponsor can decrypt, and requires acceptance.
 3. It draws the identity and device keys, seals them under the KEK and pins the anchor with a proof of possession ([](/design/authentication/#the-identity-anchor)).
 4. It publishes the directory with the sponsorship, creates the default album and stores its escrow.
@@ -105,14 +177,14 @@ Later devices use [](/design/device-enrollment/#cross-device-add), with the KEK 
 
 ### Graduation
 
-1. The sponsoree starts on an enrolled device, which draws a master key and a recovery secret and completes the type-back.
-2. The sponsor answers with a signed release or a signed refusal. It may delay graduation and not refuse it. No answer within 30 days, or closing, is consent.
-3. The device draws a new identity key, because the sponsor held the old one. The server accepts the change only with the release or its timeout, and peers show it as a first contact.
+1. The sponsoree starts on an enrolled device, which draws a master key, a recovery secret and a new identity key, completes the type-back, and sends the signed request of F4.
+2. The sponsor answers with a signed release of that request or a signed refusal, which delays graduation and cannot end it. No answer within 30 days, or closing, is consent, where F5 allows it.
+3. The server accepts the new identity key only as F6 allows, because the sponsor held the old one, and peers show it as a first contact.
 4. Every device enrolls again with new keys, and the new directory drops the sponsorship and pins the recovery key.
 5. The device re-keys every owned album and escrows under the master key.
 6. The server moves the charge to the account's own quota atomically, or refuses.
 
-Afterwards the former sponsor still reads what it already fetched, permanently, and opens old-epoch blobs it obtains later. It cannot open what is sealed after the re-key in owned albums, nor sign as the account. Joined albums are flaw 4.
+Afterwards the former sponsor still reads what it already fetched, permanently, and opens old-epoch blobs it obtains later. It cannot open what is sealed after the re-key in owned albums, nor sign as the account. Joined albums are F11 and F12.
 
 ## Permissions
 
@@ -146,4 +218,4 @@ Nothing is tested, because nothing is built.
 
 ## Gaps
 
-[#1386](https://github.com/Capsulsaurus/Capsule/issues/1386) covers the whole page. The default sponsoree limit and quota cap are open, and so is K5's question. The four flaws come first.
+[#1386](https://github.com/Capsulsaurus/Capsule/issues/1386) covers the whole page. The default sponsoree limit and quota cap are open, and so is K5's question. The design for the four flaws waits for acceptance ([#1538](https://github.com/Capsulsaurus/Capsule/issues/1538)).

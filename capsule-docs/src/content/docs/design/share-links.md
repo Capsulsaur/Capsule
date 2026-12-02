@@ -88,7 +88,7 @@ S8 (planned #1372). A serving hold on an asset applies to the share path, which 
 
 S9 (planned #1610). Only the album's home server serves a link. Another server answers with a structured pointer to the home server, never with a redirect, which could be abused, and never with content.
 
-S10. A suspended or over-quota account cannot issue links, and an opaque id already held cannot be issued again by anyone. Reissuing would let a person who has the address take the link over.
+S10. A suspended account, or one past its grace period, cannot issue links, and an opaque id already held cannot be issued again by anyone. Reissuing would let a person who has the address take the link over.
 
 :::
 

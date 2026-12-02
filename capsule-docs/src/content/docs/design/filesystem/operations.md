@@ -29,7 +29,7 @@ S2. Each state port has exactly two adapters, PostgreSQL and in-memory, held to 
 
 S3. Each expiring port keeps its own typed table, and a read treats a row at or past its expiry as absent, so deleting expired rows is housekeeping and never correctness. No generic expiry or compare-and-set layer is introduced.
 
-S4. There is no degraded mode. Sessions, revocation and every security budget fail closed, so an unreachable database is an outage: logged at `ERROR` and answered `503` with `Retry-After`, never a guess.
+S4 (planned #1639). There is no degraded mode. Sessions, revocation and every security budget fail closed, so an unreachable database is an outage: logged at `ERROR` and answered `503` with `Retry-After`, never a guess. Today the upload routes do; most others answer `500` without it.
 
 :::
 
@@ -41,9 +41,9 @@ The server's clock is the trusted one. It stamps receipts and ledger entries and
 
 :::rules[Clock]{complete}
 
-CK1. No deadline crosses the wire as an instant; each is a duration judged on the server's clock. The host keeps that clock synchronized ([](/guides/self-hosting/#clock)).
+CK1 (planned #1639). No deadline crosses the wire as an instant; each is a duration judged on the server's clock. The host keeps that clock synchronized ([](/guides/self-hosting/#clock)). Today problem bodies, share issuing and enrollment replies carry instants.
 
-CK2. Receipts and ledger entries keep the clock's value. The server never invents a time to keep them monotonic, and durations it measures itself use the monotonic clock.
+CK2. Receipts and ledger entries keep the clock's value. The server never invents a time to keep them monotonic, and durations it measures within one process use the monotonic clock. The collector's grace window is measured on the wall clock against a stored mark.
 
 CK3 (planned #1480). At boot, a clock more than five minutes behind the newest recorded receipt or entry refuses to start, naming both instants.
 

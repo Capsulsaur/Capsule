@@ -111,7 +111,7 @@ sequenceDiagram
 
 :::rules[Finding each other]{complete}
 
-C1. Issuing a code requires a fresh credential ([](/design/authorization/#f1)). A session token alone does not suffice. The initiating client also asks for local authorization.
+C1 (planned #1582). Issuing a code requires a fresh credential ([](/design/authorization/#f1)). A session token alone does not suffice. The initiating client also asks for local authorization.
 
 C2. A code is single-use, expires after 10 minutes and has two spellings that burn together: a QR form with 122 random bits, and an 8-digit fallback that a person can type. An expired code is indistinguishable from one that never existed.
 
@@ -131,13 +131,13 @@ C7 (planned #1542). A mailbox holds at most 16 payloads, so a leaked handle cann
 
 :::rules[Admitting the device]{complete}
 
-A1. B commits to its keys before A reveals its own, and A checks what B reveals against the commitment. Each side draws a fresh nonce once per ceremony, and both the commitment and the code cover it.
+A1 (planned #1582). B commits to its keys before A reveals its own, and A checks what B reveals against the commitment. Each side draws a fresh nonce once per ceremony, and both the commitment and the code cover it.
 
-A2. Both devices derive the safety code from what they received. The user confirms on both devices that the codes match and that the device is the one meant. A mismatch aborts before anything is signed.
+A2 (planned #1582). Both devices derive the safety code from what they received. The user confirms on both devices that the codes match and that the device is the one meant. A mismatch aborts before anything is signed.
 
-A3. A admits B only by cross-signing B's public keys into the next directory version under the identity key, and then publishes it. An entry whose id or signing key is already listed, or that is revoked, is refused. The entry is dated by A's clock and not by a claim of B's.
+A3 (planned #1582). A admits B only by cross-signing B's public keys into the next directory version under the identity key, and then publishes it. An entry whose id or signing key is already listed, or that is revoked, is refused. The entry is dated by A's clock and not by a claim of B's.
 
-A4. B verifies the directory it receives under the identity key that the safety code covered.
+A4 (planned #1582). B verifies the directory it receives under the identity key that the safety code covered.
 
 A5 (planned #1514). A wraps the master key under a channel key that both devices agree through ephemeral X25519, and B unwraps it.
 

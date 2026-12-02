@@ -26,7 +26,7 @@ Each asset has four rungs: the **LQIP** inside its metadata, the **thumbnail**, 
 
 T1. Anything above the eager scope is fetched only when a surface needs it, and an original only on explicit demand: a full-fidelity view, an export, a share.
 
-T2. The cache is looked up by content hash before any request, so a representation shared between assets is fetched once.
+T2 (planned #1387). The cache is looked up by content hash before any request, so a representation shared between assets is fetched once. Today only an unwired planner checks the cache.
 
 :::
 
@@ -113,13 +113,13 @@ A blob is fetched in bounded `Range` windows. Its address is its content, so two
 
 :::rules[Fetching a blob]{complete}
 
-V1. Every streamed fetch asks for bounded windows, at most 16 MiB and smaller on an adverse link. No path asks for an open-ended range into memory.
+V1 (planned #1378). Every streamed fetch asks for bounded windows, at most 16 MiB and smaller on an adverse link. No path asks for an open-ended range into memory. Today `open_representation` and the CLI restore's metadata fetch read whole into memory.
 
 V2 (planned #1459). Each response body streams through a fixed buffer into its destination, so a dropped connection costs at most the unwritten part of one window. Today each window is read whole into memory first.
 
 V3 (planned #1378). Bulk callers (federation, previews, peering) stream too, rather than buffering a whole blob.
 
-V4. A file download is written to a partial beside its destination, synced per window, and resumes from the partial's length, never from a separate counter that could run ahead of it. It appears under its final name only by rename after its address verifies.
+V4 (planned #1632). A file download is written to a partial beside its destination, synced per window, and resumes from the partial's length, never from a separate counter that could run ahead of it. It appears under its final name only by rename after its address verifies. The FFI download writes straight into the destination.
 
 V5 (planned #1594). Every production file download uses that resumable path. Today only restore resumes across a restart, through its own part file; the FFI's download restarts.
 
@@ -131,7 +131,7 @@ V8 (planned #1508). A mismatch is retried once from the same server, then classi
 
 V9 (planned #1357). A blob that will not open is classified as corrupt, unsupported, key not held, wrong key or sealed bad at source, each with its own action. A fetch never reports one undifferentiated failure.
 
-V10. A derivative that fails authentication is discarded and the open degrades, so the client regenerates it from the original ([](/design/thumbnails/)).
+V10 (planned #1429). A derivative that fails authentication is discarded and the open degrades, so the client regenerates it from the original ([](/design/thumbnails/)). Today the blob is dropped and nothing regenerates it.
 
 V11. Plaintext lands under its final name only after the whole blob verified.
 

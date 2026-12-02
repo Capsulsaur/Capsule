@@ -75,6 +75,8 @@ I3 (planned #1581). Contacts compare identity keys by safety numbers. The enroll
 
 I4 (planned #1584). A global account reset is an identity-signed revocation certificate at a well-known location. It is irreversible and the last resort when the recovery secret is lost too.
 
+I5 (planned #1591). The identity key signs the device directory, identity and recovery-key changes, the revoke-all proof, the registration proof and an account revocation certificate, and nothing else. Every everyday write, a sidecar, an album, stack or group document, is signed by the device that made it ([](/design/cryptography/devices/)). A routine edit then needs no root key in memory, says which device made it, and is bounded by that device's revocation. Today the identity key signs sidecars and documents too.
+
 :::
 
 ## Registered accounts
@@ -91,7 +93,7 @@ R2 (planned #1514). A new device obtains it by enrollment ([](/design/device-enr
 
 R3. The sealed identity is stored beside the escrow. There is one per account, replaced atomically and independent of the escrow, so a new recovery secret leaves it alone.
 
-R4. Each album's escrow holds every epoch's AMK, the album's signing seeds and its authority. It is stored again before any asset of a new album or epoch is uploaded ([](/design/backup-recovery/#album-key-escrow)).
+R4 (planned #1632). Each album's escrow holds every epoch's AMK, the album's signing seeds and its authority. It is stored again before any asset of a new album or epoch is uploaded ([](/design/backup-recovery/#album-key-escrow)). The CLI does; the SDK and FFI uploads do not.
 
 R5. Neither the sealed identity nor the album escrows is a second root: only the master key opens them.
 

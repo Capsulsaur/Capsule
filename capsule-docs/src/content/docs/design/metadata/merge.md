@@ -54,11 +54,11 @@ remove of the first removes the second.
 
 :::rules[Add ids]{complete}
 
-O1. A device's counter rises by one per add, per asset and per set, and never repeats once it has reached a written
+O1 (planned #1595). A device's counter rises by one per add, per asset and per set, and never repeats once it has reached a written
 sidecar.
 
-O2. After a restart the counter starts one past the highest the device's own signed sidecars show, removed adds
-included. It starts at zero only when none bears the device id, which in practice means a new device id.
+O2 (planned #1595). After a restart the counter starts one past the highest the device's own signed sidecars show, removed adds
+included. It starts at zero only when none bears the device id, which in practice means a new device id. Today a sidecar that does not read is skipped, which can lower the start and repeat a counter.
 
 O3 (planned #1606). A remove names an add id the receiver has observed. One that does not is refused, and is not a no-op.
 The operation refuses it; merging another replica's set takes the union of its removes without that check.
@@ -71,30 +71,69 @@ The operation refuses it; merging another replica's set takes the union of its r
 
 ## Register order
 
-Every register needs an answer to one question: of two writes, which is later? Two answers are on the table, and
-neither is settled.
+Every register needs an answer to one question: of two writes, which is later? A clock cannot answer it, because a
+device chooses its own clock. The answer is the write's **position in signed history**: how many accepted writes came
+before it, which every reader can check and no device can choose ([ADR-0043](https://github.com/Capsulsaurus/Capsule/blob/master/adr/0043-concurrent-edits-are-ordered-by-their-place-in-signed-history.md)).
 
-- **By the writer's clock** (`ts`, then device id), which is what the code does. It is a total order that every device
-  computes alike from the two writes alone, so it converges whatever order they arrive in. It also lets a device whose
-  clock reads 2099 win every later edit, with nothing anyone can do about it ([](/design/threat-model/risks/#r12)).
-- **By position on the asset's provenance chain**, which no device controls and no clock enters. But a position belongs
-  to a write that was accepted, and a write made offline has none until it is re-signed on the current head. Whether
-  the result is still independent of arrival order, and what a merge of two replicas that never met a server does, has
-  not been argued.
+An asset already has such a history, its provenance chain. Album, stack and group documents get one of their own: each
+version names the version it replaces. A write's **stamp** is then three values, compared in order: its depth in that
+history, the writing device's id, and the hash of the value. The second and third only matter between two writes at one
+depth, which can happen only before a server has seen both, or between two devices that sync by peering alone.
 
-The owner has not chosen, and a merge rule should not be invented in passing. Until there is an argument for convergence,
-L2 to L4 of [](/design/metadata/#collaborative-metadata) stay planned and the code's order is what holds.
+```mermaid title="Two offline edits of one caption"
+sequenceDiagram
+  participant A as Device A
+  participant S as Server
+  participant B as Device B
+  Note over A,B: both hold the chain at depth 7
+  A->>S: caption "Lake", stamp (8, A, …)
+  S-->>A: accepted, depth 8
+  B->>S: caption "Pond", stamp (8, B, …)
+  S-->>B: refused, the head is now 8
+  B->>B: merge, re-sign at depth 9
+  B->>S: caption "Pond", stamp (9, B, …)
+  S-->>B: accepted. Every device shows "Pond", and "Lake" is in the log
+```
 
-:::rules[Registers, whatever the order]{complete}
+**Why this converges.** Stamps are totally ordered and unique per value. A register's state is the highest stamp it has
+seen and the sixteen highest of the rest. Both are functions of the set of writes seen, not of the order they arrived in,
+so merging is commutative, associative and idempotent, with or without a server. A server only makes depths unique on
+one history.
 
-R1 (planned #1534). No merge depends on a self-asserted time: a far-future `ts` wins nothing.
+**What it means for people.** Between two edits made apart, the one accepted last wins: the device that syncs later
+re-signs on top. A clock that is wrong changes nothing, and a stamp cannot jump ahead, because its depth is checked
+against the history that carries it.
 
-R2. The value a concurrent caption edit displaces is kept in the `superseded` log of the caption, at most 16 of them,
-so a client can offer it back.
+:::rules[Register order]{complete planned="#1534"}
 
-R3 (planned #1503). A rating keeps no such log, in the schema or on the wire.
+R1. A register write's stamp is its depth in the history that carries it, then its device id, then the SHA-256 of its
+canonical value. The higher stamp wins. `ts` is recorded for display and audit and orders nothing.
 
-R4. A write whose time does not parse changes nothing.
+R2. An asset register's depth is the provenance depth of the manifest that seals it. A document register's depth is the
+version number of the document that carries it.
+
+R3. Each album, stack and group document version names the hash of the version it replaces and its version number. A
+server accepts a version only if it names the current one, as for an asset chain.
+
+R4. A reader refuses a write whose depth is greater than that of the record or version that carries it, and quarantines
+the carrier ([](/design/threat-model/scenarios/#quarantine-surfaces)).
+
+R5. A write refused because its base is stale is merged with the current state and re-signed on it. A device re-stamps
+only its own writes, and only those that still differ from the merged value.
+
+R6. Each register keeps its sixteen highest displaced writes by the same order, without duplicates, so the log converges
+as the value does. A client can offer any of them back.
+
+R7. A write whose stamp does not parse changes nothing.
+
+:::
+
+:::rules[Registers today]{complete}
+
+D1. The code orders by `ts` and then device id, so a wrong clock reorders edits, two values with one `ts` from one device
+diverge, and the log is kept in arrival order. R1 to R7 replace this.
+
+D2 (planned #1503). A rating keeps no displaced log, in the schema or on the wire.
 
 :::
 

@@ -71,11 +71,11 @@ I6. Custody and receipt are one fact. A receipt is written in the transaction th
 
 I7 (planned #1358, #1369). A client releases a local original only on server custody, when every condition of [](/design/transfer/durability/#verify-before-destroy) holds. Two of the conditions are not checked yet.
 
-I8. Resume is driven by server truth, not client state. The committed set comes from `HEAD`, in-flight sessions from `GET /v1/upload/sessions`, held tiers from the sync feed. Client queues are rebuildable caches.
+I8 (planned #1632). Resume is driven by server truth, not client state. The committed set comes from `HEAD`, in-flight sessions from `GET /v1/upload/sessions`, held tiers from the sync feed. Client queues are rebuildable caches.
 
 I9. Every transfer step is idempotent. Re-creating a session, re-sending a chunk, re-finalizing, re-fetching a range and re-verifying all converge on the same state.
 
-I10. Every session terminates. A session is driven to `Completed` or `FailedProcessing`, or discarded, and no staged file or reserved row outlives it.
+I10 (planned #1635). Every session terminates. A session is driven to `Completed` or `FailedProcessing`, or discarded, and no staged file or reserved row outlives it. Today an expired session's stage file stays until the next boot.
 
 I11. The server never produces manifest bytes. Manifests travel as blobs and are served verbatim.
 
@@ -137,7 +137,7 @@ F9. A resumed download re-reads the prefix it holds and lands by rename only aft
 
 F10 (planned #1467). The blob root keeps a free-space reserve. Below it, session creation and chunk writes answer `507 error.upload.storage_full` with `Retry-After`, while finalization, ledger appends, deletes and collection still run ([](/design/quota/#enforcement-points)).
 
-F11. A full blob root answers `507 error.upload.storage_full` wherever it is met, never an outage code, and commits nothing.
+F11 (planned #1635). A full blob root answers `507 error.upload.storage_full` wherever it is met, never an outage code, and commits nothing.
 
 F12 (planned #1387). A client short of space keeps its partial download, pauses that class of work and sweeps only reclaimable cache. It never evicts a device-owned original, a canonical library file or a pinned representation to make room.
 
@@ -183,7 +183,7 @@ Client state is a cache of server truth plus the work the client has not yet han
 
 D1. A divergence resolves toward the server for what the server holds and toward the client for what only the client holds. Nothing is resolved by a client discarding something only it holds, or by the server inventing state.
 
-D2. Wall-clock disagreement is never a divergence. Every deadline the server states travels as a duration and is judged on the server's clock.
+D2 (planned #1635). Wall-clock disagreement is never a divergence. Every deadline the server states travels as a duration and is judged on the server's clock. Today problem bodies give an instant.
 
 :::
 

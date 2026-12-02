@@ -47,7 +47,7 @@ G1. Every file and metadata blob is encrypted on the client before it crosses a 
 
 G2. The encryption module is the only caller of AES-256-GCM for user data. Key wraps, master-key seals and the backup ledger call it for keys ([](/design/core/crypto/envelopes/)).
 
-G3. Page alignment ([](/design/principles/#p11)) governs buffers and files written whole, not offsets inside a blob. The header puts every chunk 56 bytes off a page.
+G3. Page alignment ([](/design/principles/#p11)) governs buffers and files written whole, not offsets inside a blob, so the planned header may put every chunk 56 bytes off a page.
 
 :::
 
@@ -184,7 +184,7 @@ S1. A file is sealed in plaintext chunks of 65,520 bytes, each with its own 16-b
 
 S2. The chunk nonce is `prefix(7) || counter(4, big-endian) || last(1)`, with the counter from zero and `last` set on the final chunk only. A plaintext with more chunks than the counter can number is refused.
 
-S3. Any chunk opens alone, given its index and whether it is last. With the header, plaintext byte `B` is in chunk `i = B / 65520`, at blob offset `56 + i × 65536`.
+S3. Any chunk opens alone, given its index and whether it is last. Plaintext byte `B` is in chunk `i = B / 65520`, at blob offset `i × 65536` today and `56 + i × 65536` once the header exists ([#1357](https://github.com/Capsulsaurus/Capsule/issues/1357)).
 
 :::
 
@@ -205,7 +205,7 @@ Why does the prefix appear twice, in the salt and in the nonce? In the salt it m
 
 K1. A derived file key is never stored. It comes from the AMK, the file id and the prefix of that one encryption.
 
-K2. A wrapped file key is for content the client did not author: an adopted drop, whose key the guest chose. The signed manifest carries it with `key_mode = wrapped`. Only the adopting `create` sets it, and a later `replace` uses a derived key.
+K2 (planned #1633). A wrapped file key is for content the client did not author: an adopted drop, whose key the guest chose. The signed manifest carries it with `key_mode = wrapped`. Only the adopting `create` sets it, and a later `replace` uses a derived key. Today every continuation copies it from the head, and nothing checks the action.
 
 K3. The adopter does not rewrite the guest's blob. The manifest's `amk_version` names the AMK that unwraps its key.
 
@@ -267,7 +267,7 @@ planned:  header(56, kind = 0x02)  || AES-256-GCM(aead_key, nonce, plaintext, aa
 
 :::rules[Single-shot blobs]{complete}
 
-M1. The nonce is 12 bytes drawn fresh for each seal, and it is part of the key's salt.
+M1. The nonce is 12 bytes drawn fresh for each seal. For a key derived from an AMK it is also part of the key's salt; a share record's key salts only its link id.
 
 M2 (planned #1357). The blob has the planned form above, and its suite equals the manifest's.
 

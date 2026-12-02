@@ -50,13 +50,13 @@ In v1 a guest sends originals. Guest-made derivatives or metadata, reading back,
 
 :::rules[The link]{complete}
 
-C1. The opaque id follows the rule for share links ([](/design/share-links/#s1)), and the drop key's public half travels only in the fragment.
+C1 (planned #1639). The opaque id follows the rule for share links ([](/design/share-links/#s1)), and the drop key's public half travels only in the fragment. Today the owner's provisioning request also carries it.
 
-C2. An unknown, expired, revoked or spent link and an unknown session are one `404`, never `410`. A cumulative cap reached on a live link is a distinct refusal, because that guest holds a real link and needs a new one.
+C2 (planned #1639). An unknown, expired, revoked or spent link and an unknown session are one `404`, never `410`. A cumulative cap reached on a live link is a distinct refusal, because that guest holds a real link and needs a new one. Today a passphrase link that is no longer live answers `403`.
 
 C3. Caps on expiry, total bytes, file count, file size and single use are enforced when a drop session is created, and decided and reserved in one store operation, so two guests cannot both take the last slot.
 
-C4. Quota is charged to the link's owner when the session is created ([](/design/quota/)).
+C4 (planned #1629). Quota is charged to the link's owner when the session is created ([](/design/quota/)). Today the owner's usage is checked and nothing is charged.
 
 C5. Session creation is charged per source and then per link before the link is resolved, and a failing limiter refuses ([](/design/rate-limits/)).
 
@@ -72,7 +72,7 @@ B1. A drop lives only in its owner's inbox and is served only to that account. I
 
 B2. A descriptor has no signature, album or provenance, and an attempt to name an album is refused. It is untrusted until a trusted client has decapsulated the key and checked every chunk.
 
-B3. A drop's bytes are external-origin input. Until a platform has the sandboxed decoder ([](/design/clients/#sandboxed-decoder)), they are decoded only by the memory-safe default codecs, at review and at adoption, and never by a platform decoder. A drop those codecs cannot decode is reviewed from its descriptor and adopted without derivatives.
+B3 (planned #1475). A drop's bytes are external-origin input. Until a platform has the sandboxed decoder ([](/design/clients/#sandboxed-decoder)), they are decoded only by the memory-safe default codecs, at review and at adoption, and never by a platform decoder. A drop those codecs cannot decode is reviewed from its descriptor and adopted without derivatives.
 
 :::
 
@@ -100,7 +100,7 @@ The client mints a drop key and seals its private half under the master key ([](
 
 :::rules[Provision]{complete}
 
-P1. The server never receives the drop key's public half from the owner.
+P1 (planned #1639). The server never receives the drop key's public half from the owner.
 
 :::
 
@@ -142,11 +142,11 @@ The owner's client decapsulates the key and lets the owner review. On approval i
 
 :::rules[Adoption]{complete}
 
-A1. Before signing anything, the client decrypts every chunk, encrypts the plaintext again with the descriptor's key and nonce prefix, and requires byte-identical ciphertext, the stated size and the suite's chunk size. Any mismatch refuses the drop, which stays in the inbox.
+A1 (planned #1475). Before signing anything, the client decrypts every chunk, encrypts the plaintext again with the descriptor's key and nonce prefix, and requires byte-identical ciphertext, the stated size and the suite's chunk size. Any mismatch refuses the drop, which stays in the inbox.
 
 A2 (planned #1474). That check runs in one streaming pass with bounded memory.
 
-A3. The adopter is the author of the create manifest and its signer. The sidecar is signed by the adopter and notes an unverified guest origin. The guest is never a signer.
+A3 (planned #1475). The adopter is the author of the create manifest and its signer. The sidecar is signed by the adopter and notes an unverified guest origin. The guest is never a signer.
 
 A4. The key is wrapped under the destination album's key and carried in the manifest with `key_mode` wrapped. Both fields are under the device and the write signature, so a forged one fails `verify_asset`.
 

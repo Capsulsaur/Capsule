@@ -59,7 +59,7 @@ The client re-plans from the committed set it reads, never from its own record o
 
 :::rules[Recovery]{complete}
 
-R1. Every non-success answer is classified before anything is retried ([](/design/networking-adverse/#retry-policy-classes)). A code with a row above takes that row's action whatever its status; any other is classified by its status.
+R1 (planned #1635). Every non-success answer is classified before anything is retried ([](/design/networking-adverse/#retry-policy-classes)). A code with a row above takes that row's action whatever its status; any other is classified by its status. Today the client has no handling for the quota, `replace_incomplete` and `stale_revival` rows, and ends a blob on a finalize `unavailable`.
 
 R2. Every wait charges the transfer's recovery cap and its lane's shared retry budget, so a server that never stops failing ends the transfer with its last status and code.
 
@@ -137,9 +137,9 @@ U2. A staged asset keeps its local original until T2 has custody ([](/design/tra
 
 U3. Staged and streaming import are mutually exclusive per import; the planner rejects both together ([](/design/import/pipeline/#import-upload-streaming-mode)).
 
-U4. Deleting an asset whose upload has not finished cancels every open session listed for it and opens no pending tier, before its `delete` is sent ([](/design/organization/#deletion-state-machine)). A session already finalizing is not a failure: the `delete` supersedes the create it completes.
+U4 (planned #1632). Deleting an asset whose upload has not finished cancels every open session listed for it and opens no pending tier, before its `delete` is sent ([](/design/organization/#deletion-state-machine)). A session already finalizing is not a failure: the `delete` supersedes the create it completes. Only the CLI cancels them.
 
-U5. Resume re-derives the tiers left from server truth: held roles on the feed and the session list.
+U5 (planned #1632). Resume re-derives the tiers left from server truth: held roles on the feed and the session list. Today resume relies on the idempotent create; nothing reads the list.
 
 :::
 
@@ -155,7 +155,7 @@ W2. A lane holds at most W sessions, each with at most P ranges in flight. Both 
 
 W3. P above one applies only to a source that re-verifies every range it derives. Any other is sent one range at a time.
 
-W4. Every range in flight reserves its length against one device-wide byte budget, however many servers. A blob's size reserves nothing.
+W4 (planned #1387). Every range in flight reserves its length against one device-wide byte budget, however many servers. A blob's size reserves nothing. Today the budget is per push run, and the FFI upload reserves none.
 
 W5. Lanes are served round-robin, and a lane serves its lowest tier first and never skips its own head, so one server's originals cannot starve another's index tier.
 

@@ -47,7 +47,7 @@ L5. `cache/` is derived and never a source of truth.
 
 L6. The index is migrated forward in place, never dropped, because a rebuild cannot recover what was never written to a sidecar ([](/design/versioning/#client-catalog-migration)).
 
-L7. One process at a time opens a library, held by its lock file.
+L7 (planned #1638). One process at a time opens a library, held by its lock file. Today two openers can race on an empty lock file.
 
 L8. A label record is plaintext on disk like a sidecar and sealed under the album's key whenever it leaves the device.
 
@@ -83,11 +83,11 @@ Capsule reclaims space itself rather than leave it to the operating system, whic
 
 :::rules[Eviction]{complete}
 
-C1. Only `cache/` and fetched, unpinned originals are evictable. Canonical files, sidecars, chains, the index, pinned representations and originals the device owns never are.
+C1 (planned #1630). Only `cache/` and fetched, unpinned originals are evictable. Canonical files, sidecars, chains, the index, pinned representations and originals the device owns never are.
 
-C2. Eviction takes the least recently viewed first, and at equal recency the original, then the preview, then the thumbnail. The sidecar and LQIP are never reclaimed, so an asset always stays listable.
+C2 (planned #1630). Eviction takes the least recently viewed first, and at equal recency the original, then the preview, then the thumbnail. The sidecar and LQIP are never reclaimed, so an asset always stays listable.
 
-C3. The set is held within a user budget, 2 GiB by default, which grows as the connection worsens, because what is evicted offline cannot be fetched back.
+C3 (planned #1630). The set is held within a user budget, 2 GiB by default, which grows as the connection worsens, because what is evicted offline cannot be fetched back.
 
 C4. The client samples the connection class before each sweep and transfer and re-plans when it changes. On a class that defers bulk work a push runs staged, whatever the device's policy ([](/design/transfer/upload-client/#upload-tiering-staged-uploads)).
 

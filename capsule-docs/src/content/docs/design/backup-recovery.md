@@ -37,7 +37,7 @@ I1. Every recovery path ends at the one account master key, and the recovery sec
 
 I2. The escrow, the artifact's wrap key and the shares derive from that secret. Album key escrows, drop-key escrows and the sealed identity are wraps reachable from the master key, not roots.
 
-I3. The server never holds an asset whose album key it does not also hold in escrow. An asset held back for that reason exists only on its device and is shown as not yet recoverable.
+I3 (planned #1632). The server never holds an asset whose album key it does not also hold in escrow. An asset held back for that reason exists only on its device and is shown as not yet recoverable.
 
 I4. An artifact stays bound to the secret in force when it was exported, so rotating the secret ends with guidance to re-export or destroy old artifacts.
 
@@ -60,7 +60,7 @@ The account master key is stored on the server wrapped under a key derived from 
 
 :::rules[Master-key escrow]{complete}
 
-E1. The recovery secret carries at least 128 bits. Capsule mints 256, shows them once, and stores nothing until the user has typed them back. There is no PIN.
+E1 (planned #1636). The recovery secret carries at least 128 bits. Capsule mints 256, shows them once, and stores nothing until the user has typed them back. There is no PIN. The CLI holds; the SDK's re-wrap stores first.
 
 E2. An account has one escrow. Replacing it deletes the old blob, and setup refuses to replace one unless told to.
 
@@ -90,11 +90,11 @@ The master key opens the account, but not its photos: an album's keys are export
 
 K1. One blob per album holds every epoch's key, the write and admin seeds, and the album's authority, sealed under the master key and bound to the album's id. A recovered device can read and write as the one that escrowed it.
 
-K2. Every push first lists the escrows and stores each album the server lacks or that this device strictly extends, before it sends any asset.
+K2 (planned #1632). Every push first lists the escrows and stores each album the server lacks or that this device strictly extends, before it sends any asset.
 
-K3. An asset whose album is not covered is held back (`album_keys_not_escrowed`), never sent unrecoverable.
+K3 (planned #1632). An asset whose album is not covered is held back (`album_keys_not_escrowed`), never sent unrecoverable.
 
-K4. An escrow is replaced only by one holding every epoch it holds, under the same keys. A slot is never deleted.
+K4 (planned #1444). An escrow is replaced only by one holding every epoch it holds, under the same keys. A slot is never deleted. Today only the pushing client enforces it.
 
 K5. An account's slots are bounded in size, number and total. A store past a bound is refused and writes nothing.
 
@@ -155,7 +155,7 @@ C4 (planned #1378). Restore streams too, verifying in one pass and committing in
 
 C5. Export is deterministic once opened: sorted entries and normalized headers, differing only in the salt, the sealed ledger and the MANIFEST over it.
 
-C6. Only format 3 is read. Any other is refused by name, and an unknown suite is refused. Optional entries are additive: a reader that does not know one verifies and skips it.
+C6 (planned #1636). Only format 3 is read. Any other is refused by name, and an unknown suite is refused. Optional entries are additive: a reader that does not know one verifies and skips it. Today the suite id is decoded and not compared.
 
 C7. The authority entry is public and grants nothing: an album new to the library restores read-only. Its ledger's signature chain is re-verified, and it never replaces an authority the library already has. An MLS album exports none.
 
@@ -289,7 +289,7 @@ R1. After three failures across at least two sessions, or an explicit "I lost it
 
 R2 (planned #1444). Without the old secret the replacement waits out the time lock, and the old escrow stays in force until it takes effect.
 
-R3. The user types the new secret back, shares are re-issued if enrolled, and the guidance on old artifacts is shown. Rotating the master key itself is the compromise procedure ([](/design/cryptography/keys/)).
+R3 (planned #1636). The user types the new secret back, shares are re-issued if enrolled, and the guidance on old artifacts is shown. Rotating the master key itself is the compromise procedure ([](/design/cryptography/keys/)).
 
 :::
 

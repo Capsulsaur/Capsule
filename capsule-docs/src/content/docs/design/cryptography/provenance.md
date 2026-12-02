@@ -39,7 +39,7 @@ M4. `created_by_user` and `created_by_device` name the signer of **this** record
 
 M5. `prior_provenance_hash` is null on a `create` and on no other action. `retention_until` is set only on a `delete` ([](/design/organization/#retention-window)). Client and server both refuse a violation.
 
-M6. `wrapped_file_key` is present exactly when `key_mode` is `wrapped`, which only an adopting `create` sets ([](/design/web-upload/#why-adopt-in-place)).
+M6 (planned #1633). `wrapped_file_key` is present exactly when `key_mode` is `wrapped`, which only an adopting `create` sets ([](/design/web-upload/#why-adopt-in-place)).
 
 M7. The signed bytes are the served bytes. No surface re-encodes a manifest from a projection: the projection has no signature, and a signature covers one encoding.
 
@@ -122,7 +122,7 @@ A3. It cannot remove a record, because the successors carry its hash.
 
 Against a first-time reader only the first half of A2 stands ([](#threat)).
 
-One weakness is not closed. A record's hash covers its signatures, and a signature by a P-256 device is not unique: whoever relays it can produce a second one that also verifies ([](/design/cryptography/primitives/#signature-scheme)). The result is the same statement with another hash. A server could give different devices different heads this way and make their next records conflict. It cannot change what any record says.
+One weakness is not closed until [](/design/cryptography/primitives/#g5) is built. A record's hash covers its signatures, and a signature by a P-256 device is not unique today: whoever relays it can produce a second one that also verifies ([](/design/cryptography/primitives/#signature-scheme)). The result is the same statement with another hash. A server could give different devices different heads this way and make their next records conflict. It cannot change what any record says.
 
 ### Legacy Inherited-Device Records
 

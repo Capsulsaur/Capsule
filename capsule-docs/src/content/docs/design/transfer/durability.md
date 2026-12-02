@@ -51,7 +51,7 @@ V1 (planned #1358). The writer opened what it sealed: after sealing and before s
 
 V2. A custody receipt covering every declared blob is held and verifies ([](#custody-receipts)).
 
-V3. `/v1/storage/verify` answers `durable` for every declared blob, and each per-blob fact agrees.
+V3 (planned #1631). `/v1/storage/verify` answers `durable` for every declared blob, and each per-blob fact agrees. Today the client checks the blobs the verdict lists, not that they are the declared ones; receipts still cover every declared blob.
 
 V4 (planned #1369). The verdict of V3 also carries `deep = intact` for the original, from a check made after the receipt was issued. A missing or throttled deep result retains the original.
 
@@ -61,7 +61,7 @@ V6. Every other outcome retains the bytes: a transport failure, a non-durable ve
 
 V7 (planned #1370). A `corrupt` deep result also re-uploads the original ([](/design/transfer/#repairing-a-lost-or-corrupt-blob)).
 
-V8. A verdict is point-in-time. The client asks again when a bounded interval passes before release, and the collector cannot delete a blob that just answered `durable` sooner than its grace window. Together these make the gate sound without a lease.
+V8 (planned #1631). A verdict is point-in-time. The client asks again when a bounded interval passes before release, and the collector cannot delete a blob that just answered `durable` sooner than its grace window. Together these make the gate sound without a lease. Today only one path keeps the window, and the one that ships resolves custody once per batch.
 
 :::
 
@@ -69,7 +69,7 @@ V8. A verdict is point-in-time. The client asks again when a bounded interval pa
 
 W1. Deleting a Move-mode import source. The local commit never deletes it: source and library copy must both read back as the signed original, then the gate must pass. With no server to ask, every source is kept.
 
-W2. Each release of a streaming import's window ([](/design/import/pipeline/#import-upload-streaming-mode)).
+W2 (planned #1625). Each release of a streaming import's window ([](/design/import/pipeline/#import-upload-streaming-mode)). The gated release exists; nothing calls the streaming import.
 
 W3 (planned #1297). Releasing a device-owned original to reclaim space ([](/design/filesystem/client/#space-recovery)). The gated release exists; no command or app calls it.
 
@@ -125,7 +125,7 @@ R4. `envelope_hash`, the SHA-256 of the signed manifest bytes, is present only o
 
 R5. The client verifies the signature under a key it pinned for that server, that hash, size, role and `envelope_hash` match what it sent, and a gross drift bound on the server's clock. A receipt under an unpinned key is unverified, never accepted.
 
-R6. The attestation key history is append-only, so old receipts verify forever. A client pins it on first contact and refuses a history that drops a pinned key.
+R6 (planned #1632). The attestation key history is append-only, so old receipts verify forever. A client pins it on first contact and refuses a history that drops a pinned key. Today only the CLI pins them.
 
 R7 (planned #1376). A pin is extended only by a key that an already pinned key signs. Today any added key is accepted, so whoever can alter the published record can forge receipts that satisfy the gate.
 
@@ -133,7 +133,7 @@ R8 (planned #1602). The owner ledger holds the only copy of a receipt's bytes; P
 
 R9. Receipts are fetched for a session, or durably for an asset by its owner alone; anyone else gets the unknown-asset `404`.
 
-R10. The client keeps its receipts beside the provenance chain and in the backup artifact, as evidence rather than cache. The server's ledger keeps them after a purge.
+R10 (planned #1632). The client keeps its receipts beside the provenance chain and in the backup artifact, as evidence rather than cache. The server's ledger keeps them after a purge. Today only the CLI keeps them.
 
 :::
 

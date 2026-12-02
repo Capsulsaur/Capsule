@@ -44,19 +44,19 @@ built by whoever wrote its page, and no check proves it: attacking those marks i
 
 | Part | Rules built | Rules planned |
 | --- | ---: | ---: |
-| Cryptography | 160 | 135 |
-| Metadata | 51 | 57 |
+| Cryptography | 156 | 142 |
+| Metadata | 48 | 65 |
 | Media | 20 | 40 |
 | Intelligence & Alerts | 27 | 65 |
-| API & Networking | 56 | 24 |
-| Identity | 86 | 52 |
-| Transfer & Sync | 201 | 89 |
-| Sharing | 49 | 13 |
+| API & Networking | 57 | 23 |
+| Identity | 81 | 70 |
+| Transfer & Sync | 174 | 116 |
+| Sharing | 42 | 20 |
 | Federation | 60 | 7 |
-| Local Storage | 37 | 24 |
+| Local Storage | 33 | 28 |
 | Import & Export | 40 | 58 |
-| Organization & Recovery | 98 | 173 |
-| Server Storage | 92 | 34 |
+| Organization & Recovery | 91 | 180 |
+| Server Storage | 85 | 41 |
 | Server Access | 48 | 26 |
 | Moderation | 18 | 9 |
 | Server Runtime | 0 | 7 |

@@ -21,7 +21,7 @@ Today the first is undefended by quota: **every deployment runs without limits**
 
 :::rules[Accounting]{complete}
 
-A1. Usage is the sum of the ciphertext sizes of every blob attributed to the account that uploaded it, not to the owner it was filed under. Originals, derivatives, metadata and manifests all count.
+A1 (planned #1629). Usage is the sum of the ciphertext sizes of every blob attributed to the account that uploaded it, not to the owner it was filed under. Originals, derivatives, metadata and manifests all count. A guest's drop is not counted today.
 
 A2. Attribution is global by content address: the first uploader is charged and the same bytes again cost nothing. Addresses are over ciphertext sealed under per-asset keys, so the same bytes mean a retry or a pull, not two people holding one photo.
 
@@ -113,7 +113,7 @@ E6 (planned #1467). Below a free-space reserve on the blob root, by default the 
 
 E7. A staged or streaming upload needs no special case: each session is charged at its own creation. Exhaustion refuses the next one, and no local original is released for an asset that did not upload.
 
-E8. A guest's drop is charged to the link's owner when its session is created, so a leaked link cannot exceed the owner's limit. Adopting it charges only the new metadata and manifest.
+E8 (planned #1629). A guest's drop is charged to the link's owner when its session is created, so a leaked link cannot exceed the owner's limit. Adopting it charges only the new metadata and manifest. Today a drop is checked against the owner's usage and never charged.
 
 :::
 
