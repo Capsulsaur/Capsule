@@ -107,11 +107,11 @@ They do not offer the same thing. The ledger's "chain verifies" checks the admin
 
 A1. An authority that cannot verify its own attestations makes every manifest a terminal reject. A ledger whose entries were altered is not loaded.
 
-A4 (planned #1444). A ledger that was rewound to an earlier valid state, or signed again under another admin key, is not loaded either. Today both load, because the admin key travels inside the ledger.
-
 A2. The ceiling never falls.
 
 A3. Membership on the server comes from a roster signed by an unrevoked device of the owner, with a version that rises. It decides what the server serves and takes, and no client relies on it to accept a manifest.
+
+A4 (planned #1444). A ledger that was rewound to an earlier valid state, or signed again under another admin key, is not loaded either. Today both load, because the admin key travels inside the ledger.
 
 :::
 
