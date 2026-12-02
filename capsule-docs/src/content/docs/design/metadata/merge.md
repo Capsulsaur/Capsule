@@ -90,7 +90,7 @@ sequenceDiagram
   S-->>A: accepted, depth 8
   B->>S: caption "Pond", stamp (8, B, …)
   S-->>B: refused, the head is now 8
-  B->>B: merge: (8, A) or (8, B), whichever is higher, then re-sign its own write at depth 9
+  B->>B: merge, re-sign at depth 9
   B->>S: caption "Pond", stamp (9, B, …)
   S-->>B: accepted. Every device shows "Pond", and "Lake" is in the log
 ```
