@@ -48,9 +48,9 @@ built by whoever wrote its page, and no check proves it: attacking those marks i
 | Metadata | 48 | 65 |
 | Media | 20 | 40 |
 | Intelligence & Alerts | 27 | 65 |
-| API & Networking | 56 | 24 |
+| API & Networking | 57 | 23 |
 | Identity | 86 | 65 |
-| Transfer & Sync | 197 | 93 |
+| Transfer & Sync | 176 | 114 |
 | Sharing | 48 | 14 |
 | Federation | 60 | 7 |
 | Local Storage | 34 | 27 |

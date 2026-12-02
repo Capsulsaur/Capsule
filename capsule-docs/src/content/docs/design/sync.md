@@ -56,7 +56,7 @@ Applying a deletion needs only its signed record. Restoring one needs the photo,
 
 D1. In the owner's feed a `delete` in trash also names the asset's live metadata blob and original. It names no derivative; the restore's own entry does.
 
-D2. A device that first sees an asset at its delete fetches its earlier records and those blobs, adopts it from its `create` and can sign the restore. If the window has closed, or the server answers `410` or `404` on the way, it passes the delete rather than retrying.
+D2 (planned #1628). A device that first sees an asset at its delete fetches its earlier records and those blobs, adopts it from its `create` and can sign the restore. If the window has closed, or the server answers `410` or `404` on the way, it passes the delete rather than retrying. Only the FFI path adopts it; the CLI applies no entry to the library.
 
 D3. A device that holds the asset applies the delete against what it holds and fetches nothing.
 
@@ -78,9 +78,9 @@ C1. The cursor is authenticated by a server-only key over its own bytes, the rea
 
 C2. Each album has its own strictly increasing sequence, minted in the transaction that publishes a change. An owner's feed uses a separate one, and no answer to a member or peer contains an owner's number, so it does not reveal activity in other albums. The two are not comparable.
 
-C3. A client keeps a high-water mark per feed and surfaces, never applies, a page that regresses against it.
+C3 (planned #1604). A client keeps a high-water mark per feed and surfaces, never applies, a page that regresses against it. The FFI pull keeps no high-water mark.
 
-C4. A page with an entry above the client's maximum protocol version is kept and not applied, in whole.
+C4 (planned #1604). A page with an entry above the client's maximum protocol version is kept and not applied, in whole.
 
 C5. The cursor carries the owner's sync epoch. After a rebuild changes it, an older cursor is refused `error.sync.cursor_stale`, and the client drops its cursor and marks, resyncs from zero and keeps everything it holds.
 
@@ -112,7 +112,7 @@ R2. The server keeps the same value and refuses any record other than a `create`
 
 S1. New local content uploads with its metadata and derivatives, in the order the upload policy sets ([](/design/transfer/upload-client/#upload-tiering-staged-uploads)). Changes and deletions update metadata.
 
-S2. New remote content is fetched per library setting: metadata only, with thumbnails, or with originals. Otherwise an original is on demand.
+S2 (planned #1387). New remote content is fetched per library setting: metadata only, with thumbnails, or with originals. Otherwise an original is on demand. Not wired.
 
 :::
 

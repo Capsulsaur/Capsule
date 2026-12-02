@@ -44,7 +44,7 @@ A `replace` changes an asset that is already visible, so it must not be seen hal
 
 R1. A replace is applied as one act when its manifest lands. Its other members commit bytes and change nothing observable.
 
-R2. The manifest therefore lands last, the protocol's only ordering rule. One that arrives before a member it names is refused `409 error.upload.replace_incomplete` and retried.
+R2 (planned #1635). The manifest therefore lands last, the protocol's only ordering rule. One that arrives before a member it names is refused `409 error.upload.replace_incomplete` and retried. Today the session fails with `error.upload.replace_incomplete` in `HEAD`; no `409` is answered, and no client builds a replace.
 
 R3. Stale-chain and epoch checks (invariants 17 and 18 of [](/design/threat-model/validation/#server-side-validation-invariants)) run inside the critical section that re-points the roles.
 
@@ -96,13 +96,13 @@ flowchart TB
 
 :::rules[Chunks]{complete}
 
-C1. Strictness covers JSON bodies and headers, where unknown fields are refused. Inside signed CBOR unknown keys are preserved ([](/design/principles/#postels-law-asymmetric)).
+C1. Strictness covers JSON bodies, where unknown fields are refused, and the values of the headers the server reads. An unknown header is ignored. Inside signed CBOR unknown keys are preserved ([](/design/principles/#postels-law-asymmetric)).
 
 C2. Declared size, hash, offsets and quota all count the whole blob from its first stored byte.
 
 C3. A chunk is `application/octet-stream`, non-empty, at most 16 MiB, and starts and ends on the 4 KiB grid, except that the last may end at the declared size.
 
-C4. A range past the declared size is refused, writes nothing, and fails the session: its declaration is broken.
+C4 (planned #1635). A range past the declared size is refused, writes nothing, and fails the session: its declaration is broken. Today an overlapping range is refused as a conflict first, without failing the session.
 
 C5. Every chunk carries its SHA-256, which the server verifies before it writes.
 
@@ -130,11 +130,11 @@ H1. A session never wedges. A failed or partial write releases its claim and com
 
 H2. Creation and chunk writes are rate-limited per account, then per source address, and live sessions per account are capped ([](/design/authorization/#rate-limits)). A request the account budget refuses spends nothing of the address's. The source address is the one trusted proxies resolve.
 
-H3. A chunk body is cut when it stalls or falls below a minimum sustained rate, never for its total duration, and commits nothing. A body is never buffered past the chunk maximum, and a connection that sends headers too slowly or idles is closed.
+H3 (planned #1635). A chunk body is cut when it stalls or falls below a minimum sustained rate, never for its total duration, and commits nothing. A body is never buffered past the chunk maximum, and a connection that sends headers too slowly or idles is closed. Today a body is buffered to the 32 MiB transport cap before this check.
 
 H4. A session the caller may not read is the same `404` as one that never existed. An upload id is never authority by itself. A session belongs to its uploader's account, not to an access token, so a refresh does not end an upload.
 
-H5. Every reachable failure is a typed rejection, logged with the upload id and code.
+H5 (planned #1635). Every reachable failure is a typed rejection, logged with the upload id and code. Today several refusals are not logged.
 
 H6 (planned #1601). A panic in a handler is caught at the router and answered `500` without state. Today the router installs no recovery and the connection dies.
 
@@ -167,7 +167,7 @@ stateDiagram-v2
 
 :::rules[States]{complete}
 
-S1. `WaitingForProcessing` is neither evictable nor cancellable and always reaches a terminal state.
+S1 (planned #1635). `WaitingForProcessing` is neither evictable nor cancellable and always reaches a terminal state. Today a claimed session still expires at the cap and is swept.
 
 S2. `FailedProcessing` removes the staged bytes and the reservation and keeps the status record.
 
@@ -177,7 +177,7 @@ S2. `FailedProcessing` removes the staged bytes and the reservation and keeps th
 
 :::rules[Lifetime]{complete}
 
-L1. An unfinished session survives at least 1 hour after its last accepted chunk and none outlives 24 hours. Both are advertised as seconds remaining, never as instants.
+L1. An unfinished session survives at least 1 hour after its last accepted chunk, or until the 24-hour cap if that comes first, and none outlives 24 hours. Both are advertised as seconds remaining, never as instants.
 
 L2 (planned #1601). Between the two, the server may discard sessions under pressure, least recently progressed first. The discard exists; nothing calls it.
 
@@ -239,7 +239,7 @@ F8. The owner ledger entry is durable before the index is touched ([](/design/fi
 
 F9. Index rows and receipt commit in one transaction. It decides device, album and write membership again under the locks their own writers take, so a write and a change to its authority have one order.
 
-F10. In that transaction a manifest and each blob it names are compared, whichever lands second; a disagreement is `error.upload.envelope_rejected`. An adoption is held to the same check.
+F10 (planned #1635). In that transaction a manifest and each blob it names are compared, whichever lands second; a disagreement is `error.upload.envelope_rejected`. An adoption is held to the same check. Today an adoption fails with `envelope_mismatch`.
 
 F11. A refusal there writes no row and no receipt and resolves the ledger entry as refused, and the collector takes the blob. Only a write that would change a row is refused: one already held, or an op already applied, is answered as such.
 
@@ -257,7 +257,7 @@ G2. A client that disconnects stops nothing.
 
 G3. A full session nobody claimed is claimed by the first request that meets it: a repeated range, a duplicate create, or `HEAD`.
 
-G4. Before the listener accepts a request, boot drives every claimed session through the same steps, re-hashing the committed blob where the stage is gone, and finalizes every full unclaimed one. A claim with neither stage nor blob fails.
+G4. Before the listener accepts a request, boot lists every claimed session, and drives each through the same steps beside serving, re-hashing the committed blob where the stage is gone. It finalizes every full unclaimed one once it is serving. A claim with neither stage nor blob fails.
 
 G5 (planned #1243). There is no claim lease, because exactly one process serves a blob root and holds its lock ([](/design/filesystem/server/#blob-root-ownership)). Nothing takes that lock yet, so this rests on the operator.
 
@@ -331,13 +331,13 @@ Clients branch on `error.*` codes ([](/design/i18n/#server-error-codes)), never 
 
 :::rules[Server faults]{complete}
 
-X1. A full disk is `507 error.upload.storage_full` and a store outage `503 error.upload.unavailable`, both with `Retry-After`. `500 error.upload.storage_inconsistent` is kept for a state the server cannot explain and is logged at `ERROR`.
+X1 (planned #1635). A full disk is `507 error.upload.storage_full` and a store outage `503 error.upload.unavailable`, both with `Retry-After`. `500 error.upload.storage_inconsistent` is kept for a state the server cannot explain and is logged at `ERROR`. Today a full disk at the finalize commit is recorded as `unavailable`, and the session list sends no `Retry-After`.
 
 X2 (planned #1467). Below the free-space reserve, creation and chunks are refused while finalization still runs, so one client's traffic cannot fail another's finalization ([](/design/quota/#enforcement-points)).
 
 X3 (planned #1368). A failed flush is `500 error.upload.storage_failed`, and the session moves to `FailedProcessing` ([](/design/transfer/#f1)).
 
-X4 (planned #1543). A request refused because it arrived in early data is `425 error.request.too_early` ([](/design/networking/#http-transport)). The code does not exist.
+X4. A request refused because it arrived in early data is `425 error.request.too_early` ([](/design/networking/#http-transport)).
 
 :::
 
